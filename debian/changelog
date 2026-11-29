@@ -1,3 +1,19 @@
+spark-client (0.6.1) unstable; urgency=medium
+
+  * Extension settings form: the TUI (Extensions, Enter) and GTK (Settings
+    button) render settings_schema_json; saving invalidates cached pages.
+  * Extension sign-in form: TUI (l) and GTK (Sign in button) collect
+    username/password for extensions that declare the forum service.
+  * Notification history: the host keeps the last 100 notifications; the TUI
+    has Settings -> Notifications and GTK shows the last 10 in Settings.
+  * Remove the now-unused ApiClient content helpers (List/Item/Search/
+    HomeNews*/SaveNews/DeleteNews/History/RevertHistory) and the matching GTK
+    item-detail builders; the extension API is the only content path.
+  * Add dev-docs/todo-2611.md: rename the config directory to spark-client in
+    the next release, without migrating the old spark-tui directory.
+
+ -- Spark ORG <dev@spark.org>  Sat, 29 Nov 2026 12:10:00 +0000
+
 spark-client (0.6.0) unstable; urgency=medium
 
   * Release 0.6.0.

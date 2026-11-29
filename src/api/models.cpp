@@ -1,7 +1,5 @@
 #include "api/models.h"
 
-#include <algorithm>
-
 #include "util.h"
 
 namespace spark {
@@ -31,69 +29,6 @@ SiteInfo ParseSite(const nlohmann::json& j) {
   return site;
 }
 
-ListItem ParseListItem(const nlohmann::json& j, const std::string& kind) {
-  ListItem item;
-  item.kind = kind;
-  item.raw = j;
-  item.slug = j.value("slug", "");
-  item.url = j.value("url", "");
-  item.priority = j.value("priority", 999);
-  item.active = j.value("active", true);
-
-  if (kind == "news") {
-    item.title = j.value("title", item.slug);
-    item.subtitle = FormatDateField(j);
-    if (!item.active) item.subtitle += "  ·  停用";
-  } else if (kind == "contact") {
-    item.title = j.value("name", item.slug);
-    item.subtitle = j.value("title", "");
-  } else if (kind == "platform") {
-    item.title = j.value("name", item.slug);
-    item.subtitle = j.value("desc", "");
-  } else {
-    item.title = j.value("title", j.value("name", item.slug));
-    item.subtitle = j.value("desc", "");
-  }
-  return item;
-}
-
-ListPage ParseList(const nlohmann::json& j, const std::string& kind) {
-  ListPage page;
-  page.count = j.value("count", 0);
-  page.total = j.value("total", 0);
-  page.limit = j.value("limit", 20);
-  page.offset = j.value("offset", 0);
-  page.hasMore = j.value("hasMore", false);
-  if (j.contains("items") && j.at("items").is_array()) {
-    for (const auto& entry : j.at("items")) {
-      page.items.push_back(ParseListItem(entry, kind));
-    }
-  }
-  return page;
-}
-
-SearchResult ParseSearch(const nlohmann::json& j) {
-  SearchResult result;
-  result.total = j.value("total", 0);
-  result.hasMore = j.value("hasMore", false);
-  if (!j.contains("groups") || !j.at("groups").is_object()) return result;
-
-  static const char* kOrder[] = {"news", "contact", "platform"};
-  const auto& groups = j.at("groups");
-  for (const char* kind : kOrder) {
-    if (!groups.contains(kind)) continue;
-    const auto& group = groups.at(kind);
-    if (!group.contains("items") || !group.at("items").is_array()) continue;
-    for (const auto& entry : group.at("items")) {
-      auto item = ParseListItem(entry, kind);
-      const std::string label = KindLabel(kind);
-      item.subtitle = item.subtitle.empty() ? label : label + " · " + item.subtitle;
-      result.items.push_back(std::move(item));
-    }
-  }
-  return result;
-}
-
 DeviceCode ParseDeviceCode(const nlohmann::json& j) {
   DeviceCode code;
   code.deviceCode = j.value("device_code", "");
@@ -115,13 +50,6 @@ DeviceToken ParseDeviceToken(const nlohmann::json& j) {
   token.plaintext = j.value("plaintext", "");
   if (j.contains("token")) token.token = j.at("token");
   return token;
-}
-
-std::string KindLabel(const std::string& kind) {
-  if (kind == "news") return "新闻";
-  if (kind == "contact") return "联系";
-  if (kind == "platform") return "平台";
-  return kind;
 }
 
 }  // namespace spark

@@ -6,10 +6,8 @@
 #include <utility>
 #include <vector>
 
-#include "api/models.h"
 #include "gtk/widgets.h"
 #include "i18n.h"
-#include "util.h"
 
 namespace spark::gtk {
 namespace {
@@ -76,11 +74,6 @@ class Builder {
     gtk_box_append(GTK_BOX(box_), heading);
   }
 
-  void AddBody(const std::string& text) {
-    if (text.empty()) return;
-    gtk_box_append(GTK_BOX(box_), MakeBodyLabel(text));
-  }
-
   void AddField(const std::string& label, const std::string& value) {
     if (value.empty()) return;
     if (fields_ == nullptr) {
@@ -88,16 +81,6 @@ class Builder {
       gtk_box_append(GTK_BOX(box_), fields_);
     }
     spark::gtk::AddField(fields_, label, value);
-  }
-
-  void AddLink(const std::string& label, const std::string& url) {
-    if (url.empty()) return;
-    gtk_box_append(GTK_BOX(box_),
-                   MakeLinkButton(label.empty() ? url : label, url));
-  }
-
-  void AddWidget(GtkWidget* widget) {
-    if (widget != nullptr) gtk_box_append(GTK_BOX(box_), widget);
   }
 
   void AddRaw(const nlohmann::json& data) {
@@ -110,162 +93,6 @@ class Builder {
   GtkWidget* box_ = nullptr;
   GtkWidget* fields_ = nullptr;
 };
-
-void AddStringListField(Builder& builder, const nlohmann::json& data,
-                        const char* key, const char* zh, const char* en,
-                        const std::string& lang) {
-  const std::vector<std::string> values = StringList(data, key);
-  if (values.empty()) return;
-  builder.AddField(Tr(zh, en, lang), Join(values, ", "));
-}
-
-void AddObjectLinks(Builder& builder, const nlohmann::json& data,
-                    const char* key) {
-  if (!data.is_object() || !data.contains(key) ||
-      !data.at(key).is_array()) {
-    return;
-  }
-  for (const auto& entry : data.at(key)) {
-    if (!entry.is_object()) continue;
-    const std::string url = JsonString(entry, "url");
-    if (url.empty()) continue;
-    std::string name = JsonString(entry, "name");
-    if (name.empty()) name = JsonString(entry, "alt");
-    builder.AddLink(name.empty() ? url : name, url);
-  }
-}
-
-struct PgpPayload {
-  PageContext ctx;
-  std::string key;
-};
-
-void OnImportPgp(GtkButton* button, gpointer) {
-  auto* payload = static_cast<PgpPayload*>(
-      g_object_get_data(G_OBJECT(button), "payload"));
-  if (payload == nullptr || payload->ctx.worker == nullptr) return;
-  const PageContext ctx = payload->ctx;
-  const std::string key = payload->key;
-  ctx.worker->Submit([ctx, key] {
-    const bool ok = ImportPgpKey(key);
-    PostToMainThread([ctx, ok] {
-      if (!ctx.toast) return;
-      ctx.toast(ok ? Tr("PGP 公钥已导入", "PGP key imported", ctx.lang)
-                   : Tr("PGP 公钥导入失败", "Could not import PGP key",
-                        ctx.lang));
-    });
-  });
-}
-
-void AddPgpImportButton(Builder& builder, const PageContext& ctx,
-                        const std::string& key) {
-  if (key.empty()) return;
-  GtkWidget* button = MakePillButton(
-      Tr("导入 PGP 公钥", "Import PGP key", ctx.lang), "document-open-symbolic",
-      G_CALLBACK(&OnImportPgp), nullptr);
-  auto* payload = new PgpPayload{ctx, key};
-  g_object_set_data_full(G_OBJECT(button), "payload", payload,
-                         +[](gpointer data) {
-                           delete static_cast<PgpPayload*>(data);
-                         });
-  builder.AddWidget(button);
-}
-
-GtkWidget* BuildNews(const PageContext& ctx, const std::string& title,
-                     const nlohmann::json& data) {
-  Builder builder(ctx);
-  const std::string heading = data.value("title", title);
-  builder.AddTitle(heading);
-
-  std::vector<std::string> meta;
-  const std::string date = FormatDateField(data);
-  if (!date.empty()) meta.push_back(date);
-  if (data.contains("place") && data.at("place").is_object()) {
-    meta.push_back(JsonString(data.at("place"), "desc"));
-  }
-  builder.AddMeta(Join(meta, " · "));
-
-  const std::string body = StripHtml(JsonString(data, "desc"));
-  if (!body.empty()) {
-    builder.AddHeading(Tr("正文", "Body", ctx.lang));
-    builder.AddBody(body);
-  }
-
-  if (data.contains("images") && data.at("images").is_array()) {
-    for (const auto& image : data.at("images")) {
-      if (!image.is_object()) continue;
-      const std::string url = JsonString(image, "url");
-      if (url.empty()) continue;
-      std::string alt = JsonString(image, "alt");
-      builder.AddLink(alt.empty() ? Tr("查看图片", "View image", ctx.lang) : alt,
-                      url);
-    }
-  }
-
-  if (data.contains("links") && data.at("links").is_array()) {
-    for (const auto& link : data.at("links")) {
-      if (!link.is_object()) continue;
-      const std::string url = JsonString(link, "url");
-      if (url.empty()) continue;
-      std::string name = JsonString(link, "name");
-      builder.AddLink(name.empty() ? url : name, url);
-    }
-  }
-
-  builder.AddLink(Tr("打开原文", "Open source", ctx.lang),
-                  JsonString(data, "url"));
-  builder.AddRaw(data);
-  return builder.Build();
-}
-
-GtkWidget* BuildContact(const PageContext& ctx, const std::string& title,
-                        const nlohmann::json& data) {
-  Builder builder(ctx);
-  const std::string name = JsonString(data, "name");
-  builder.AddTitle(name.empty() ? title : name);
-  builder.AddMeta(JsonString(data, "title"));
-
-  AddStringListField(builder, data, "tel", "电话", "Phone", ctx.lang);
-  AddStringListField(builder, data, "telExtra", "备用电话", "Alt phone",
-                     ctx.lang);
-  AddStringListField(builder, data, "email", "邮箱", "Email", ctx.lang);
-  AddStringListField(builder, data, "emailExtra", "备用邮箱", "Alt email",
-                     ctx.lang);
-
-  builder.AddField(Tr("PGP 指纹", "PGP fingerprint", ctx.lang),
-                   JsonString(data, "pgpFingerprint"));
-
-  AddObjectLinks(builder, data, "homepage");
-  AddObjectLinks(builder, data, "homepageExtra");
-  AddObjectLinks(builder, data, "social");
-
-  AddPgpImportButton(builder, ctx, JsonString(data, "pgpKey"));
-  builder.AddLink(Tr("打开原文", "Open source", ctx.lang),
-                  JsonString(data, "url"));
-  builder.AddRaw(data);
-  return builder.Build();
-}
-
-GtkWidget* BuildPlatform(const PageContext& ctx, const std::string& title,
-                         const nlohmann::json& data) {
-  Builder builder(ctx);
-  const std::string name = JsonString(data, "name");
-  builder.AddTitle(name.empty() ? title : name);
-
-  const std::string description = StripHtml(JsonString(data, "desc"));
-  if (!description.empty()) {
-    builder.AddHeading(Tr("简介", "Description", ctx.lang));
-    builder.AddBody(description);
-  }
-
-  const std::string label = JsonString(data, "button");
-  builder.AddLink(label.empty() ? Tr("打开", "Open", ctx.lang) : label,
-                  JsonString(data, "url"));
-  builder.AddLink(Tr("站内页面", "Site page", ctx.lang),
-                  JsonString(data, "pageUrl"));
-  builder.AddRaw(data);
-  return builder.Build();
-}
 
 std::string DisplayName(const nlohmann::json& user) {
   for (const char* key : {"fullName", "display_name", "displayName"}) {
@@ -319,44 +146,6 @@ void DetailHandle::SetError(const std::string& message) {
                      Tr("加载失败", "Could not load", lang_), message);
   gtk_stack_add_named(GTK_STACK(stack_), status, "error");
   gtk_stack_set_visible_child_name(GTK_STACK(stack_), "error");
-}
-
-void OpenItemDetail(const PageContext& ctx, const ListItem& item) {
-  auto handle = std::make_shared<DetailHandle>(ctx.lang);
-  if (ctx.push_detail) {
-    ctx.push_detail(item.title.empty() ? Tr("详情", "Details", ctx.lang)
-                                       : item.title,
-                    handle->Widget());
-  }
-  const std::string kind = item.kind;
-  const std::string slug = item.slug;
-  const std::string title = item.title;
-  ctx.worker->Submit([ctx, handle, kind, slug, title] {
-    auto result = ctx.api->Item(kind, ctx.lang, slug);
-    PostToMainThread([ctx, handle, kind, title, result] {
-      if (!handle->Alive()) return;
-      if (!result.ok) {
-        handle->SetError(result.error.ToString());
-        return;
-      }
-      handle->SetContent(BuildItemDetail(ctx, kind, title, result.value));
-    });
-  });
-}
-
-GtkWidget* BuildItemDetail(const PageContext& ctx, const std::string& kind,
-                           const std::string& title,
-                           const nlohmann::json& data) {
-  const std::string normalized = ToLower(kind);
-  if (normalized == "news") return BuildNews(ctx, title, data);
-  if (normalized == "contact") return BuildContact(ctx, title, data);
-  if (normalized == "platform") return BuildPlatform(ctx, title, data);
-
-  Builder builder(ctx);
-  builder.AddTitle(title);
-  builder.AddBody(data.dump(2));
-  builder.AddRaw(data);
-  return builder.Build();
 }
 
 GtkWidget* BuildMeDetail(const PageContext& ctx, const nlohmann::json& data) {

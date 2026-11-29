@@ -181,41 +181,13 @@ int main() {
 
   // API models --------------------------------------------------------------
   {
-    const auto page = nlohmann::json::parse(R"({
-      "count": 1, "total": 7, "limit": 1, "offset": 0, "hasMore": true,
-      "items": [{
-        "slug": "revert-domain",
-        "date": {"start": "2026-09-25 00:00:00", "accuracy": "day"},
-        "title": "标题",
-        "url": "/news#news-revert-domain",
-        "priority": -1,
-        "active": true
-      }]
-    })");
-    const ListPage parsed = ParseList(page, "news");
-    CHECK(parsed.total == 7);
-    CHECK(parsed.hasMore);
-    CHECK(parsed.items.size() == 1);
-    CHECK(parsed.items[0].kind == "news");
-    CHECK(parsed.items[0].title == "标题");
-    CHECK(parsed.items[0].subtitle == "2026-09-25");
-  }
-
-  {
-    const auto search = nlohmann::json::parse(R"({
-      "total": 2,
-      "groups": {
-        "news": {"count": 1, "items": [{"slug": "n", "title": "N", "url": "/n", "priority": 0, "active": true}]},
-        "contact": {"count": 1, "items": [{"slug": "c", "name": "C", "title": "T", "url": "/c", "priority": 1}]}
-      }
-    })");
-    const SearchResult parsed = ParseSearch(search);
-    CHECK(parsed.total == 2);
-    CHECK(parsed.items.size() == 2);
-    CHECK(parsed.items[0].kind == "news");
-    CHECK(parsed.items[0].subtitle.find("新闻") != std::string::npos);
-    CHECK(parsed.items[1].kind == "contact");
-    CHECK(parsed.items[1].title == "C");
+    CHECK(FormatDateField({{"date", "2026-09-25"}}) == "2026-09-25");
+    CHECK(FormatDateField({{"date", {{"start", "2026-09-25 00:00:00"},
+                                     {"accuracy", "day"}}}}) == "2026-09-25");
+    CHECK(FormatDateField({{"date", {{"start", "2026-09-25 00:00:00"},
+                                     {"accuracy", "month"}}}}) == "2026-09");
+    CHECK(FormatDateField(nlohmann::json::object()).empty());
+    CHECK(FormatDateField({{"date", 42}}).empty());
   }
 
   {

@@ -48,7 +48,6 @@ include(FetchContent)
 
 option(SPARK_TUI_BUILD_TESTS       "Build the unit tests"          ON)
 option(SPARK_TUI_BUILD_GTK         "Build the GTK4/libadwaita frontend" OFF)
-option(SPARK_TUI_BUILD_EXTENSIONS  "Build the first-party extensions" ON)
 option(SPARK_TUI_USE_SYSTEM_FTXUI  "Require a system-installed FTXUI (no fetch)" OFF)
 option(SPARK_TUI_USE_SYSTEM_JSON   "Use system nlohmann_json"      OFF)
 option(SPARK_TUI_USE_SYSTEM_HTTPLIB "Use system cpp-httplib"       OFF)
@@ -281,14 +280,6 @@ install(FILES packaging/spark-tui.svg
         COMPONENT core)
 
 # ---------------------------------------------------------------------------
-# First-party extensions (loaded through the plugin ABI, never linked into
-# spark_core)
-# ---------------------------------------------------------------------------
-if(SPARK_TUI_BUILD_EXTENSIONS)
-  add_subdirectory(extensions/forum)
-endif()
-
-# ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
 if(SPARK_TUI_BUILD_TESTS)
@@ -326,30 +317,23 @@ set(_spark_tui_components core tui)
 if(SPARK_TUI_BUILD_GTK)
   list(APPEND _spark_tui_components gtk)
 endif()
-if(SPARK_TUI_BUILD_EXTENSIONS)
-  list(APPEND _spark_tui_components forum)
-endif()
 set(CPACK_COMPONENT_CORE_DESCRIPTION
-    "Shared runtime: API and forum clients, configuration and the plugin loader.")
+    "Shared runtime: API client, configuration and the plugin loader.")
 set(CPACK_COMPONENT_TUI_DESCRIPTION
-    "Terminal frontend for Spark ORG news, contacts, platforms and the Flarum forum.")
+    "Terminal frontend for Spark ORG news, contacts and platforms, plus pages contributed by extensions.")
 if(SPARK_TUI_BUILD_GTK)
   set(CPACK_COMPONENT_GTK_DESCRIPTION
-      "GTK4 / libadwaita frontend for Spark ORG news, contacts, platforms and the Flarum forum.")
+      "GTK4 / libadwaita frontend for Spark ORG news, contacts and platforms, plus pages contributed by extensions.")
 endif()
 set(CPACK_COMPONENTS_ALL ${_spark_tui_components})
 set(CPACK_DEBIAN_CORE_PACKAGE_NAME "sparkapp-core")
 set(CPACK_DEBIAN_TUI_PACKAGE_NAME  "sparkapp-tui")
 set(CPACK_DEBIAN_GTK_PACKAGE_NAME  "sparkapp-gtk")
-set(CPACK_DEBIAN_FORUM_PACKAGE_NAME "sparkapp-extension-forum")
-set(CPACK_DEBIAN_FORUM_PACKAGE_DESCRIPTION
-    "Forum (Flarum) pages for Spark ORG clients, loaded through the plugin ABI.")
 # All binary packages come from the spark-client source package; reprepro
 # rejects a binary whose Source does not match the .dsc.
 set(CPACK_DEBIAN_CORE_PACKAGE_SOURCE "spark-client")
 set(CPACK_DEBIAN_TUI_PACKAGE_SOURCE  "spark-client")
 set(CPACK_DEBIAN_GTK_PACKAGE_SOURCE  "spark-client")
-set(CPACK_DEBIAN_FORUM_PACKAGE_SOURCE "spark-client")
 # Plugins are separate packages from separate sources. They depend on this
 # virtual package instead of an exact core version, so the ABI version decides
 # compatibility and plugin releases can move independently.
@@ -362,11 +346,6 @@ if(SPARK_TUI_DEB_SHLIBDEPS)
   set(CPACK_DEBIAN_CORE_PACKAGE_SHLIBDEPS ON)
   set(CPACK_DEBIAN_TUI_PACKAGE_SHLIBDEPS OFF)
   set(CPACK_DEBIAN_GTK_PACKAGE_SHLIBDEPS OFF)
-  set(CPACK_DEBIAN_FORUM_PACKAGE_SHLIBDEPS OFF)
-  if(TARGET spark-extension-forum)
-    set(CPACK_DEBIAN_FORUM_PACKAGE_DEPENDS
-        "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libc6, libstdc++6")
-  endif()
   if(SPARK_TUI_BUILD_GTK)
     set(CPACK_DEBIAN_GTK_PACKAGE_DEPENDS
         "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libgtk-4-1, libadwaita-1-0, libc6, libstdc++6")
@@ -382,11 +361,6 @@ else()
   set(CPACK_DEBIAN_CORE_PACKAGE_SHLIBDEPS OFF)
   set(CPACK_DEBIAN_TUI_PACKAGE_SHLIBDEPS OFF)
   set(CPACK_DEBIAN_GTK_PACKAGE_SHLIBDEPS OFF)
-  set(CPACK_DEBIAN_FORUM_PACKAGE_SHLIBDEPS OFF)
-  if(TARGET spark-extension-forum)
-    set(CPACK_DEBIAN_FORUM_PACKAGE_DEPENDS
-        "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libc6, libstdc++6")
-  endif()
   if(SPARK_TUI_BUILD_GTK)
     set(CPACK_DEBIAN_GTK_PACKAGE_DEPENDS
         "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libgtk-4-1, libadwaita-1-0, libc6, libstdc++6")

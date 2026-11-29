@@ -541,12 +541,17 @@ dpkg-deb -f build/sparkapp-gui_0.5.0_all.deb Depends Recommends
 
 > **0.5.0 落地状态**
 >
-> - 5.1–5.4、5.6 已完成：`extensions/forum` 是一个独立的
->   `sparkapp-extension-forum` 包，通过 ABI 2 加载，不链接 `spark_core`。
+> - 5.1–5.4、5.6 已完成：论坛扩展是独立仓库
+>   [`spark-client-plugins`](https://github.com/Spark-Org-IM/spark-client-plugins)
+>   里的 `plugins/forum`，打包成 `sparkapp-extension-forum`，通过 ABI 2
+>   加载，不链接 `spark_core`。本仓库不再包含 `extensions/`。
 > - 5.5 的视图渲染器完成：TUI 的“扩展”标签
 >   （`src/ui/extension_view.*`）和 GTK 的每页一个
 >   `src/gtk/extension_page.*` 都只认 `list / detail / text / error` 加
 >   附带表单。
+> - ABI 2 补齐了扩展需要的六类接口：页面内容、顶栏、设置项、通知、鉴权、
+>   服务器配置（复用已有服务器 / 自定义 / 不用服务器）。设置项和登录在
+>   0.5.0 只有宿主接口与持久化，前端入口排在 0.5.x。
 > - 论坛**登录**仍留在 core（`src/forum/auth.*`）：令牌不能跨插件 ABI
 >   传递，前端签名流程因此没有搬。管理菜单（置顶 / 锁定 / 隐藏 / 标签）
 >   和 JSON:API 控制台没有迁进扩展，排在 0.5.x / 0.6。

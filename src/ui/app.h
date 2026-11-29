@@ -159,13 +159,16 @@ class App {
   };
 
   struct TopBarEntry {
-    enum class Kind { Page, PluginAction };
+    enum class Kind { Page, PluginAction, PluginPage };
     std::string id;
     std::string title;
     std::string subtitle;
     Kind kind = Kind::Page;
     Tab page = Tab::Home;
     int action = -1;  // index into pluginActions_
+    // Set for Kind::PluginPage: the extension page opened by this entry.
+    std::string extensionPlugin;
+    std::string extensionPage;
     bool visible = true;
     bool collapsed = false;
   };

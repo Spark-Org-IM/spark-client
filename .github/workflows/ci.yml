@@ -84,19 +84,6 @@ jobs:
       - name: Build
         run: cmake --build build --parallel 4
 
-      # Extensions are loaded with dlopen() and must stay free of the core's
-      # C++ symbols, so they keep working across compiler/stdlib versions.
-      - name: Guard extensions from linking core
-        run: |
-          set -eu
-          so=build/extensions/forum/libsparkapp-extension-forum.so
-          test -f "$so"
-          if nm -D "$so" | grep -E ' U .*_ZN5spark'; then
-            echo "the forum extension references spark_core C++ symbols" >&2
-            exit 1
-          fi
-          nm -D "$so" | grep -q spark_plugin_entry
-
       - name: Test
         run: ctest --test-dir build --output-on-failure
 

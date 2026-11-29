@@ -54,6 +54,58 @@ class Host {
     return Take(api_->settings_json(api_->userdata));
   }
 
+  // ---- ABI 2 extension surface ----
+  //
+  // Every call is a safe no-op on an older host: the SDK probes struct_size
+  // before touching an appended callback.
+
+  // Shows a message in the frontend. 0 = info, 1 = warning, 2 = error.
+  void Notify(int level, const std::string& message) const {
+    if (api_ == nullptr || !HasField(&spark_host_api::notify) ||
+        api_->notify == nullptr) {
+      return;
+    }
+    api_->notify(api_->userdata, level, message.c_str());
+  }
+
+  // Sign-in state for this module's server. Empty string on an old host.
+  std::string AuthStatus() const {
+    return CallString(&spark_host_api::auth_status);
+  }
+
+  // {"username":..,"password":..} for a username/password service. Returns
+  // {"ok":true,"user":{...}} or {"ok":false,"error":{...}}.
+  std::string AuthLogin(const std::string& credentials_json) const {
+    if (api_ == nullptr || !HasField(&spark_host_api::auth_login) ||
+        api_->auth_login == nullptr) {
+      return {};
+    }
+    return Take(api_->auth_login(
+        api_->userdata,
+        credentials_json.empty() ? "{}" : credentials_json.c_str()));
+  }
+
+  std::string AuthLogout() const {
+    return CallString(&spark_host_api::auth_logout);
+  }
+
+  // {"values":{...}} owned by the host.
+  std::string PluginSettings() const {
+    return CallString(&spark_host_api::plugin_settings);
+  }
+
+  // Merges {"values":{...}} (or a bare object) and returns the new values, or
+  // {"ok":false,"error":{...}}.
+  std::string SavePluginSettings(const std::string& settings_json) const {
+    if (api_ == nullptr || !HasField(&spark_host_api::plugin_settings_save) ||
+        api_->plugin_settings_save == nullptr) {
+      return {};
+    }
+    return Take(api_->plugin_settings_save(
+        api_->userdata,
+        settings_json.empty() ? "{}" : settings_json.c_str()));
+  }
+
   void Log(int level, const std::string& message) const {
     if (api_ == nullptr || api_->log == nullptr) return;
     api_->log(api_->userdata, level, message.c_str());
@@ -61,6 +113,16 @@ class Host {
 
  private:
   using RequestFn = char* (*)(void*, const char*, const char*, const char*);
+
+  // Calls a char* (*)(void*) getter declared with `field`, or returns an
+  // empty string when the host predates it.
+  template <typename Field>
+  std::string CallString(Field spark_host_api::*field) const {
+    if (api_ == nullptr || !HasField(field)) return {};
+    auto fn = api_->*field;
+    if (fn == nullptr) return {};
+    return Take(fn(api_->userdata));
+  }
 
   // True when the host table is large enough to contain `field`, i.e. when
   // the host actually implements that ABI revision. Modules compiled against
@@ -157,6 +219,19 @@ class Plugin {
     return "{\"ok\":false,\"message\":\"this plugin accepts no forms\"}";
   }
 
+  // ABI 2 declarations. All three are optional and default to "nothing".
+
+  // Top bar / navigation shortcuts; see plugin/api.h for the descriptor.
+  virtual std::string TopbarJson() const { return "[]"; }
+  // Candidate settings form; the host stores the values.
+  virtual std::string SettingsSchemaJson() const { return "{}"; }
+  // Which backend the module talks to:
+  //   {"kind":"none"}
+  //   {"kind":"host","service":"forum"}
+  //   {"kind":"custom","title":{...},"url":"https://...","auth":"bearer"}
+  // request("@self", ...) is resolved through it.
+  virtual std::string ServerJson() const { return "{\"kind\":\"none\"}"; }
+
   // The host reads metadata through this instead of calling virtual methods
   // across the module boundary.
   std::string InfoJson() const {
@@ -212,12 +287,23 @@ class Plugin {
     return SparkPluginDup(reinterpret_cast<Class*>(plugin)->SubmitJson(      \
         form == nullptr ? "{}" : form));                                     \
   }                                                                          \
+  char* SparkPluginTopbar(spark_plugin* plugin) {                            \
+    return SparkPluginDup(reinterpret_cast<Class*>(plugin)->TopbarJson());   \
+  }                                                                          \
+  char* SparkPluginSettingsSchema(spark_plugin* plugin) {                    \
+    return SparkPluginDup(                                                   \
+        reinterpret_cast<Class*>(plugin)->SettingsSchemaJson());             \
+  }                                                                          \
+  char* SparkPluginServer(spark_plugin* plugin) {                            \
+    return SparkPluginDup(reinterpret_cast<Class*>(plugin)->ServerJson());   \
+  }                                                                          \
   void SparkPluginFree(char* value) { std::free(value); }                    \
   const spark_plugin_api SparkPluginApi = {                                  \
       sizeof(spark_plugin_api), SPARK_PLUGIN_ABI_VERSION,                    \
       &SparkPluginCreate, &SparkPluginDestroy, &SparkPluginInfo,             \
       &SparkPluginActions, &SparkPluginRun, &SparkPluginFree,                \
-      &SparkPluginPages, &SparkPluginView, &SparkPluginSubmit};              \
+      &SparkPluginPages, &SparkPluginView, &SparkPluginSubmit,               \
+      &SparkPluginTopbar, &SparkPluginSettingsSchema, &SparkPluginServer};   \
   }                                                                          \
   extern "C" {                                                               \
   SPARK_PLUGIN_ENTRY const spark_plugin_api* spark_plugin_entry(             \

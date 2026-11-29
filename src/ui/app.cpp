@@ -40,6 +40,25 @@ std::string MaskPassword(const std::string& password) {
   return masked;
 }
 
+// Picks a label from a plugin-provided {"zh-cn":"..","en-us":".."} object.
+std::string LocalizedPluginLabel(const nlohmann::json& label,
+                                 const std::string& lang) {
+  if (label.is_string()) return label.get<std::string>();
+  if (!label.is_object() || label.empty()) return {};
+  const std::string tag = ToLower(Trim(lang));
+  const std::string base = tag.substr(0, tag.find('-'));
+  for (const std::string& key : {tag, base}) {
+    if (!key.empty() && label.contains(key) && label.at(key).is_string()) {
+      return label.at(key).get<std::string>();
+    }
+  }
+  for (const auto& [key, value] : label.items()) {
+    (void)key;
+    if (value.is_string()) return value.get<std::string>();
+  }
+  return {};
+}
+
 Element ScrollLines(const std::vector<std::string>& lines, int& scroll,
                     int height) {
   const int max_scroll =
@@ -1756,6 +1775,11 @@ std::string App::Hints() const { return T("? 帮助", "? Help"); }
 // ---------------------------------------------------------------------------
 
 Element App::Render() {
+  // Extensions may notify from worker threads; the host queues the messages
+  // and the status line shows them one frame later.
+  for (const PluginNotification& notification : plugins_.DrainNotifications()) {
+    if (!notification.message.empty()) status_ = notification.message;
+  }
   extensions_.SetLanguage(lang_);
   extensions_.SetSize(screen_.dimx(), screen_.dimy());
   Element body = help_ ? HelpView() : Content();
@@ -3704,6 +3728,41 @@ void App::RebuildTopBar() {
     add(std::move(entry), false, true);
   }
 
+  // Shortcuts declared by extensions through topbar_json(). A "page" entry
+  // opens one of the extension tabs; an "action" entry runs a one-shot
+  // action, exactly like the entries above.
+  for (const PluginTopbarEntry& shortcut : plugins_.Topbar()) {
+    TopBarEntry entry;
+    entry.id = shortcut.id;
+    entry.title = LocalizedPluginLabel(shortcut.title, lang_);
+    if (entry.title.empty()) entry.title = shortcut.id;
+    entry.subtitle = shortcut.pluginId;
+    for (const PluginInfo& info : plugins_.Plugins()) {
+      if (info.id == shortcut.pluginId) {
+        entry.subtitle = info.name;
+        break;
+      }
+    }
+    if (shortcut.kind == "page") {
+      entry.kind = TopBarEntry::Kind::PluginPage;
+      entry.extensionPlugin = shortcut.pluginId;
+      entry.extensionPage = shortcut.target;
+      add(std::move(entry), shortcut.visible, shortcut.collapsed);
+      continue;
+    }
+    const auto it = std::find_if(
+        pluginActions_.begin(), pluginActions_.end(),
+        [&](const PluginAction& action) {
+          return action.pluginId == shortcut.pluginId &&
+                 action.id == shortcut.target;
+        });
+    if (it == pluginActions_.end()) continue;
+    if (!PluginScopesAllow(*it, cfg_.token.scopes)) continue;
+    entry.kind = TopBarEntry::Kind::PluginAction;
+    entry.action = static_cast<int>(std::distance(pluginActions_.begin(), it));
+    add(std::move(entry), shortcut.visible, shortcut.collapsed);
+  }
+
   const std::vector<TopBarState> states =
       MergeTopBarStates(specs, cfg_.topBar);
   topBar_.clear();
@@ -3835,6 +3894,12 @@ void App::ActivateTopBarItem(int index) {
   TopBarEntry& entry = topBar_[static_cast<std::size_t>(index)];
   if (entry.kind == TopBarEntry::Kind::Page) {
     SwitchTab(entry.page);
+    topBarSelected_ = index;
+    return;
+  }
+  if (entry.kind == TopBarEntry::Kind::PluginPage) {
+    SwitchTab(Tab::Extensions);
+    extensions_.OpenPage(entry.extensionPlugin, entry.extensionPage);
     topBarSelected_ = index;
     return;
   }

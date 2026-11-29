@@ -107,6 +107,32 @@ void ExtensionView::Activate() {
   }
 }
 
+void ExtensionView::OpenPage(const std::string& pluginId,
+                             const std::string& pageId) {
+  LoadPages();
+  for (int i = 0; i < static_cast<int>(pages_.size()); ++i) {
+    const PluginPage& page = pages_[static_cast<std::size_t>(i)];
+    if (page.id != pageId) continue;
+    if (!pluginId.empty() && page.pluginId != pluginId) continue;
+    if (page_ == i && !form_.active && view_.is_object()) {
+      pageSelected_ = i;
+      return;
+    }
+    page_ = i;
+    pageSelected_ = i;
+    item_.clear();
+    next_.clear();
+    trail_.clear();
+    selected_ = 0;
+    scroll_ = 0;
+    form_.active = false;
+    view_ = nlohmann::json::object();
+    error_.clear();
+    LoadView({}, {});
+    return;
+  }
+}
+
 void ExtensionView::Reload() {
   if (form_.active) {
     form_.active = false;

@@ -42,6 +42,9 @@ class ExtensionView {
   // Called when the tab becomes visible. Loads the page list and the first
   // page on demand.
   void Activate();
+  // Opens a specific contributed page; used by top bar shortcuts. `pluginId`
+  // may be empty when the page id is unique.
+  void OpenPage(const std::string& pluginId, const std::string& pageId);
   // Re-fetches the current page (r / F5).
   void Reload();
 

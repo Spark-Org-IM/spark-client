@@ -472,13 +472,16 @@ cd build && cpack -G DEB
 # 终端
 sudo apt install ./sparkapp-core_*.deb ./sparkapp-tui_*.deb
 # 图形
-sudo apt install ./sparkapp-core_*.deb ./sparkapp-gui_*.deb
-# 可选插件由独立项目构建，不随本项目的发布包提供
+sudo apt install ./sparkapp-core_*.deb ./sparkapp-gtk_*.deb
+# 论坛页面（可选，由插件仓库构建）
+sudo apt install ./sparkapp-extension-forum_*.deb
 ```
 
-插件**不在本项目里构建**。官方插件（新闻管理、论坛管理）在独立项目
-`spark-client-plugins` 中，第三方插件也各自单独构建；主项目只安装 SDK 头文件
-并提供 `spark-plugin-abi-<N>` 虚拟包。构建方法见
+插件和扩展**不在本项目里构建**。官方插件（新闻管理、论坛管理）和论坛扩展
+（`sparkapp-extension-forum`）都在独立项目
+[`spark-client-plugins`](https://github.com/Spark-Org-IM/spark-client-plugins) 中，
+第三方插件也各自单独构建；主项目只安装 SDK 头文件并提供
+`spark-plugin-abi-<N>` 虚拟包。构建方法见
 [`dev-docs/PLUGINS.md`](dev-docs/PLUGINS.md#6-构建与打包)。
 
 依赖计算：
@@ -518,10 +521,12 @@ sudo apt install ./sparkapp-core_*.deb ./sparkapp-gui_*.deb
 GTK / GNOME 前端设计、GUI/TUI 启动检测、libadwaita 主题和打包方式见
 [`dev-docs/GTK.md`](dev-docs/GTK.md)。
 
-可选插件（新闻管理、论坛管理等）以 `sparkapp-plugin-*` 独立包安装，运行时
-由 `spark_core` 的 C ABI 动态加载；前端包不依赖任何插件。TUI 中按 `P` 打开
-插件动作列表；GTK 在至少一个动作可用时显示“插件”页。插件动作可以固定到
-顶栏（设置 → 顶栏元素）。插件接口、动作模型和安全边界见
+可选插件（新闻管理、论坛管理等）以 `sparkapp-plugin-*` 独立包安装，论坛页面
+以 `sparkapp-extension-forum` 安装，运行时都由 `spark_core` 的 C ABI 动态
+加载；前端包不依赖任何插件，只用 `Recommends` 提示。TUI 中按 `P` 打开插件
+动作列表，扩展页面在“扩展”标签里；GTK 在至少一个动作可用时显示“插件”页，
+每个扩展页面直接成为侧栏页。插件动作和扩展入口可以固定到顶栏（设置 →
+顶栏元素）。六类扩展接口（页面、顶栏、设置、通知、鉴权、服务器）见
 [`dev-docs/PLUGINS.md`](dev-docs/PLUGINS.md)，顶栏配置与两端交互见
 [`dev-docs/TOPBAR.md`](dev-docs/TOPBAR.md)。
 

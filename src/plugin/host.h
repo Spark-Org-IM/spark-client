@@ -48,12 +48,53 @@ struct PluginPage {
   int order = 100;
 };
 
+// One top bar / navigation shortcut declared by a module through
+// topbar_json(). `kind` is "page" (open an extension page) or "action" (run a
+// one-shot plugin action).
+struct PluginTopbarEntry {
+  std::string id;  // "extension:<plugin>:<entry>"
+  std::string pluginId;
+  nlohmann::json title;
+  std::string icon;
+  std::string kind = "page";
+  std::string target;
+  int order = 100;
+  bool visible = true;
+  bool collapsed = false;
+};
+
+// One item of a module's settings form (settings_schema_json()). The host
+// renders these in its settings window and stores the values, so a module
+// never touches the user's config file.
+struct PluginSettingField {
+  std::string key;
+  std::string type = "text";  // text / url / number / bool / password / choice
+  nlohmann::json label;
+  nlohmann::json help;
+  std::string default_value;
+  std::vector<std::string> choices;
+  bool required = false;
+};
+
+struct PluginSettingsSchema {
+  std::string pluginId;
+  std::vector<PluginSettingField> fields;
+};
+
+// A message a module asked the host to show. Frontends drain the queue on
+// their next frame and render it (status line / toast).
+struct PluginNotification {
+  std::string pluginId;
+  int level = 0;  // 0 info, 1 warning, 2 error
+  std::string message;
+};
+
 // Loads optional plugin shared objects and proxies their requests. The host
 // never gives a plugin access to Config, ApiClient or any token; plugins only
 // see the narrow C ABI in plugin/api.h.
 class PluginHost {
  public:
-  PluginHost(ApiClient* api, const Config* config);
+  PluginHost(ApiClient* api, Config* config);
   ~PluginHost();
 
   PluginHost(const PluginHost&) = delete;
@@ -70,6 +111,34 @@ class PluginHost {
   // Pages from every ABI 2 module, sorted by `order`. Frontends render one
   // entry per page and call View() when the user opens it.
   std::vector<PluginPage> Pages() const;
+
+  // Optional top bar / navigation shortcuts declared by the modules, sorted
+  // by `order`. Frontends merge them with their own entries; saved user
+  // preferences still decide visibility and position.
+  std::vector<PluginTopbarEntry> Topbar() const;
+
+  // Settings forms a module asked the host to render. Frontends show one
+  // section per schema and persist through SaveSettings().
+  std::vector<PluginSettingsSchema> SettingSchemas() const;
+  // Current values for one module as {"values":{...}}. Unknown modules and
+  // modules without a settings file return an empty object.
+  nlohmann::json Settings(const std::string& pluginId) const;
+  // Merges `values` into the module's settings file. Must be called from a
+  // worker thread (file I/O).
+  bool SaveSettings(const std::string& pluginId,
+                    const nlohmann::json& values, std::string& error);
+
+  // Sign-in state / actions for the module's server, as documented in
+  // plugin/api.h. Login and logout may write the configuration and therefore
+  // run on a worker thread; status only reads it.
+  nlohmann::json AuthStatus(const std::string& pluginId) const;
+  nlohmann::json AuthLogin(const std::string& pluginId,
+                           const nlohmann::json& credentials);
+  nlohmann::json AuthLogout(const std::string& pluginId);
+
+  // Takes every queued notification. Frontends call this once per frame and
+  // render the messages with their own notification style.
+  std::vector<PluginNotification> DrainNotifications();
 
   // Runs one action. Must be called from a worker thread; requests are
   // proxied through the host, which owns the credentials.
@@ -93,6 +162,7 @@ class PluginHost {
 
  private:
   struct Loaded;
+  struct Module;
 
   static char* ApiRequestThunk(void* userdata, const char* method,
                                const char* path, const char* body);
@@ -104,25 +174,50 @@ class PluginHost {
   static char* SettingsThunk(void* userdata);
   static void LogThunk(void* userdata, int level, const char* message);
   static void FreeThunk(char* value);
+  static void NotifyThunk(void* userdata, int level, const char* message);
+  static char* AuthStatusThunk(void* userdata);
+  static char* AuthLoginThunk(void* userdata, const char* credentials_json);
+  static char* AuthLogoutThunk(void* userdata);
+  static char* PluginSettingsThunk(void* userdata);
+  static char* PluginSettingsSaveThunk(void* userdata,
+                                       const char* settings_json);
 
   int LoadFile(const std::string& path);
-  // `service` is "api" or "forum"; anything else is rejected.
+  // Internal lookup. Returns mutable state even from const methods: settings
+  // files and the notify queue are read-only for the caller.
+  Module* FindModule(const std::string& pluginId) const;
+  // `service` is "api" or "forum"; anything else is rejected. "@self" is
+  // resolved through the calling module's server descriptor.
   std::string RequestJson(const char* service, const char* method,
                           const char* path, const char* body) const;
+  std::string RequestForModule(const Module& module, const char* service,
+                               const char* method, const char* path,
+                               const char* body) const;
   // Proxied Flarum request. The token stays in the host: the extension only
   // ever sees JSON.
   std::string ForumRequest(const char* method, const char* path,
                            const nlohmann::json& body) const;
+  // Proxied request to an extension-defined server ("custom" descriptor).
+  std::string CustomRequest(const Module& module, const char* method,
+                            const char* path,
+                            const nlohmann::json& body) const;
+
+  std::string SettingsPath(const std::string& pluginId) const;
+  nlohmann::json ReadSettings(const std::string& pluginId) const;
+  bool WriteSettings(const std::string& pluginId,
+                     const nlohmann::json& values, std::string& error) const;
 
   ApiClient* api_ = nullptr;
-  const Config* config_ = nullptr;
+  Config* config_ = nullptr;
   std::string dataRoot_;
-  spark_host_api hostApi_{};
   std::vector<std::unique_ptr<Loaded>> loaded_;
   std::vector<PluginInfo> plugins_;
   // Guards view_json / submit_json calls: a module instance is not required
   // to be re-entrant across frontends even though each call runs on a worker.
   mutable std::mutex viewMutex_;
+  // Notifications queued by modules from worker threads, drained by the UI.
+  mutable std::mutex notifyMutex_;
+  std::vector<PluginNotification> notifications_;
 };
 
 // Whether an action's declared scopes are all present in the token scopes.

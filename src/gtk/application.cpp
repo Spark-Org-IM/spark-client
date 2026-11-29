@@ -14,6 +14,7 @@
 #include "gtk/pages/plugins_page.h"
 #include "gtk/widgets.h"
 #include "i18n.h"
+#include "util.h"
 
 namespace spark::gtk {
 namespace {
@@ -40,6 +41,25 @@ const char* IconFor(const std::string& id) {
   if (id == "me") return "avatar-default-symbolic";
   if (id == "plugins") return "application-x-addon-symbolic";
   return "application-x-executable-symbolic";
+}
+
+// Picks a label from a plugin-provided {"zh-cn":"..","en-us":".."} object.
+std::string LocalizedPluginLabel(const nlohmann::json& label,
+                                 const std::string& lang) {
+  if (label.is_string()) return label.get<std::string>();
+  if (!label.is_object() || label.empty()) return {};
+  const std::string tag = ToLower(Trim(lang));
+  const std::string base = tag.substr(0, tag.find('-'));
+  for (const std::string& key : {tag, base}) {
+    if (!key.empty() && label.contains(key) && label.at(key).is_string()) {
+      return label.at(key).get<std::string>();
+    }
+  }
+  for (const auto& [key, value] : label.items()) {
+    (void)key;
+    if (value.is_string()) return value.get<std::string>();
+  }
+  return {};
 }
 
 GtkWidget* MakeSidebarRow(const std::string& title, const char* icon) {
@@ -81,6 +101,7 @@ Application::Application(AdwApplication* app, Config config)
     if (!running_.load()) return;
     PostToMainThread([this] {
       if (running_.load() && worker_) worker_->Drain();
+      DrainPluginNotifications();
     });
   });
 }
@@ -366,9 +387,28 @@ void Application::RebuildTopBarItems() {
   specs.reserve(pages_.size() + pluginActions_.size());
   items.reserve(specs.capacity());
 
+  // Extensions may suggest shortcuts. A "page" shortcut describes the
+  // contributed page itself (GTK already shows every page in the sidebar, so
+  // it only contributes the default visibility); an "action" shortcut adds a
+  // pinned entry for a one-shot action.
+  const std::vector<PluginTopbarEntry> shortcuts = plugins_.Topbar();
+  auto page_shortcut =
+      [&](const std::string& pageId) -> const PluginTopbarEntry* {
+    for (const PluginTopbarEntry& shortcut : shortcuts) {
+      if (shortcut.kind == "page" && shortcut.target == pageId) {
+        return &shortcut;
+      }
+    }
+    return nullptr;
+  };
+
   for (const auto& page : pages_) {
     TopBarSpec spec;
     spec.id = std::string("page:") + page->Id();
+    if (const PluginTopbarEntry* shortcut = page_shortcut(page->Id())) {
+      spec.visible = shortcut->visible;
+      spec.collapsed = shortcut->collapsed;
+    }
     specs.push_back(spec);
 
     TopBarItem item;
@@ -399,6 +439,46 @@ void Application::RebuildTopBarItems() {
     }
     item.kind = TopBarItem::Kind::PluginAction;
     item.action = i;
+    items.push_back(std::move(item));
+  }
+
+  const std::string lang = UiLanguage(config_);
+  for (const PluginTopbarEntry& shortcut : shortcuts) {
+    if (shortcut.kind != "action") continue;
+    const auto position = std::find_if(
+        pluginActions_.begin(), pluginActions_.end(),
+        [&](const PluginAction& action) {
+          return action.pluginId == shortcut.pluginId &&
+                 action.id == shortcut.target;
+        });
+    if (position == pluginActions_.end()) continue;
+    const bool duplicate =
+        std::any_of(items.begin(), items.end(),
+                    [&](const TopBarItem& item) {
+                      return item.id == shortcut.id;
+                    });
+    if (duplicate) continue;
+
+    TopBarSpec spec;
+    spec.id = shortcut.id;
+    spec.visible = shortcut.visible;
+    spec.collapsed = shortcut.collapsed;
+    specs.push_back(spec);
+
+    TopBarItem item;
+    item.id = shortcut.id;
+    item.title = LocalizedPluginLabel(shortcut.title, lang);
+    if (item.title.empty()) item.title = shortcut.id;
+    item.subtitle = shortcut.pluginId;
+    for (const PluginInfo& info : plugins_.Plugins()) {
+      if (info.id == shortcut.pluginId) {
+        item.subtitle = info.name;
+        break;
+      }
+    }
+    item.kind = TopBarItem::Kind::PluginAction;
+    item.action = static_cast<int>(
+        std::distance(pluginActions_.begin(), position));
     items.push_back(std::move(item));
   }
 
@@ -654,6 +734,14 @@ void Application::Toast(const std::string& message) {
   if (toast_overlay_ == nullptr) return;
   AdwToast* toast = adw_toast_new(message.c_str());
   adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(toast_overlay_), toast);
+}
+
+void Application::DrainPluginNotifications() {
+  for (const PluginNotification& notification :
+       plugins_.DrainNotifications()) {
+    if (notification.message.empty()) continue;
+    Toast(notification.message);
+  }
 }
 
 void Application::ShowSettings() {

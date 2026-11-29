@@ -35,6 +35,8 @@ class Application {
   void ShowPage(const std::string& id);
   void PushDetail(const std::string& title, GtkWidget* content);
   void Toast(const std::string& message);
+  // Shows the messages extensions queued through the host.
+  void DrainPluginNotifications();
   void ShowSettings();
   void ShowAbout();
   void ShowTopBarSettings();

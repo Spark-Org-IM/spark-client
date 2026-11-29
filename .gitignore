@@ -181,5 +181,5 @@ debian/*.substvars
 debian/*.debhelper.log
 debian/sparkapp-core/
 debian/sparkapp-tui/
-debian/sparkapp-gui/
+debian/sparkapp-gtk/
 debian/sparkapp-plugin-news/

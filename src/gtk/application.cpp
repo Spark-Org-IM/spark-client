@@ -7,13 +7,14 @@
 #include <utility>
 
 #include "gtk/detail.h"
-#include "gtk/pages/forum_page.h"
+#include "gtk/extension_page.h"
 #include "gtk/pages/home_page.h"
 #include "gtk/pages/list_page.h"
 #include "gtk/pages/me_page.h"
 #include "gtk/pages/plugins_page.h"
 #include "gtk/widgets.h"
 #include "i18n.h"
+#include "util.h"
 
 namespace spark::gtk {
 namespace {
@@ -40,6 +41,25 @@ const char* IconFor(const std::string& id) {
   if (id == "me") return "avatar-default-symbolic";
   if (id == "plugins") return "application-x-addon-symbolic";
   return "application-x-executable-symbolic";
+}
+
+// Picks a label from a plugin-provided {"zh-cn":"..","en-us":".."} object.
+std::string LocalizedPluginLabel(const nlohmann::json& label,
+                                 const std::string& lang) {
+  if (label.is_string()) return label.get<std::string>();
+  if (!label.is_object() || label.empty()) return {};
+  const std::string tag = ToLower(Trim(lang));
+  const std::string base = tag.substr(0, tag.find('-'));
+  for (const std::string& key : {tag, base}) {
+    if (!key.empty() && label.contains(key) && label.at(key).is_string()) {
+      return label.at(key).get<std::string>();
+    }
+  }
+  for (const auto& [key, value] : label.items()) {
+    (void)key;
+    if (value.is_string()) return value.get<std::string>();
+  }
+  return {};
 }
 
 GtkWidget* MakeSidebarRow(const std::string& title, const char* icon) {
@@ -75,14 +95,13 @@ Application::Application(AdwApplication* app, Config config)
     : app_(app),
       config_(std::move(config)),
       api_(config_.EffectiveMain(), config_.insecure, config_.token.plaintext),
-      forum_(config_.EffectiveForum(), config_.insecure,
-             config_.forum.token),
-      plugins_(&api_, &forum_, &config_) {
+      plugins_(&api_, &config_) {
   plugins_.LoadAll();
   worker_ = std::make_unique<Worker>([this] {
     if (!running_.load()) return;
     PostToMainThread([this] {
       if (running_.load() && worker_) worker_->Drain();
+      DrainPluginNotifications();
     });
   });
 }
@@ -100,7 +119,6 @@ void Application::Activate() {
 PageContext Application::MakeContext() {
   PageContext ctx;
   ctx.api = &api_;
-  ctx.forum = &forum_;
   ctx.config = &config_;
   ctx.worker = worker_.get();
   ctx.plugins = &plugins_;
@@ -131,7 +149,11 @@ void Application::BuildPages() {
   pages_.push_back(std::make_unique<ListPage>(
       "platform", "platform", T(ctx, "平台", "Platform"),
       "network-workgroup-symbolic", ctx));
-  pages_.push_back(std::make_unique<ForumPage>(ctx));
+  // One page per extension page; the renderer is generic, so a new extension
+  // shows up here without touching the GTK frontend.
+  for (const PluginPage& page : plugins_.Pages()) {
+    pages_.push_back(std::make_unique<ExtensionPage>(ctx, page));
+  }
   pages_.push_back(std::make_unique<MePage>(ctx));
   if (HasVisiblePluginActions(ctx)) {
     pages_.push_back(std::make_unique<PluginsPage>(ctx));
@@ -365,9 +387,28 @@ void Application::RebuildTopBarItems() {
   specs.reserve(pages_.size() + pluginActions_.size());
   items.reserve(specs.capacity());
 
+  // Extensions may suggest shortcuts. A "page" shortcut describes the
+  // contributed page itself (GTK already shows every page in the sidebar, so
+  // it only contributes the default visibility); an "action" shortcut adds a
+  // pinned entry for a one-shot action.
+  const std::vector<PluginTopbarEntry> shortcuts = plugins_.Topbar();
+  auto page_shortcut =
+      [&](const std::string& pageId) -> const PluginTopbarEntry* {
+    for (const PluginTopbarEntry& shortcut : shortcuts) {
+      if (shortcut.kind == "page" && shortcut.target == pageId) {
+        return &shortcut;
+      }
+    }
+    return nullptr;
+  };
+
   for (const auto& page : pages_) {
     TopBarSpec spec;
     spec.id = std::string("page:") + page->Id();
+    if (const PluginTopbarEntry* shortcut = page_shortcut(page->Id())) {
+      spec.visible = shortcut->visible;
+      spec.collapsed = shortcut->collapsed;
+    }
     specs.push_back(spec);
 
     TopBarItem item;
@@ -398,6 +439,46 @@ void Application::RebuildTopBarItems() {
     }
     item.kind = TopBarItem::Kind::PluginAction;
     item.action = i;
+    items.push_back(std::move(item));
+  }
+
+  const std::string lang = UiLanguage(config_);
+  for (const PluginTopbarEntry& shortcut : shortcuts) {
+    if (shortcut.kind != "action") continue;
+    const auto position = std::find_if(
+        pluginActions_.begin(), pluginActions_.end(),
+        [&](const PluginAction& action) {
+          return action.pluginId == shortcut.pluginId &&
+                 action.id == shortcut.target;
+        });
+    if (position == pluginActions_.end()) continue;
+    const bool duplicate =
+        std::any_of(items.begin(), items.end(),
+                    [&](const TopBarItem& item) {
+                      return item.id == shortcut.id;
+                    });
+    if (duplicate) continue;
+
+    TopBarSpec spec;
+    spec.id = shortcut.id;
+    spec.visible = shortcut.visible;
+    spec.collapsed = shortcut.collapsed;
+    specs.push_back(spec);
+
+    TopBarItem item;
+    item.id = shortcut.id;
+    item.title = LocalizedPluginLabel(shortcut.title, lang);
+    if (item.title.empty()) item.title = shortcut.id;
+    item.subtitle = shortcut.pluginId;
+    for (const PluginInfo& info : plugins_.Plugins()) {
+      if (info.id == shortcut.pluginId) {
+        item.subtitle = info.name;
+        break;
+      }
+    }
+    item.kind = TopBarItem::Kind::PluginAction;
+    item.action = static_cast<int>(
+        std::distance(pluginActions_.begin(), position));
     items.push_back(std::move(item));
   }
 
@@ -655,6 +736,14 @@ void Application::Toast(const std::string& message) {
   adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(toast_overlay_), toast);
 }
 
+void Application::DrainPluginNotifications() {
+  for (const PluginNotification& notification :
+       plugins_.DrainNotifications()) {
+    if (notification.message.empty()) continue;
+    Toast(notification.message);
+  }
+}
+
 void Application::ShowSettings() {
   if (settings_window_ != nullptr) {
     gtk_window_present(GTK_WINDOW(settings_window_));
@@ -762,6 +851,55 @@ void Application::ShowSettings() {
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(navigation), topbar_row);
   adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
                            ADW_PREFERENCES_GROUP(navigation));
+
+  // Extension manager. The switch persists immediately; pages and top bar
+  // entries are rebuilt at startup, so the change is announced as such.
+  GtkWidget* extensions = adw_preferences_group_new();
+  adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(extensions),
+                                  T(ctx, "扩展", "Extensions").c_str());
+  adw_preferences_group_set_description(
+      ADW_PREFERENCES_GROUP(extensions),
+      T(ctx,
+        "停用后扩展不再提供页面、动作和顶栏入口；设置与登录状态保留。",
+        "A disabled extension contributes no pages, actions or top bar "
+        "entries; its settings and sign-in stay.")
+          .c_str());
+  const std::vector<PluginEntry> plugin_entries = plugins_.Entries();
+  if (plugin_entries.empty()) {
+    AddInfoRow(extensions, T(ctx, "未安装扩展", "No extensions installed"),
+               "");
+  }
+  for (const PluginEntry& entry : plugin_entries) {
+    GtkWidget* row = adw_switch_row_new();
+    adw_preferences_row_set_title(
+        ADW_PREFERENCES_ROW(row),
+        (entry.info.name.empty() ? entry.info.id : entry.info.name).c_str());
+    std::string subtitle;
+    if (!entry.info.version.empty()) subtitle = entry.info.version;
+    if (entry.serverKind == "host") {
+      if (!subtitle.empty()) subtitle += " · ";
+      subtitle += entry.serverService;
+    } else if (entry.serverKind == "custom") {
+      if (!subtitle.empty()) subtitle += " · ";
+      subtitle += entry.serverUrl.empty() ? T(ctx, "自定义服务器",
+                                              "custom server")
+                                          : entry.serverUrl;
+    }
+    if (!subtitle.empty()) subtitle += " · ";
+    subtitle += std::to_string(entry.pageCount) + T(ctx, " 个页面",
+                                                      " pages") +
+                " · " + std::to_string(entry.actionCount) +
+                T(ctx, " 个动作", " actions");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle.c_str());
+    adw_switch_row_set_active(ADW_SWITCH_ROW(row), entry.enabled);
+    g_object_set_data_full(G_OBJECT(row), "plugin-id",
+                           g_strdup(entry.info.id.c_str()), g_free);
+    g_signal_connect(row, "notify::active",
+                     G_CALLBACK(&Application::OnExtensionToggled), this);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(extensions), row);
+  }
+  adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
+                           ADW_PREFERENCES_GROUP(extensions));
 
   GtkWidget* accounts = adw_preferences_group_new();
   adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(accounts),
@@ -1069,6 +1207,26 @@ void Application::OnRawToggled(GObject* object, GParamSpec*, gpointer data) {
   auto* self = static_cast<Application*>(data);
   self->config_.showRawDetails = adw_switch_row_get_active(ADW_SWITCH_ROW(object));
   self->config_.Save();
+}
+
+void Application::OnExtensionToggled(GObject* object, GParamSpec*,
+                                     gpointer data) {
+  auto* self = static_cast<Application*>(data);
+  const char* id =
+      static_cast<const char*>(g_object_get_data(object, "plugin-id"));
+  if (id == nullptr) return;
+  const bool enabled = adw_switch_row_get_active(ADW_SWITCH_ROW(object));
+  std::string error;
+  if (!self->plugins_.SetEnabled(id, enabled, error)) {
+    self->Toast(error);
+    return;
+  }
+  const std::string lang = UiLanguage(self->config_);
+  self->Toast(Tr(enabled ? "已启用，重启后生效"
+                         : "已停用，重启后生效",
+                 enabled ? "Enabled; takes effect after a restart"
+                         : "Disabled; takes effect after a restart",
+                 lang));
 }
 
 }  // namespace spark::gtk

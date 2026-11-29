@@ -10,7 +10,6 @@
 
 #include "api/client.h"
 #include "config.h"
-#include "forum/client.h"
 #include "gtk/page.h"
 #include "plugin/host.h"
 #include "worker.h"
@@ -36,6 +35,8 @@ class Application {
   void ShowPage(const std::string& id);
   void PushDetail(const std::string& title, GtkWidget* content);
   void Toast(const std::string& message);
+  // Shows the messages extensions queued through the host.
+  void DrainPluginNotifications();
   void ShowSettings();
   void ShowAbout();
   void ShowTopBarSettings();
@@ -92,11 +93,12 @@ class Application {
   static void OnLanguageChanged(GObject* object, GParamSpec* spec,
                                 gpointer data);
   static void OnRawToggled(GObject* object, GParamSpec* spec, gpointer data);
+  static void OnExtensionToggled(GObject* object, GParamSpec* spec,
+                                 gpointer data);
 
   AdwApplication* app_ = nullptr;
   Config config_;
   ApiClient api_;
-  ForumClient forum_;
   PluginHost plugins_;
   std::vector<std::unique_ptr<Page>> pages_;
   std::vector<PluginAction> pluginActions_;

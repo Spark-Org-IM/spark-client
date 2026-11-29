@@ -8,7 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include "api/client.h"
-#include "forum/client.h"
+#include "forum/auth.h"
 #include "util.h"
 
 namespace spark {
@@ -216,15 +216,13 @@ SyncOutcome SyncInstanceConfig(Config& cfg) {
       // A manual forum override wins; refresh the fallback without probing.
       cfg.instance.autoForum = forum;
     } else {
-      ForumClient probe(forum, cfg.insecure, cfg.forum.token);
-      const auto result =
-          probe.RawRequest("GET", "/api", nlohmann::json::object());
-      if (result.ok) {
+      std::string error;
+      if (ForumTokenWorks(forum, cfg.insecure, cfg.forum.token, error)) {
         cfg.instance.autoForum = forum;
       } else {
         outcome.forumHeld = true;
-        outcome.forumRejected =
-            result.error.status == 401 || result.error.status == 403;
+        outcome.forumRejected = error.find("401") != std::string::npos ||
+                                error.find("403") != std::string::npos;
       }
     }
   }

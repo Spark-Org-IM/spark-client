@@ -2,18 +2,17 @@
 
 Spark ORG 客户端，包含终端前端 `spark-tui`（基于
 [FTXUI](https://github.com/ArthurSonzogni/FTXUI)）和 GTK4 / libadwaita 前端
-`spark-gui`，共享同一套 `spark_core`，使用 C++20。
+`spark-gtk`，共享同一套 `spark_core`，使用 C++20。
 
 ## 功能
 
 - 启动主页：站点名称与最近新闻预览；服务地址等技术信息收进设置
 - 浏览新闻 / 联系 / 平台（分页、详情、搜索）
-- 论坛只读浏览：主题列表、主题详情 / 回复、标签、分页
+- 论坛（`sparkapp-extension-forum` 扩展）：主题列表、主题详情、回复、发新帖、
+  标签与分页；论坛不再编进 `spark_core`，两个前端共用同一份扩展
 - 管理工具：
   - 主页置顶：候选新闻、置顶 / 取消、顺序调整（需要 `news.edit`）
   - 新闻：新建 / 编辑底层 JSON / 删除 / 历史回滚（需要 `news.edit`）
-  - 论坛主题：置顶、锁定、隐藏、重命名、删除、标签编辑
-  - 论坛内容：回复主题、发新主题
   - 需要管理权限；富文本 / JSON 编辑通过 `$VISUAL` / `$EDITOR` 完成
 - 详情默认渲染为可读内容；按 `x` 临时切换底层 JSON
 - 新闻日期按接口声明的精度显示（年 / 月 / 日 / 时 / 分 / 秒）
@@ -132,6 +131,10 @@ token = 'flarum_…'
 user_id = '2'
 username = 'hoewllo'
 display_name = 'Jianyin Li'
+
+# 扩展管理器里停用的模块；重新启用时从这里删除。
+[plugins]
+disabled = ['manage-forum']
 ```
 
 ### 服务源与地址优先级
@@ -213,9 +216,9 @@ display_name = 'Jianyin Li'
 
 | 命令 | 所属包 | 行为 |
 | --- | --- | --- |
-| `spark-client` | `sparkapp-core` | 检测会话，`exec` 到 `spark-gui` 或 `spark-tui` |
+| `spark-client` | `sparkapp-core` | 检测会话，`exec` 到 `spark-gtk` 或 `spark-tui` |
 | `spark-tui` | `sparkapp-tui` | 只运行终端界面，不做任何 GUI 判断 |
-| `spark-gui` | `sparkapp-gui` | 只运行 GTK 界面，不做任何终端判断 |
+| `spark-gtk` | `sparkapp-gtk` | 只运行 GTK 界面，不做任何终端判断 |
 
 `spark-client` 的判定顺序与 `--ui` / `SPARK_UI` 一致：
 
@@ -234,7 +237,7 @@ display_name = 'Jianyin Li'
 
 | 按键 | 作用 |
 | --- | --- |
-| `1`–`7` | 主页 / 新闻 / 联系 / 平台 / 搜索 / 论坛 / 我的 |
+| `1`–`7` | 主页 / 新闻 / 联系 / 平台 / 搜索 / 扩展 / 我的 |
 | `↑` `↓` / `j` `k` | 选择 |
 | `Enter` | 查看详情 |
 | `n` | 加载下一页 |
@@ -242,10 +245,9 @@ display_name = 'Jianyin Li'
 | `/` | 搜索 |
 | `l` | 临时切换语言（不保存） |
 | `s` | 设置（服务源 / 实例地址 / 底层数据 / 界面语言） |
-| `m` | 主页：管理置顶；新闻 / 论坛：管理选中条目 |
-| `a` | 新闻：新建；论坛主题：回复 |
-| `c` | 论坛：发新主题 |
-| `A` | 论坛 / 主题详情：论坛 API 工具 |
+| `m` | 主页：管理置顶；新闻：管理选中条目；扩展列表：下一页 |
+| `a` | 新闻：新建 |
+| `e` / `n` | 扩展页面：填写插件提供的表单（论坛里是回复 / 发新帖） |
 | `x` | 详情 / 我的：渲染 ↔ 底层数据 |
 | `i` | 联系详情：导入联系人的 PGP 公钥 |
 | `L` | 登录菜单（Spark ORG 设备码 / 论坛账号） |
@@ -286,18 +288,11 @@ display_name = 'Jianyin Li'
   该功能使用 Spark ORG 令牌，需要 `news.edit` 权限。
 - 新闻列表按 `a`：新建新闻；按 `m`：编辑底层 JSON、查看历史并回滚、删除。
   编辑内容会写入临时文件并调用 `$VISUAL` / `$EDITOR`（默认 `vi`）。
-- 论坛列表或主题详情按 `m`：打开论坛主题管理。根据论坛返回的
-  `canSticky` / `canLock` / `canHide` / `canTag` / `canRename` /
-  `canDelete` 显示可用操作；隐藏和删除需要 `y` 二次确认。
-- 论坛主题详情按 `a`：回复主题；论坛列表按 `c`：发新主题。
-  回复正文、发主题和标签编辑同样通过外部编辑器完成。
-- 新闻删除、历史回滚、论坛隐藏 / 删除都有二次确认。
-- 论坛列表或主题详情按 `A`：打开论坛 API 工具，直接调用 Flarum 扩展的
-  JSON:API。`Tab` 切换 GET / POST / PATCH / DELETE，`Enter`（或
-  `Ctrl-R`）发送，`Ctrl-E` 用外部编辑器修改 JSON 请求体，`Ctrl-P`
-  载入常用接口预设，`Ctrl-U` 清空路径；响应可用 `↑` `↓` / `PgUp`
-  `PgDn` 滚动。请求会带上论坛令牌（如果已登录），可用于排查扩展接口
-  或执行尚未内置的批量操作。
+- 新闻删除、历史回滚都有二次确认。
+- 论坛的操作由扩展自己描述：扩展页面里按 `e` / `n` 打开插件给的
+  表单（论坛是回复 / 发新帖，正文用外部编辑器），按 `r` 刷新、`Esc`
+  返回。论坛管理（置顶 / 锁定 / 隐藏 / 标签）和 JSON:API 控制台还没有
+  迁进扩展，排在后续版本。
 
 权限不足时服务端返回 403，客户端会在界面/状态栏显示错误，不会假装成功。
 Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
@@ -320,13 +315,13 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    ```
 3. `.github/workflows/ci.yml` 在 push / PR 时只做**构建和单元测试**，方便合并前
    快速检查；打包和上传产物只在 `v*` tag 上执行：
-   - Linux amd64 / arm64：`sparkapp-core`、`sparkapp-tui`、`sparkapp-gui`
+   - Linux amd64 / arm64：`sparkapp-core`、`sparkapp-tui`、`sparkapp-gtk`
      三个 `.deb`；
    - Windows amd64 / arm64：`.zip`（静态链接 OpenSSL，单 exe）；
    - Debian 源码包（native）：`.dsc` + `.tar.xz` + `.changes` + `.buildinfo`；
-   - GTK 前端 `spark-gui` 在独立的 `gtk-framework` 任务里做分支 / PR 的快速
+   - GTK 前端 `spark-gtk` 在独立的 `gtk-framework` 任务里做分支 / PR 的快速
      构建检查（仅当 `src/gtk/` 存在）；tag 构建时由 Linux 任务一并编译并生成
-     `sparkapp-gui` 的 `.deb`。
+     `sparkapp-gtk` 的 `.deb`。
 
    Release 页面按下面方式发布：
 
@@ -352,7 +347,7 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    # Debian / Ubuntu：解压对应架构的 tar，按需安装
    #   - core：共享库 + spark-client，不依赖 GTK
    #   - tui ：终端前端，不依赖 GTK
-   #   - gui ：GTK 前端，依赖 core + libgtk-4-1 + libadwaita-1-0
+   #   - gtk ：GTK 前端，依赖 core + libgtk-4-1 + libadwaita-1-0
    tar -xzf spark-client_0.4.2_linux-amd64.tar.gz
    cd spark-client-0.4.2-linux-amd64
    sha256sum -c SHA256SUMS
@@ -361,7 +356,7 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    sudo apt install ./sparkapp-core_0.4.2_amd64.deb \
                     ./sparkapp-gui_0.4.2_amd64.deb
 
-   # 统一入口：按会话自动启动 spark-gui 或 spark-tui
+   # 统一入口：按会话自动启动 spark-gtk 或 spark-tui
    spark-client
    ```
    Windows 解压 `spark-client_0.4.2_windows-amd64.zip` 或
@@ -375,13 +370,13 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    - `sparkapp-core`：共享 `libsparkapp-core.so`、配置、API 逻辑、统一入口
      `spark-client`，以及两个前端共用的桌面图标；不依赖 GTK / FTXUI；
    - `sparkapp-tui`：`spark-tui` 可执行文件，依赖 `sparkapp-core`，不依赖 GTK；
-   - `sparkapp-gui`：`spark-gui` 可执行文件和桌面项，依赖 `sparkapp-core`、
+   - `sparkapp-gtk`：`spark-gtk` 可执行文件和桌面项，依赖 `sparkapp-core`、
      `libgtk-4-1`、`libadwaita-1-0`，不依赖 FTXUI。
 
    三个包共用同一个配置目录，可以只装 TUI、只装 GUI，或两个前端都装。
    默认 `.desktop` 也可以写 `spark-client`，由统一入口按会话选择前端。
 
-   `spark-client` 只负责选择前端，不做界面：图形会话启动 `spark-gui`，
+   `spark-client` 只负责选择前端，不做界面：图形会话启动 `spark-gtk`，
    终端 / SSH 启动 `spark-tui`；如果只装了 `sparkapp-core`，它会直接提示
    缺少哪个前端（图形会话下用 zenity/kdialog 弹窗），不会静默失败。
 
@@ -481,19 +476,22 @@ cd build && cpack -G DEB
 # 终端
 sudo apt install ./sparkapp-core_*.deb ./sparkapp-tui_*.deb
 # 图形
-sudo apt install ./sparkapp-core_*.deb ./sparkapp-gui_*.deb
-# 可选插件由独立项目构建，不随本项目的发布包提供
+sudo apt install ./sparkapp-core_*.deb ./sparkapp-gtk_*.deb
+# 论坛页面（可选，由插件仓库构建）
+sudo apt install ./sparkapp-extension-forum_*.deb
 ```
 
-插件**不在本项目里构建**。官方插件（新闻管理、论坛管理）在独立项目
-`spark-client-plugins` 中，第三方插件也各自单独构建；主项目只安装 SDK 头文件
-并提供 `spark-plugin-abi-<N>` 虚拟包。构建方法见
+插件和扩展**不在本项目里构建**。官方插件（新闻管理、论坛管理）和论坛扩展
+（`sparkapp-extension-forum`）都在独立项目
+[`spark-client-plugins`](https://github.com/Spark-Org-IM/spark-client-plugins) 中，
+第三方插件也各自单独构建；主项目只安装 SDK 头文件并提供
+`spark-plugin-abi-<N>` 虚拟包。构建方法见
 [`dev-docs/PLUGINS.md`](dev-docs/PLUGINS.md#6-构建与打包)。
 
 依赖计算：
 
 - `sparkapp-core` 用 `dpkg-shlibdeps` 自动计算；
-- `sparkapp-tui` / `sparkapp-gui` 使用显式依赖（core + 各自的 UI 库），
+- `sparkapp-tui` / `sparkapp-gtk` 使用显式依赖（core + 各自的 UI 库），
   这样 TUI 不会带进 GTK、GUI 不会带进 FTXUI；
 - 需要完全手写依赖时可以加 `-DSPARK_TUI_DEB_SHLIBDEPS=OFF`。
 
@@ -521,16 +519,20 @@ sudo apt install ./sparkapp-core_*.deb ./sparkapp-gui_*.deb
 
 `spark_core`（`api/`、`forum/`、`config.*`、`service_source.*`、`util.*`、
 `worker.*`、`ui/render_detail.*`）不依赖 FTXUI，是可以被其它前端复用的
-业务层。TUI 只是其中一种前端；GTK 前端 `spark-gui` 同样直接链接
+业务层。TUI 只是其中一种前端；GTK 前端 `spark-gtk` 同样直接链接
 `spark_core`，不要把 API / 配置 / 服务源逻辑复制到界面层。
 
 GTK / GNOME 前端设计、GUI/TUI 启动检测、libadwaita 主题和打包方式见
 [`dev-docs/GTK.md`](dev-docs/GTK.md)。
 
-可选插件（新闻管理、论坛管理等）以 `sparkapp-plugin-*` 独立包安装，运行时
-由 `spark_core` 的 C ABI 动态加载；前端包不依赖任何插件。TUI 中按 `P` 打开
-插件动作列表；GTK 在至少一个动作可用时显示“插件”页。插件动作可以固定到
-顶栏（设置 → 顶栏元素）。插件接口、动作模型和安全边界见
+可选插件（新闻管理、论坛管理等）以 `sparkapp-plugin-*` 独立包安装，论坛页面
+以 `sparkapp-extension-forum` 安装，运行时都由 `spark_core` 的 C ABI 动态
+加载；前端包不依赖任何插件，只用 `Recommends` 提示。启停由 core 的扩展
+管理器负责：TUI 在“设置 → 扩展管理”，GTK 在“设置 → 扩展”；停用后模块
+不再贡献页面、动作和顶栏入口，设置与登录状态保留。TUI 中按 `P` 打开插件
+动作列表，扩展页面在“扩展”标签里；GTK 在至少一个动作可用时显示“插件”页，
+每个扩展页面直接成为侧栏页。插件动作和扩展入口可以固定到顶栏（设置 →
+顶栏元素）。六类扩展接口（页面、顶栏、设置、通知、鉴权、服务器）见
 [`dev-docs/PLUGINS.md`](dev-docs/PLUGINS.md)，顶栏配置与两端交互见
 [`dev-docs/TOPBAR.md`](dev-docs/TOPBAR.md)。
 

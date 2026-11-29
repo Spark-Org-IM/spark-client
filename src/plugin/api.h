@@ -16,8 +16,21 @@
 // token access. Requests are proxied by the host, so a plugin never receives
 // account credentials or encrypted data. Plugins are trusted native code and
 // must be installed by the user.
+//
+// ABI history:
+//   1: actions only (info_json / actions_json / run_json).
+//   2: adds generic `request`, extension pages (`pages_json`, `view_json`)
+//      and `submit_json` for form submissions, plus the extension surface:
+//      top bar entries, settings schema, notifications, sign-in and the
+//      server descriptor. Every ABI 2 field is appended to the end of its
+//      struct, so an ABI 1 module keeps working as long as the host only
+//      reads fields covered by the module's `struct_size`.
 
-#define SPARK_PLUGIN_ABI_VERSION 1u
+#define SPARK_PLUGIN_ABI_VERSION 2u
+
+// Oldest ABI revision the host still loads. Do not raise it without dropping
+// the matching `spark-plugin-abi-<N>` virtual package from debian/control.
+#define SPARK_PLUGIN_ABI_MIN_VERSION 1u
 
 #if defined(_WIN32)
 #define SPARK_PLUGIN_ENTRY __declspec(dllexport)
@@ -46,6 +59,10 @@ typedef struct spark_host_api {
                        const char* body_json);
 
   // Same for the Flarum API, e.g. "/api/discussions/12".
+  //
+  // Deprecated since ABI 2: prefer `request(host, "forum", ...)`, which uses
+  // the same transport but leaves the service name explicit. Kept so ABI 1
+  // modules keep building and running.
   char* (*forum_request)(void* userdata, const char* method, const char* path,
                          const char* body_json);
 
@@ -55,6 +72,52 @@ typedef struct spark_host_api {
 
   void (*log)(void* userdata, int level, const char* message);
   void (*free_string)(char* value);
+
+  // ---- ABI 2 (append only) ----
+  //
+  // Generic proxied request. `service` is one of:
+  //   "api"   -> the authenticated Spark ORG API
+  //   "forum" -> the forum backend configured in the user's settings
+  // Unknown services return {"error":{"code":"no_service",...}}. `path` is a
+  // path relative to the service origin, `body_json` NULL or a JSON object.
+  char* (*request)(void* userdata, const char* service, const char* method,
+                   const char* path, const char* body_json);
+
+  // ---- ABI 2: extension surface (append only) ----
+  //
+  // Everything below belongs to the extension API. Fields are appended, so a
+  // module compiled against a newer header still runs on an older host: the
+  // SDK probes `struct_size` and skips callbacks the host does not have.
+
+  // Frontend notification. `level` is 0 = info, 1 = warning, 2 = error. The
+  // host queues the message and each frontend shows it on its next frame
+  // (status line in the TUI, toast in GTK). Safe to call from a worker
+  // thread; never blocks on the UI.
+  void (*notify)(void* userdata, int level, const char* message);
+
+  // Sign-in for the module's own service. The identity never crosses the
+  // ABI; only the outcome does:
+  //   auth_status(userdata) ->
+  //     {"authenticated":bool,"service":"forum",
+  //      "user":{"id":"1","username":"...","display_name":"..."}}
+  //   auth_login(userdata, "{\"username\":\"..\",\"password\":\"..\"}") ->
+  //     {"ok":true,"user":{...}} or
+  //     {"ok":false,"error":{"code":"..","message":".."}}
+  //   auth_logout(userdata) -> {"ok":true} or the same error shape
+  // Services whose sign-in is an interactive flow owned by the frontend (the
+  // Spark ORG device code) answer
+  // {"ok":false,"error":{"code":"interactive_login_required"}} so the module
+  // can ask the user to use the client's own login menu.
+  char* (*auth_status)(void* userdata);
+  char* (*auth_login)(void* userdata, const char* credentials_json);
+  char* (*auth_logout)(void* userdata);
+
+  // Per-module settings. The host owns the file
+  // (<plugin data root>/<plugin id>/settings.json), so a module never writes
+  // the user's config or sees another module's values. Both calls return
+  // {"values":{...}}; plugin_settings_save() merges the given object.
+  char* (*plugin_settings)(void* userdata);
+  char* (*plugin_settings_save)(void* userdata, const char* settings_json);
 } spark_host_api;
 
 // Table exported by the plugin. Modules must keep this layout stable: fields
@@ -80,6 +143,56 @@ typedef struct spark_plugin_api {
                     const char* input_json);
 
   void (*free_string)(char* value);
+
+  // ---- ABI 2 (append only) ----
+  //
+  // Pages contributed to every frontend. JSON array of descriptors:
+  // [{"id":"forum","title":{"zh-cn":"论坛","en-us":"Forum"},
+  //   "icon":"forum","order":20}]
+  // The frontend renders the list returned by `view_json` for each page.
+  char* (*pages_json)(spark_plugin* plugin);
+  // Renders one page. `params_json` carries the page id, query parameters and
+  // the id of the item the user opened; NULL means "first page". Returns a
+  // view document, see dev-docs/PLUGINS.md:
+  //   {"type":"list",...} {"type":"detail",...} {"type":"form",...}
+  //   {"type":"text",...} {"type":"error",...}
+  char* (*view_json)(spark_plugin* plugin, const char* params_json);
+  // Submits a form produced by `view_json`. `form_json` is the form document
+  // plus {"values":{...}}. Returns {"ok":bool,"message":"...","view":{...}}.
+  char* (*submit_json)(spark_plugin* plugin, const char* form_json);
+
+  // ---- ABI 2: extension declarations (append only) ----
+  //
+  // Optional top bar / navigation entries:
+  // [{"id":"forum","title":{"zh-cn":"论坛","en-us":"Forum"},
+  //   "icon":"forum","kind":"page","target":"forum","order":20,
+  //   "visible":true,"collapsed":false}]
+  // `kind` is "page" (open the page with that id from `pages_json`) or
+  // "action" (run the action with that id from `actions_json`). Entries are
+  // additive: the host keeps its own pages and saved user preferences win.
+  char* (*topbar_json)(spark_plugin* plugin);
+
+  // Settings the module wants the user to edit:
+  // {"fields":[{"key":"server_url",
+  //   "label":{"zh-cn":"服务器","en-us":"Server"},
+  //   "help":{"zh-cn":"...","en-us":"..."},
+  //   "type":"text","default":"https://...","required":false,
+  //   "choices":["a","b"]}]}
+  // `type` is one of text / url / number / bool / password / choice; the host
+  // renders it in its settings window and stores the values through
+  // plugin_settings(). Unknown types degrade to text.
+  char* (*settings_schema_json)(spark_plugin* plugin);
+
+  // Which backend the module talks to. Exactly one of these descriptors:
+  //   {"kind":"none"}                        no server at all
+  //   {"kind":"host","service":"forum"}      reuse a configured server type
+  //                                          ("api" or "forum")
+  //   {"kind":"custom","title":{...},
+  //    "url":"https://...","auth":"bearer"}  an extension-defined server
+  // The host resolves `request("@self", ...)` through this descriptor. A
+  // "custom" URL can be overridden by the user through the extension setting
+  // "server_url"; a stored "token" value is sent as a Bearer token.
+  char* (*server_json)(spark_plugin* plugin);
 } spark_plugin_api;
 
 typedef const spark_plugin_api* (*spark_plugin_entry_fn)(uint32_t host_abi);

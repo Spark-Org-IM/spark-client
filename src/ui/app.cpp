@@ -13,7 +13,6 @@
 
 #include "service_source.h"
 #include "i18n.h"
-#include "forum/render.h"
 #include "ui/render_detail.h"
 #include "util.h"
 
@@ -41,6 +40,25 @@ std::string MaskPassword(const std::string& password) {
   return masked;
 }
 
+// Picks a label from a plugin-provided {"zh-cn":"..","en-us":".."} object.
+std::string LocalizedPluginLabel(const nlohmann::json& label,
+                                 const std::string& lang) {
+  if (label.is_string()) return label.get<std::string>();
+  if (!label.is_object() || label.empty()) return {};
+  const std::string tag = ToLower(Trim(lang));
+  const std::string base = tag.substr(0, tag.find('-'));
+  for (const std::string& key : {tag, base}) {
+    if (!key.empty() && label.contains(key) && label.at(key).is_string()) {
+      return label.at(key).get<std::string>();
+    }
+  }
+  for (const auto& [key, value] : label.items()) {
+    (void)key;
+    if (value.is_string()) return value.get<std::string>();
+  }
+  return {};
+}
+
 Element ScrollLines(const std::vector<std::string>& lines, int& scroll,
                     int height) {
   const int max_scroll =
@@ -62,9 +80,15 @@ App::App(Options opts, Config cfg)
     : opts_(std::move(opts)),
       cfg_(std::move(cfg)),
       api_(cfg_.EffectiveMain(), cfg_.insecure, cfg_.token.plaintext),
-      forumApi_(cfg_.EffectiveForum(), cfg_.insecure, cfg_.forum.token),
-      plugins_(&api_, &forumApi_, &cfg_),
-      worker_([this] { screen_.PostEvent(Event::Custom); }, 4) {}
+      plugins_(&api_, &cfg_),
+      worker_([this] { screen_.PostEvent(Event::Custom); }, 4),
+      extensions_(
+          plugins_, worker_,
+          [this](std::string message) { SetStatus(std::move(message)); },
+          [this](const std::string& initial, const std::string& prefix,
+                 std::string& error) {
+            return EditTextDocument(initial, prefix, error);
+          }) {}
 
 int App::Run() {
   LoadSiteSync();
@@ -371,7 +395,7 @@ void App::ReorderHomePicks(int direction) {
 
 void App::LoadList(Tab tab, bool append) {
   if (tab == Tab::Search || tab == Tab::Me || tab == Tab::Home ||
-      tab == Tab::Forum) {
+      tab == Tab::Extensions) {
     return;
   }
 
@@ -452,272 +476,6 @@ void App::LoadMe() {
   });
 }
 
-void App::LoadForum(bool append) {
-  if (forum_.loading) return;
-
-  const std::string next = append ? forum_.next : std::string{};
-  ++forum_.generation;
-  const int generation = forum_.generation;
-  forum_.loading = true;
-  forum_.error.clear();
-  if (!append) {
-    forum_.items.clear();
-    forum_.selected = 0;
-    forum_.hasMore = false;
-    forum_.next.clear();
-  }
-
-  worker_.Submit([this, next, generation] {
-    auto result = forumApi_.Discussions(kPageSize, next);
-    worker_.Post([this, generation, result] {
-      if (generation != forum_.generation) return;
-      forum_.loading = false;
-      if (!result.ok && result.error.status == 401 && ForumLoggedIn()) {
-        cfg_.forum = {};
-        forumApi_.SetToken("");
-        SaveConfig();
-        SetStatus(T("论坛登录已失效，已转为匿名浏览",
-                    "Forum sign-in expired; browsing anonymously"));
-        LoadForum(false);
-        return;
-      }
-      if (!result.ok) {
-        forum_.error = result.error.ToString();
-        SetStatus(T("论坛加载失败: ", "Could not load the forum: ") +
-                  result.error.ToString());
-        return;
-      }
-      if (forum_.items.empty()) {
-        forum_.items = result.value.items;
-      } else {
-        for (const auto& item : result.value.items) {
-          forum_.items.push_back(item);
-        }
-      }
-      forum_.next = result.value.next;
-      forum_.hasMore = result.value.hasMore;
-      forum_.loaded = true;
-      if (forum_.selected >= static_cast<int>(forum_.items.size())) {
-        forum_.selected =
-            std::max(0, static_cast<int>(forum_.items.size()) - 1);
-      }
-    });
-  });
-}
-
-void App::OpenForumDiscussion() {
-  if (forum_.items.empty() || forum_.selected < 0 ||
-      forum_.selected >= static_cast<int>(forum_.items.size())) {
-    return;
-  }
-  OpenForumThread(forum_.items[static_cast<std::size_t>(forum_.selected)]);
-}
-
-void App::OpenForumThread(const ForumDiscussion& discussion) {
-  mode_ = Mode::ForumDetail;
-  ++forumThread_.generation;
-  const int generation = forumThread_.generation;
-  forumThread_ = ForumThreadState{};
-  forumThread_.generation = generation;
-  forumThread_.thread.discussion = discussion;
-  forumThread_.loading = true;
-  status_.clear();
-
-  worker_.Submit([this, discussion, generation] {
-    auto result = forumApi_.Discussion(discussion.id);
-    worker_.Post([this, generation, result] {
-      if (generation != forumThread_.generation) return;
-      forumThread_.loading = false;
-      if (!result.ok && result.error.status == 401 && ForumLoggedIn()) {
-        cfg_.forum = {};
-        forumApi_.SetToken("");
-        SaveConfig();
-        SetStatus(T("论坛登录已失效，已转为匿名浏览",
-                    "Forum sign-in expired; browsing anonymously"));
-        OpenForumDiscussion();
-        return;
-      }
-      if (!result.ok) {
-        forumThread_.error = result.error.ToString();
-        SetStatus(T("主题加载失败: ", "Could not load the discussion: ") +
-                  result.error.ToString());
-        return;
-      }
-      forumThread_.thread = result.value;
-    });
-  });
-}
-
-std::vector<App::ForumAction> App::ForumActions() const {
-  std::vector<ForumAction> actions;
-  const ForumDiscussion& discussion = forumManage_.discussion;
-  if (discussion.canSticky) actions.push_back(ForumAction::Sticky);
-  if (discussion.canLock) actions.push_back(ForumAction::Lock);
-  if (discussion.canHide) actions.push_back(ForumAction::Hide);
-  if (discussion.canTag) actions.push_back(ForumAction::Tags);
-  if (discussion.canRename) actions.push_back(ForumAction::Rename);
-  if (discussion.canDelete) actions.push_back(ForumAction::Delete);
-  return actions;
-}
-
-void App::OpenForumManage(bool from_detail) {
-  if (!ForumLoggedIn()) {
-    SetStatus(T("管理论坛需要先登录论坛账号",
-                "Sign in to the forum to manage it"));
-    return;
-  }
-
-  const ForumDiscussion* discussion = nullptr;
-  if (from_detail) {
-    discussion = &forumThread_.thread.discussion;
-  } else if (!forum_.items.empty() && forum_.selected >= 0 &&
-             forum_.selected < static_cast<int>(forum_.items.size())) {
-    discussion = &forum_.items[static_cast<std::size_t>(forum_.selected)];
-  }
-  if (discussion == nullptr) return;
-
-  forumManage_ = ForumManageState{};
-  forumManage_.discussion = *discussion;
-  forumManage_.from_detail = from_detail;
-  mode_ = Mode::ForumManage;
-  status_.clear();
-}
-
-void App::RunForumAction(ForumAction action) {
-  if (forumManage_.busy) return;
-  forumManage_.confirm = 0;
-
-  if (action == ForumAction::Rename) {
-    forumManage_.renaming = true;
-    forumManage_.title = forumManage_.discussion.title;
-    forumManage_.title_cursor = forumManage_.title.size();
-    forumManage_.message.clear();
-    return;
-  }
-  if (action == ForumAction::Tags) {
-    StartForumTagEdit();
-    return;
-  }
-
-  forumManage_.busy = true;
-  const std::string id = forumManage_.discussion.id;
-  const bool from_detail = forumManage_.from_detail;
-  const int generation = ++forumManage_.generation;
-
-  if (action == ForumAction::Delete) {
-    forumManage_.message = T("正在删除主题…", "Deleting the discussion…");
-    worker_.Submit([this, id, generation] {
-      auto result = forumApi_.DeleteDiscussion(id);
-      worker_.Post([this, generation, result] {
-        if (generation != forumManage_.generation) return;
-        forumManage_.busy = false;
-        if (!result.ok) {
-          forumManage_.message =
-              T("删除失败: ", "Delete failed: ") + result.error.ToString();
-          return;
-        }
-        mode_ = Mode::Browse;
-        forum_ = ForumState{};
-        forumThread_ = ForumThreadState{};
-        LoadForum(false);
-        SetStatus(T("主题已删除", "Discussion deleted"));
-      });
-    });
-    return;
-  }
-
-  nlohmann::json attributes = nlohmann::json::object();
-  std::string success;
-  if (action == ForumAction::Sticky) {
-    const bool value = !forumManage_.discussion.sticky;
-    attributes["isSticky"] = value;
-    forumManage_.message =
-        value ? T("正在置顶…", "Pinning…") : T("正在取消置顶…", "Unpinning…");
-    success = value ? T("主题已置顶", "Discussion pinned")
-                    : T("已取消置顶", "Pin removed");
-  } else if (action == ForumAction::Lock) {
-    const bool value = !forumManage_.discussion.locked;
-    attributes["isLocked"] = value;
-    forumManage_.message =
-        value ? T("正在锁定…", "Locking…") : T("正在取消锁定…", "Unlocking…");
-    success = value ? T("主题已锁定", "Discussion locked")
-                    : T("已取消锁定", "Lock removed");
-  } else if (action == ForumAction::Hide) {
-    attributes["isHidden"] = true;
-    forumManage_.message = T("正在隐藏主题…", "Hiding the discussion…");
-    success = T("主题已隐藏", "Discussion hidden");
-  }
-
-  ForumDiscussion updated = forumManage_.discussion;
-  if (action == ForumAction::Sticky) updated.sticky = attributes["isSticky"];
-  if (action == ForumAction::Lock) updated.locked = attributes["isLocked"];
-
-  worker_.Submit([this, id, attributes, generation, success, updated,
-                  from_detail] {
-    auto result = forumApi_.UpdateDiscussion(id, attributes);
-    worker_.Post([this, generation, result, success, updated, from_detail] {
-      if (generation != forumManage_.generation) return;
-      forumManage_.busy = false;
-      if (!result.ok) {
-        forumManage_.message =
-            T("操作失败: ", "Operation failed: ") + result.error.ToString();
-        return;
-      }
-      mode_ = Mode::Browse;
-      forum_ = ForumState{};
-      forumThread_ = ForumThreadState{};
-      if (from_detail) {
-        OpenForumThread(updated);
-      } else {
-        LoadForum(false);
-      }
-      SetStatus(success);
-    });
-  });
-}
-
-void App::SubmitForumRename() {
-  if (forumManage_.busy) return;
-  const std::string title = Trim(forumManage_.title);
-  if (title.size() < 3 || title.size() > 80) {
-    forumManage_.message =
-        T("标题长度需要在 3–80 个字符之间",
-          "The title must be between 3 and 80 characters");
-    return;
-  }
-
-  forumManage_.busy = true;
-  const std::string id = forumManage_.discussion.id;
-  const bool from_detail = forumManage_.from_detail;
-  const int generation = ++forumManage_.generation;
-  ForumDiscussion updated = forumManage_.discussion;
-  updated.title = title;
-  forumManage_.message = T("正在保存标题…", "Saving the title…");
-
-  worker_.Submit([this, id, title, generation, updated, from_detail] {
-    auto result = forumApi_.UpdateDiscussion(id, {{"title", title}});
-    worker_.Post([this, generation, result, updated, from_detail] {
-      if (generation != forumManage_.generation) return;
-      forumManage_.busy = false;
-      if (!result.ok) {
-        forumManage_.message =
-            T("重命名失败: ", "Rename failed: ") + result.error.ToString();
-        return;
-      }
-      mode_ = Mode::Browse;
-      forumManage_.renaming = false;
-      forum_ = ForumState{};
-      forumThread_ = ForumThreadState{};
-      if (from_detail) {
-        OpenForumThread(updated);
-      } else {
-        LoadForum(false);
-      }
-      SetStatus(T("标题已更新", "Title updated"));
-    });
-  });
-}
-
 std::optional<nlohmann::json> App::EditJsonDocument(
     const nlohmann::json& initial, const std::string& prefix,
     std::string& error) {
@@ -768,93 +526,6 @@ std::optional<std::string> App::EditTextDocument(
     return std::nullopt;
   }
   return content;
-}
-
-std::vector<App::ForumApiPreset> App::ForumApiPresets() const {
-  return {
-      {T("论坛信息", "Forum info"), "GET", "/api", "{}"},
-      {T("主题列表", "Discussions"),
-       "GET", "/api/discussions?page[limit]=20&page[offset]=0", "{}"},
-      {T("标签", "Tags"), "GET", "/api/tags", "{}"},
-      {T("用户组", "Groups"), "GET", "/api/groups", "{}"},
-      {T("通知（需登录）", "Notifications (auth)"), "GET",
-       "/api/notifications", "{}"},
-      {T("回复主题", "Reply"),
-       "POST", "/api/posts",
-       R"({"data":{"type":"posts","attributes":{"content":"Markdown 正文"},"relationships":{"discussion":{"data":{"type":"discussions","id":"11"}}}}})"},
-      {T("发新主题", "New discussion"),
-       "POST", "/api/discussions",
-       R"({"data":{"type":"discussions","attributes":{"title":"标题","content":"Markdown 正文"},"relationships":{"tags":{"data":[{"type":"tags","id":"1"}]}}}})"},
-      {T("修改主题", "Update discussion"),
-       "PATCH", "/api/discussions/11",
-       R"({"data":{"type":"discussions","id":"11","attributes":{"isSticky":true}}})"},
-      {T("删除主题", "Delete discussion"), "DELETE",
-       "/api/discussions/11", "{}"},
-      {T("扩展接口示例", "Extension endpoint example"), "GET",
-       "/api/flags", "{}"},
-  };
-}
-
-void App::OpenForumApi() {
-  forumApiTool_ = ForumApiState{};
-  forumApiTool_.from_detail = mode_ == Mode::ForumDetail;
-  if (forumApiTool_.from_detail &&
-      !forumThread_.thread.discussion.id.empty()) {
-    forumApiTool_.path =
-        "/api/discussions/" + forumThread_.thread.discussion.id;
-  }
-  forumApiTool_.cursor = forumApiTool_.path.size();
-  mode_ = Mode::ForumApi;
-  status_.clear();
-}
-
-void App::SendForumApiRequest() {
-  if (forumApiTool_.busy) return;
-  static const char* kMethods[] = {"GET", "POST", "PATCH", "DELETE"};
-  const int index = std::clamp(forumApiTool_.method, 0, 3);
-  const std::string method = kMethods[index];
-  const std::string path = Trim(forumApiTool_.path);
-  if (path.empty()) {
-    forumApiTool_.status = T("路径不能为空", "Path must not be empty");
-    return;
-  }
-
-  nlohmann::json body = nlohmann::json::object();
-  if (method == "POST" || method == "PATCH") {
-    body = nlohmann::json::parse(forumApiTool_.body, nullptr, false);
-    if (body.is_discarded()) {
-      forumApiTool_.status =
-          T("请求体不是合法 JSON", "Request body is not valid JSON");
-      return;
-    }
-  }
-
-  forumApiTool_.busy = true;
-  forumApiTool_.status = T("请求中…", "Sending…");
-  forumApiTool_.response.clear();
-  forumApiTool_.scroll = 0;
-  const int generation = ++forumApiTool_.generation;
-  worker_.Submit([this, method, path, body, generation] {
-    auto result = forumApi_.RawRequest(method, path, body);
-    worker_.Post([this, generation, result, method, path] {
-      if (generation != forumApiTool_.generation) return;
-      forumApiTool_.busy = false;
-      if (!result.ok) {
-        forumApiTool_.status =
-            T("请求失败: ", "Request failed: ") + result.error.ToString();
-        forumApiTool_.response = result.error.ToString();
-        return;
-      }
-      forumApiTool_.status =
-          T("成功: ", "OK: ") + method + " " + path;
-      if (result.value.empty()) {
-        forumApiTool_.response = T("(空响应)", "(empty response)");
-      } else {
-        forumApiTool_.response = result.value.dump(2);
-      }
-      forumApiTool_.scroll = 0;
-    });
-  });
 }
 
 void App::OpenNewsMenu() {
@@ -1133,228 +804,6 @@ void App::RevertSelectedHistory() {
   });
 }
 
-void App::StartForumReply() {
-  if (!ForumLoggedIn()) {
-    SetStatus(T("回复需要先登录论坛", "Sign in to the forum to reply"));
-    return;
-  }
-  if (mode_ != Mode::ForumDetail) return;
-  const ForumDiscussion discussion = forumThread_.thread.discussion;
-  if (discussion.id.empty()) return;
-
-  std::string error;
-  auto content = EditTextDocument("", "spark-tui-reply", error);
-  if (!content) {
-    if (!error.empty()) SetStatus(error);
-    return;
-  }
-
-  forumThread_.loading = true;
-  SetStatus(T("正在发送回复…", "Sending the reply…"));
-  const int generation = ++forumThread_.generation;
-  worker_.Submit([this, discussion, content, generation] {
-    auto result = forumApi_.Reply(discussion.id, *content);
-    worker_.Post([this, generation, result, discussion] {
-      if (generation != forumThread_.generation) return;
-      forumThread_.loading = false;
-      if (!result.ok) {
-        SetStatus(T("回复失败: ", "Reply failed: ") + result.error.ToString());
-        return;
-      }
-      OpenForumThread(discussion);
-      SetStatus(T("回复已发送", "Reply sent"));
-    });
-  });
-}
-
-void App::StartForumCreate() {
-  if (!ForumLoggedIn()) {
-    SetStatus(T("发主题需要先登录论坛", "Sign in to the forum to post"));
-    return;
-  }
-  SetStatus(T("正在加载论坛标签…", "Loading forum tags…"));
-
-  worker_.Submit([this] {
-    auto result = forumApi_.Tags();
-    worker_.Post([this, result] {
-      if (!result.ok) {
-        SetStatus(T("加载标签失败: ", "Could not load tags: ") +
-                  result.error.ToString());
-        return;
-      }
-      nlohmann::json available = nlohmann::json::array();
-      std::string default_tag;
-      for (const auto& tag : result.value) {
-        available.push_back(
-            {{"id", tag.id}, {"name", tag.name}, {"slug", tag.slug}});
-        if (default_tag.empty()) default_tag = tag.slug;
-      }
-      nlohmann::json initial = {
-          {"title", ""},
-          {"content", ""},
-          {"tags", default_tag.empty() ? nlohmann::json::array()
-                                       : nlohmann::json::array({default_tag})},
-          {"available_tags", available},
-      };
-
-      std::string error;
-      auto edited = EditJsonDocument(initial, "spark-tui-discussion", error);
-      if (!edited) {
-        if (!error.empty()) SetStatus(error);
-        return;
-      }
-      if (!edited->is_object() || !edited->contains("title") ||
-          !edited->at("title").is_string() || !edited->contains("content") ||
-          !edited->at("content").is_string() || !edited->contains("tags") ||
-          !edited->at("tags").is_array()) {
-        SetStatus(T("需要 title、content 和 tags 字段",
-                    "Expected title, content and tags fields"));
-        return;
-      }
-
-      const std::string title = Trim(edited->at("title").get<std::string>());
-      const std::string content = edited->at("content").get<std::string>();
-      if (title.empty() || content.empty()) {
-        SetStatus(T("标题和正文不能为空", "Title and content must not be empty"));
-        return;
-      }
-
-      std::map<std::string, std::string> ids;
-      for (const auto& tag : result.value) ids[tag.slug] = tag.id;
-      std::vector<std::string> tag_ids;
-      for (const auto& entry : edited->at("tags")) {
-        if (!entry.is_string()) continue;
-        const std::string slug = entry.get<std::string>();
-        const auto it = ids.find(slug);
-        if (it == ids.end()) {
-          SetStatus(T("未知标签: ", "Unknown tag: ") + slug);
-          return;
-        }
-        tag_ids.push_back(it->second);
-      }
-
-      SetStatus(T("正在创建主题…", "Creating the discussion…"));
-      worker_.Submit([this, title, content, tag_ids] {
-        auto created = forumApi_.CreateDiscussion(title, content, tag_ids);
-        worker_.Post([this, created] {
-          if (!created.ok) {
-            SetStatus(T("创建主题失败: ", "Could not create the discussion: ") +
-                      created.error.ToString());
-            return;
-          }
-          forum_ = ForumState{};
-          forumThread_ = ForumThreadState{};
-          if (tab_ == Tab::Forum) LoadForum(false);
-          SetStatus(T("主题已创建", "Discussion created"));
-        });
-      });
-    });
-  });
-}
-
-void App::StartForumTagEdit() {
-  if (!ForumLoggedIn() || !forumManage_.discussion.canTag) {
-    forumManage_.message =
-        T("当前账号不能编辑标签", "This account cannot edit tags");
-    return;
-  }
-  if (forumManage_.busy) return;
-  forumManage_.busy = true;
-  forumManage_.message = T("正在加载论坛标签…", "Loading forum tags…");
-
-  const std::string id = forumManage_.discussion.id;
-  const bool from_detail = forumManage_.from_detail;
-  const std::vector<std::string> current = forumManage_.discussion.tagSlugs;
-  const int fetch_generation = ++forumManage_.generation;
-
-  worker_.Submit([this, id, current, from_detail, fetch_generation] {
-    auto result = forumApi_.Tags();
-    worker_.Post([this, id, current, from_detail, result, fetch_generation] {
-      if (fetch_generation != forumManage_.generation) return;
-      if (!result.ok) {
-        forumManage_.busy = false;
-        forumManage_.message = T("加载标签失败: ", "Could not load tags: ") +
-                               result.error.ToString();
-        return;
-      }
-      nlohmann::json available = nlohmann::json::array();
-      for (const auto& tag : result.value) {
-        available.push_back(
-            {{"id", tag.id}, {"name", tag.name}, {"slug", tag.slug}});
-      }
-      nlohmann::json initial = {
-          {"tags", current},
-          {"available_tags", available},
-      };
-
-      std::string error;
-      auto edited = EditJsonDocument(initial, "spark-tui-tags", error);
-      forumManage_.busy = false;
-      if (!edited) {
-        if (!error.empty()) forumManage_.message = error;
-        return;
-      }
-      if (!edited->is_object() || !edited->contains("tags") ||
-          !edited->at("tags").is_array()) {
-        forumManage_.message =
-            T("需要一个包含 tags 数组的 JSON 对象",
-              "Expected a JSON object with a tags array");
-        return;
-      }
-
-      std::map<std::string, std::string> ids;
-      for (const auto& tag : result.value) ids[tag.slug] = tag.id;
-      std::vector<std::string> tag_ids;
-      std::vector<std::string> slugs;
-      std::vector<std::string> names;
-      for (const auto& entry : edited->at("tags")) {
-        if (!entry.is_string()) continue;
-        const std::string slug = entry.get<std::string>();
-        const auto it = ids.find(slug);
-        if (it == ids.end()) {
-          forumManage_.message =
-              T("未知标签: ", "Unknown tag: ") + slug;
-          return;
-        }
-        tag_ids.push_back(it->second);
-        slugs.push_back(slug);
-        for (const auto& tag : result.value) {
-          if (tag.slug == slug) names.push_back(tag.name);
-        }
-      }
-
-      forumManage_.busy = true;
-      forumManage_.message = T("正在保存标签…", "Saving tags…");
-      const int save_generation = ++forumManage_.generation;
-      ForumDiscussion updated = forumManage_.discussion;
-      updated.tagSlugs = slugs;
-      updated.tagNames = names;
-
-      worker_.Submit([this, id, tag_ids, save_generation, updated, from_detail] {
-        auto saved = forumApi_.SetDiscussionTags(id, tag_ids);
-        worker_.Post([this, save_generation, saved, updated, from_detail] {
-          if (save_generation != forumManage_.generation) return;
-          forumManage_.busy = false;
-          if (!saved.ok) {
-            forumManage_.message = T("保存标签失败: ", "Tag update failed: ") +
-                                   saved.error.ToString();
-            return;
-          }
-          mode_ = Mode::Browse;
-          forum_ = ForumState{};
-          forumThread_ = ForumThreadState{};
-          if (from_detail) {
-            OpenForumThread(updated);
-          } else {
-            LoadForum(false);
-          }
-          SetStatus(T("标签已更新", "Tags updated"));
-        });
-      });
-    });
-  });
-}
-
 void App::RunSearch() {
   if (searchQuery_.empty()) return;
 
@@ -1593,15 +1042,23 @@ void App::SubmitForumLogin() {
   forumLogin_.status = T("正在登录论坛…", "Signing in to the forum…");
   const int generation = ++forumLoginGeneration_;
 
-  worker_.Submit([this, username, password, generation] {
-    // A fresh client keeps a stale forum token out of the token exchange.
-    ForumClient login_client(forumApi_.BaseUrl(), forumApi_.Insecure());
-    auto auth = login_client.Login(username, password);
-    if (auth.ok && !auth.value.token.empty() && !auth.value.userId.empty()) {
-      ForumClient user_client(forumApi_.BaseUrl(), forumApi_.Insecure(),
-                             auth.value.token);
-      auto user = user_client.User(auth.value.userId);
-      if (user.ok) auth.value.user = user.value;
+  // cfg_ belongs to the UI thread, so resolve the address before handing the
+  // job to the worker pool.
+  const std::string forumUrl = cfg_.EffectiveForum();
+  const bool insecure = cfg_.insecure;
+  worker_.Submit([this, forumUrl, insecure, username, password, generation] {
+    auto auth = ForumSignIn(forumUrl, insecure, username, password);
+    if (auth.ok && !auth.value.userId.empty()) {
+      auto who =
+          ForumWhoAmI(forumUrl, insecure, auth.value.token, auth.value.userId);
+      if (who.ok) {
+        if (!who.value.username.empty()) {
+          auth.value.username = who.value.username;
+        }
+        if (!who.value.displayName.empty()) {
+          auth.value.displayName = who.value.displayName;
+        }
+      }
     }
     worker_.Post([this, auth, username, generation] {
       if (generation != forumLoginGeneration_.load()) return;
@@ -1623,42 +1080,31 @@ void App::SubmitForumLogin() {
   });
 }
 
-void App::OnForumLoginSuccess(const ForumAuth& auth,
+void App::OnForumLoginSuccess(const ForumSession& session,
                               const std::string& submitted_username) {
-  cfg_.forum.token = auth.token;
-  cfg_.forum.userId = auth.userId;
-  cfg_.forum.username = auth.user.username.empty() ? submitted_username
-                                                    : auth.user.username;
-  cfg_.forum.displayName = ForumDisplayName(auth.user);
+  cfg_.forum.token = session.token;
+  cfg_.forum.userId = session.userId;
+  cfg_.forum.username =
+      session.username.empty() ? submitted_username : session.username;
+  cfg_.forum.displayName = session.displayName;
   if (cfg_.forum.displayName.empty()) {
     cfg_.forum.displayName = cfg_.forum.username;
   }
 
-  forumApi_.SetToken(auth.token);
   SaveConfig();
 
   forumLogin_ = ForumLoginState{};
   mode_ = Mode::Browse;
   SetStatus(T("论坛登录成功", "Signed in to the forum"));
-
-  forum_ = ForumState{};
-  forumThread_ = ForumThreadState{};
-  if (tab_ == Tab::Forum) {
-    LoadForum(false);
-  } else {
-    SwitchTab(Tab::Forum);
-  }
+  extensions_.Reload();
 }
 
 void App::LogoutForum() {
   cfg_.forum = {};
-  forumApi_.SetToken("");
   SaveConfig();
 
-  forum_ = ForumState{};
-  forumThread_ = ForumThreadState{};
-  if (mode_ == Mode::ForumDetail) mode_ = Mode::Browse;
-  if (tab_ == Tab::Forum) LoadForum(false);
+  if (mode_ == Mode::ForumLogin) mode_ = Mode::Browse;
+  extensions_.Reload();
   SetStatus(T("已退出论坛登录", "Signed out of the forum"));
 }
 
@@ -1716,8 +1162,9 @@ void App::SwitchTab(Tab tab) {
     searchCursor_ = searchQuery_.size();
     return;
   }
-  if (tab == Tab::Forum) {
-    if (!forum_.loaded && !forum_.loading) LoadForum(false);
+  if (tab == Tab::Extensions) {
+    extensions_.SetLanguage(lang_);
+    extensions_.Activate();
     return;
   }
   ListState& list = ListFor(tab);
@@ -1807,12 +1254,9 @@ void App::RefreshCurrent() {
     LoadMe();
     return;
   }
-  if (tab_ == Tab::Forum) {
-    if (mode_ == Mode::ForumDetail) {
-      OpenForumDiscussion();
-    } else {
-      LoadForum(false);
-    }
+  if (tab_ == Tab::Extensions) {
+    extensions_.SetLanguage(lang_);
+    extensions_.Reload();
     return;
   }
   if (tab_ == Tab::Search) {
@@ -1828,13 +1272,6 @@ void App::OpenCurrent() {
     if (detail_.is_object() && detail_.contains("url") &&
         detail_["url"].is_string()) {
       url = detail_["url"].get<std::string>();
-    }
-  } else if (mode_ == Mode::ForumDetail) {
-    url = forumThread_.thread.discussion.url;
-  } else if (tab_ == Tab::Forum) {
-    if (!forum_.items.empty() && forum_.selected >= 0 &&
-        forum_.selected < static_cast<int>(forum_.items.size())) {
-      url = forum_.items[static_cast<std::size_t>(forum_.selected)].url;
     }
   } else {
     ListState& list = CurrentList();
@@ -2076,15 +1513,20 @@ void App::ProbeSourceReview() {
                          snapshot.token.plaintext);
     }
     if (need_forum) {
-      ForumClient probe(snapshot.EffectiveForum(), snapshot.insecure,
-                        snapshot.forum.token);
-      auto result = probe.RawRequest("GET", "/api", nlohmann::json::object());
-      if (result.ok) {
+      if (snapshot.forum.token.empty()) {
+        // Anonymous forum: there is no token to validate.
         forum = 1;
-      } else if (result.error.status == 401 || result.error.status == 403) {
-        forum = 0;
       } else {
-        forum = -1;
+        std::string error;
+        if (ForumTokenWorks(snapshot.EffectiveForum(), snapshot.insecure,
+                            snapshot.forum.token, error)) {
+          forum = 1;
+        } else if (error.find("401") != std::string::npos ||
+                   error.find("403") != std::string::npos) {
+          forum = 0;
+        } else {
+          forum = -1;
+        }
       }
     }
     worker_.Post([this, generation, spark, forum] {
@@ -2219,10 +1661,6 @@ void App::ApplyInstanceChange() {
   if (mode_ == Mode::Detail) mode_ = Mode::Browse;
 
   api_.SetBaseUrl(cfg_.EffectiveMain());
-  forumApi_.SetBaseUrl(cfg_.EffectiveForum());
-  forumApi_.SetToken(cfg_.forum.token);
-  forum_ = ForumState{};
-  forumThread_ = ForumThreadState{};
   ResetContent();
   LoadSiteSync();
 
@@ -2234,8 +1672,8 @@ void App::ApplyInstanceChange() {
     LoadHome();
   } else if (tab_ == Tab::Me) {
     if (LoggedIn()) LoadMe();
-  } else if (tab_ == Tab::Forum) {
-    LoadForum(false);
+  } else if (tab_ == Tab::Extensions) {
+    extensions_.Reload();
   } else if (tab_ == Tab::Search) {
     if (!searchQuery_.empty()) RunSearch();
   } else {
@@ -2337,6 +1775,13 @@ std::string App::Hints() const { return T("? 帮助", "? Help"); }
 // ---------------------------------------------------------------------------
 
 Element App::Render() {
+  // Extensions may notify from worker threads; the host queues the messages
+  // and the status line shows them one frame later.
+  for (const PluginNotification& notification : plugins_.DrainNotifications()) {
+    if (!notification.message.empty()) status_ = notification.message;
+  }
+  extensions_.SetLanguage(lang_);
+  extensions_.SetSize(screen_.dimx(), screen_.dimy());
   Element body = help_ ? HelpView() : Content();
 
   const bool status_is_error =
@@ -2402,35 +1847,6 @@ Element App::Render() {
     Element dialog =
         vbox({
             text(T("回滚到这个版本？", "Revert to this revision?")) | bold,
-            separator(),
-            text(T("y 确认    n / Esc 取消", "y confirm    n / Esc cancel")) |
-                dim,
-        }) |
-        border | bgcolor(Color::Black) | clear_under;
-    layout = dbox({layout, dialog | center});
-  }
-
-  if (mode_ == Mode::ForumManage && forumManage_.confirm > 0) {
-    const auto actions = ForumActions();
-    const int index = forumManage_.confirm - 1;
-    std::string label;
-    if (index >= 0 && index < static_cast<int>(actions.size())) {
-      switch (actions[static_cast<std::size_t>(index)]) {
-        case ForumAction::Hide:
-          label = T("隐藏这个主题？", "Hide this discussion?");
-          break;
-        case ForumAction::Delete:
-          label = T("删除这个主题？此操作不可撤销",
-                    "Delete this discussion? This cannot be undone");
-          break;
-        default:
-          label = T("确认执行这个操作？", "Run this action?");
-          break;
-      }
-    }
-    Element dialog =
-        vbox({
-            text(label) | bold,
             separator(),
             text(T("y 确认    n / Esc 取消", "y confirm    n / Esc cancel")) |
                 dim,
@@ -2529,18 +1945,16 @@ Element App::Content() {
   if (mode_ == Mode::InstanceSettings) return InstanceSettingsView();
   if (mode_ == Mode::PluginMenu) return PluginMenuView();
   if (mode_ == Mode::PluginForm) return PluginFormView();
+  if (mode_ == Mode::PluginManager) return PluginManagerView();
   if (mode_ == Mode::TopBarSettings) return TopBarSettingsView();
   if (mode_ == Mode::HomeManage) return HomeManageView();
-  if (mode_ == Mode::ForumManage) return ForumManageView();
-  if (mode_ == Mode::ForumApi) return ForumApiView();
   if (mode_ == Mode::SourceReview) return SourceReviewView();
   if (mode_ == Mode::NewsMenu) return NewsMenuView();
   if (mode_ == Mode::NewsHistory) return NewsHistoryView();
-  if (mode_ == Mode::ForumDetail) return ForumDetailView();
   if (mode_ == Mode::Detail) return DetailView();
   if (tab_ == Tab::Home) return HomeView();
   if (tab_ == Tab::Search) return SearchView();
-  if (tab_ == Tab::Forum) return ForumView();
+  if (tab_ == Tab::Extensions) return extensions_.Render();
   if (tab_ == Tab::Me) return MeView();
   return ListView(ListFor(tab_), false);
 }
@@ -2669,181 +2083,6 @@ Element App::HomeManageView() {
   }
   lines.push_back(text(T("Enter 置顶 / 取消   J/K 调整顺序   r 刷新   Esc 返回",
                          "Enter pin / unpin   J/K reorder   r refresh   Esc back")) |
-                  dim);
-  return vbox(std::move(lines)) | border;
-}
-
-Element App::ForumManageView() {
-  Elements lines;
-  lines.push_back(text(T("论坛管理", "Forum moderation")) | bold);
-  lines.push_back(text(forumManage_.discussion.title) | dim);
-  lines.push_back(separator());
-
-  if (forumManage_.renaming) {
-    const std::size_t cursor =
-        std::min(forumManage_.title_cursor, forumManage_.title.size());
-    lines.push_back(hbox({
-        text(T("标题: ", "Title: ")) | bold,
-        text(forumManage_.title.substr(0, cursor)),
-        text("▏") | color(Color::Cyan) | bold,
-        text(forumManage_.title.substr(cursor)),
-        filler(),
-    }));
-    lines.push_back(separator());
-    if (!forumManage_.message.empty()) {
-      lines.push_back(text(forumManage_.message) | color(Color::Yellow));
-    }
-    lines.push_back(text(T("Enter 保存   Esc 取消", "Enter save   Esc cancel")) |
-                    dim);
-    return vbox(std::move(lines)) | border;
-  }
-
-  const std::vector<ForumAction> actions = ForumActions();
-  if (actions.empty()) {
-    lines.push_back(text(T("当前账号没有可用的管理操作",
-                           "This account has no moderation actions")) |
-                    color(Color::Red));
-  } else {
-    for (std::size_t i = 0; i < actions.size(); ++i) {
-      const bool selected = static_cast<int>(i) == forumManage_.selected;
-      std::string label;
-      switch (actions[i]) {
-        case ForumAction::Sticky:
-          label = forumManage_.discussion.sticky
-                      ? T("取消置顶", "Unpin")
-                      : T("置顶", "Pin");
-          break;
-        case ForumAction::Lock:
-          label = forumManage_.discussion.locked
-                      ? T("取消锁定", "Unlock")
-                      : T("锁定", "Lock");
-          break;
-        case ForumAction::Hide:
-          label = T("隐藏主题", "Hide discussion");
-          break;
-        case ForumAction::Tags:
-          label = T("编辑标签", "Edit tags");
-          break;
-        case ForumAction::Rename:
-          label = T("重命名", "Rename");
-          break;
-        case ForumAction::Delete:
-          label = T("删除主题", "Delete discussion");
-          break;
-      }
-      Element line = hbox({
-          text(selected ? "▶ " : "  ") |
-              color(selected ? Color::Cyan : Color::GrayDark),
-          text(label) | (selected ? Decorator(bold) : Decorator(nothing)),
-          filler(),
-      });
-      if (selected) line = line | inverted;
-      lines.push_back(line);
-    }
-  }
-  lines.push_back(separator());
-  if (forumManage_.busy) {
-    lines.push_back(text(T("处理中…", "Working…")) | color(Color::Yellow));
-  }
-  if (!forumManage_.message.empty()) {
-    lines.push_back(text(forumManage_.message) | color(Color::Yellow));
-  }
-  lines.push_back(text(T("↑↓ 选择   Enter 执行   Esc 返回",
-                         "↑↓ select   Enter run   Esc back")) |
-                  dim);
-  return vbox(std::move(lines)) | border;
-}
-
-Element App::ForumApiView() {
-  static const char* kMethods[] = {"GET", "POST", "PATCH", "DELETE"};
-  const auto presets = ForumApiPresets();
-
-  if (forumApiTool_.show_presets) {
-    Elements lines;
-    lines.push_back(text(T("论坛 API 预设", "Forum API presets")) | bold);
-    lines.push_back(text(T("选择常用或扩展接口，Enter 载入；路径可继续编辑",
-                           "Pick an endpoint, Enter to load; then edit the path")) |
-                    dim);
-    lines.push_back(separator());
-    Elements rows;
-    for (std::size_t i = 0; i < presets.size(); ++i) {
-      const bool selected =
-          static_cast<int>(i) == forumApiTool_.preset_selected;
-      Element line = hbox({
-          text(selected ? "▶ " : "  ") |
-              color(selected ? Color::Cyan : Color::GrayDark),
-          text(presets[i].name) |
-              (selected ? Decorator(bold) : Decorator(nothing)),
-          filler(),
-          text(presets[i].method + " " + presets[i].path) | dim,
-      });
-      if (selected) line = line | inverted;
-      rows.push_back(line);
-    }
-    lines.push_back(vbox(std::move(rows)) | yframe | flex);
-    lines.push_back(text(T("↑↓ 选择   Enter 载入   Esc / p 关闭",
-                           "↑↓ select   Enter load   Esc / p close")) |
-                    dim);
-    return vbox(std::move(lines)) | border;
-  }
-
-  const std::string method =
-      kMethods[std::clamp(forumApiTool_.method, 0, 3)];
-  const std::size_t cursor =
-      std::min(forumApiTool_.cursor, forumApiTool_.path.size());
-
-  Elements lines;
-  lines.push_back(hbox({
-      text(T("论坛 API 工具", "Forum API console")) | bold,
-      filler(),
-      text(method) | color(Color::Cyan),
-  }));
-  lines.push_back(text(T("用于调用 Flarum 扩展的 JSON:API；不会写入预设文件",
-                         "Call Flarum extension JSON:API endpoints directly")) |
-                  dim);
-  lines.push_back(separator());
-  lines.push_back(hbox({
-      text(T("方法: ", "Method: ")),
-      text("[" + method + "]") | bold | color(Color::Cyan),
-      text(T("   Tab 切换   Ctrl-E 请求体",
-             "   Tab cycle   Ctrl-E body")) | dim,
-      filler(),
-  }));
-  lines.push_back(hbox({
-      text(T("路径: ", "Path: ")),
-      text(forumApiTool_.path.substr(0, cursor)),
-      text("▏") | bold | color(Color::Cyan),
-      text(forumApiTool_.path.substr(cursor)),
-      filler(),
-  }));
-  if (method == "GET" || method == "DELETE") {
-    lines.push_back(text(T("请求体: 不使用", "Body: not used")) | dim);
-  } else {
-    lines.push_back(text(T("请求体: ", "Body: ") +
-                         std::to_string(forumApiTool_.body.size()) +
-                         T(" 字节（e 编辑）", " bytes (e to edit)")) |
-                    dim);
-  }
-  lines.push_back(separator());
-
-  std::vector<std::string> response;
-  if (forumApiTool_.response.empty()) {
-    response.push_back(T("按 Enter 发送请求", "Press Enter to send"));
-  } else {
-    response = WrapText(forumApiTool_.response,
-                        static_cast<std::size_t>(
-                            std::max(20, screen_.dimx() - 4)));
-  }
-  const int height = std::max(3, screen_.dimy() - 14);
-  lines.push_back(ScrollLines(response, forumApiTool_.scroll, height) | flex);
-  if (forumApiTool_.busy) {
-    lines.push_back(text(T("请求中…", "Sending…")) | color(Color::Yellow));
-  }
-  if (!forumApiTool_.status.empty()) {
-    lines.push_back(text(forumApiTool_.status) | color(Color::Yellow));
-  }
-  lines.push_back(text(T("Enter/Ctrl-R 发送   Ctrl-P 预设   Tab 方法   Ctrl-E 请求体   ↑↓ 滚动   Esc 返回",
-                         "Enter/Ctrl-R send   Ctrl-P presets   Tab method   Ctrl-E body   ↑↓ scroll   Esc back")) |
                   dim);
   return vbox(std::move(lines)) | border;
 }
@@ -3132,130 +2371,6 @@ Element App::SearchView() {
   });
 }
 
-Element App::ForumView() {
-  Elements lines;
-  lines.push_back(hbox({
-      text(T("论坛", "Forum")) | bold,
-      filler(),
-      text(ForumLoggedIn() ? T("已登录: ", "Signed in: ") + ForumAccountLabel()
-                           : T("匿名浏览 · L 登录",
-                               "Anonymous · L to sign in")) |
-          dim,
-  }));
-  lines.push_back(separator());
-
-  if (forum_.loading && forum_.items.empty()) {
-    lines.push_back(text(T("加载中…", "Loading…")) | dim);
-  } else if (!forum_.error.empty()) {
-    lines.push_back(text(T("论坛暂时无法访问，请稍后重试",
-                           "The forum is temporarily unavailable, please retry later")) |
-                    color(Color::Red));
-    lines.push_back(text(T("按 r 重试", "Press r to retry")) | dim);
-  } else if (forum_.items.empty()) {
-    lines.push_back(text(forum_.loaded ? T("暂无主题", "No discussions yet")
-                                       : T("按 r 加载", "Press r to load")) |
-                    dim);
-  } else {
-    Elements rows;
-    const int list_width = std::max(20, screen_.dimx() - 4);
-    for (std::size_t i = 0; i < forum_.items.size(); ++i) {
-      const ForumDiscussion& discussion = forum_.items[i];
-      const bool selected = static_cast<int>(i) == forum_.selected;
-
-      std::string right;
-      if (!discussion.tagNames.empty()) {
-        right += "#" + discussion.tagNames.front() + "  ";
-      }
-      const int replies = std::max(0, discussion.commentCount - 1);
-      right += std::to_string(replies) + T(" 回复", " replies");
-      const std::string date = FormatForumDate(discussion.lastPostedAt);
-      if (!date.empty()) right += "  " + date.substr(0, 10);
-      if (discussion.locked) right += T("  锁", "  locked");
-
-      const int reserved = 4;  // selection marker + sticky marker
-      const int title_width =
-          std::max(8, list_width - reserved - DisplayWidth(right) - 4);
-
-      Elements row;
-      row.push_back(text(selected ? "▶ " : "  ") |
-                    color(selected ? Color::Cyan : Color::GrayDark));
-      row.push_back(text(discussion.sticky ? "★ " : "  ") |
-                    color(discussion.sticky ? Color::Yellow : Color::GrayDark));
-      row.push_back(text(Ellipsize(discussion.title, title_width)) |
-                    (selected ? Decorator(bold) : Decorator(nothing)) |
-                    xflex_shrink);
-      row.push_back(filler());
-      row.push_back(text(right) | dim);
-
-      Element line = hbox(std::move(row));
-      if (selected) {
-        line = line | inverted;
-        line = focus(line);
-      }
-      rows.push_back(line);
-    }
-
-    lines.push_back(vbox(std::move(rows)) | yframe | flex);
-  }
-
-  if (forum_.loading && !forum_.items.empty()) {
-    lines.push_back(text(T("加载中…", "Loading…")) | color(Color::Yellow));
-  }
-  if (forum_.hasMore) {
-    lines.push_back(text(T("按 n 加载更多", "Press n for more")) | dim);
-  }
-
-  return vbox(std::move(lines)) | border;
-}
-
-Element App::ForumDetailView() {
-  const ForumDiscussion& discussion = forumThread_.thread.discussion;
-  const int width = std::max(20, screen_.dimx() - 6);
-  const int height = std::max(3, screen_.dimy() - 8);
-  const auto lines =
-      RenderForumThreadLines(forumThread_.thread, width, lang_, false);
-
-  Element title = hbox({
-      text(discussion.title.empty() ? T("论坛主题", "Discussion")
-                                    : discussion.title) |
-          bold | xflex_shrink,
-      filler(),
-      forumThread_.loading
-          ? text(T("加载中…", "Loading…")) | color(Color::Yellow)
-          : text(""),
-      text("  " + std::to_string(forumThread_.scroll + 1) + "/" +
-           std::to_string(std::max<int>(1, static_cast<int>(lines.size())))) |
-          dim,
-  });
-
-  if (forumThread_.loading && forumThread_.thread.posts.empty()) {
-    return vbox({
-        title,
-        separator(),
-        text(T("加载中…", "Loading…")) | dim,
-    });
-  }
-
-  if (!forumThread_.error.empty() && forumThread_.thread.posts.empty()) {
-    return vbox({
-               title,
-               separator(),
-               text(T("主题暂时无法加载，请稍后重试",
-                      "The discussion is temporarily unavailable, please retry later")) |
-                   color(Color::Red),
-               text(T("按 r 重试   Esc 返回", "Press r to retry   Esc to go back")) |
-                   dim,
-           }) |
-           border;
-  }
-
-  return vbox({
-      title,
-      separator(),
-      ScrollLines(lines, forumThread_.scroll, height),
-  });
-}
-
 Element App::MeView() {
   if (!LoggedIn()) {
     return vbox({
@@ -3413,7 +2528,7 @@ Element App::LoginView() {
 
 Element App::SettingsMenuView() {
   Elements rows;
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < 5; ++i) {
     const bool selected = settings_.selected == i;
     const Decorator style = selected ? Decorator(bold) : Decorator(nothing);
     std::string label;
@@ -3428,13 +2543,21 @@ Element App::SettingsMenuView() {
     } else if (i == 2) {
       label = T("界面语言", "Interface language");
       value = UiLanguageDisplay();
-    } else {
+    } else if (i == 3) {
       label = T("顶栏元素", "Top bar entries");
       int visible = 0;
       for (const TopBarEntry& entry : topBar_) {
         if (entry.visible) ++visible;
       }
       value = std::to_string(visible) + "/" + std::to_string(topBar_.size());
+    } else {
+      label = T("扩展管理", "Extensions");
+      int enabled = 0;
+      const std::vector<PluginEntry> entries = plugins_.Entries();
+      for (const PluginEntry& entry : entries) {
+        if (entry.enabled) ++enabled;
+      }
+      value = std::to_string(enabled) + "/" + std::to_string(entries.size());
     }
     rows.push_back(hbox({
         text(selected ? "▶ " : "  ") |
@@ -3884,8 +3007,9 @@ Element App::HelpView() {
   auto add = [&](const std::string& line) { rows.push_back(line); };
 
   add(T("[全局]", "[Global]"));
-  add(T("  1-7              主页 / 新闻 / 联系 / 平台 / 搜索 / 论坛 / 我的",
-        "  1-7              Home / News / Contact / Platform / Search / Forum / Me"));
+  add(T("  1-7              主页 / 新闻 / 联系 / 平台 / 搜索 / 扩展 / 我的",
+        "  1-7              Home / News / Contact / Platform / Search / "
+        "Extensions / Me"));
   add(T("  Tab / Shift-Tab  切换标签", "  Tab / Shift-Tab  switch tabs"));
   add(T("  ← / →            选择顶栏元素（Enter 打开）",
         "  ← / →            select a top bar entry (Enter opens)"));
@@ -3914,17 +3038,6 @@ Element App::HelpView() {
     add(T("  O                退出失效的登录", "  O                sign out invalid session"));
     add(T("  r                重新检查令牌", "  r                retry token checks"));
     add(T("  Esc / q          取消变更", "  Esc / q          cancel changes"));
-  } else if (mode_ == Mode::ForumApi) {
-    section("[论坛 API 工具]", "[Forum API console]");
-    add(T("  Tab              切换 GET / POST / PATCH / DELETE",
-          "  Tab              cycle GET / POST / PATCH / DELETE"));
-    add(T("  输入             编辑路径", "  type             edit the path"));
-    add(T("  Ctrl-E           编辑 JSON 请求体", "  Ctrl-E           edit the JSON body"));
-    add(T("  Enter / Ctrl-R   发送请求", "  Enter / Ctrl-R   send the request"));
-    add(T("  Ctrl-P           载入常用接口预设", "  Ctrl-P           load a preset"));
-    add(T("  Ctrl-U           清空路径", "  Ctrl-U           clear the path"));
-    add(T("  ↑↓ / PgUp/PgDn   滚动响应", "  ↑↓ / PgUp/PgDn   scroll the response"));
-    add(T("  Esc              返回", "  Esc              back"));
   } else if (mode_ == Mode::NewsMenu) {
     section("[新闻管理]", "[News management]");
     add(T("  ↑↓ / j k         选择操作", "  ↑↓ / j k         select an action"));
@@ -3945,26 +3058,6 @@ Element App::HelpView() {
           "  J / K            move pin down / up"));
     add(T("  r                刷新候选列表", "  r                refresh candidates"));
     add(T("  Esc / q          返回主页", "  Esc / q          back to home"));
-  } else if (mode_ == Mode::ForumManage) {
-    section("[论坛管理]", "[Forum moderation]");
-    add(T("  ↑↓ / j k         选择操作", "  ↑↓ / j k         select an action"));
-    add(T("  Enter            执行操作", "  Enter            run the action"));
-    add(T("  Esc / q          返回", "  Esc / q          back"));
-    if (forumManage_.renaming) {
-      add(T("  输入             编辑标题", "  type             edit the title"));
-      add(T("  Enter            保存标题", "  Enter            save the title"));
-    }
-  } else if (mode_ == Mode::ForumDetail) {
-    section("[论坛主题]", "[Forum discussion]");
-    add(T("  ↑↓ / j k         滚动", "  ↑↓ / j k         scroll"));
-    add(T("  PgUp / PgDn      翻页", "  PgUp / PgDn      page"));
-    add(T("  Home / End       顶部 / 底部", "  Home / End       top / bottom"));
-    add(T("  a                回复主题", "  a                reply"));
-    add(T("  A                论坛 API 工具", "  A                forum API console"));
-    add(T("  o                在浏览器打开", "  o                open in browser"));
-    add(T("  m                管理主题", "  m                moderate discussion"));
-    add(T("  r                刷新主题", "  r                refresh discussion"));
-    add(T("  Esc              返回论坛列表", "  Esc              back to the forum"));
   } else if (mode_ == Mode::Detail) {
     section("[详情]", "[Details]");
     add(T("  ↑↓ / j k         滚动", "  ↑↓ / j k         scroll"));
@@ -4031,18 +3124,19 @@ Element App::HelpView() {
     section("[主页]", "[Home]");
     add(T("  r                刷新主页", "  r                refresh home"));
     add(T("  m                管理主页置顶", "  m                manage home picks"));
-  } else if (tab_ == Tab::Forum) {
-    section("[论坛]", "[Forum]");
-    add(T("  ↑↓ / j k         选择主题", "  ↑↓ / j k         select discussion"));
-    add(T("  Enter            查看主题", "  Enter            open discussion"));
-    add(T("  n                加载下一页", "  n                load next page"));
-    add(T("  r                刷新论坛", "  r                refresh forum"));
-    add(T("  c                发新主题", "  c                new discussion"));
-    add(T("  A                论坛 API 工具", "  A                forum API console"));
-    add(T("  m                管理选中的主题", "  m                moderate the selected discussion"));
-    add(T("  o                在浏览器打开", "  o                open in browser"));
-    add(T("  L                登录论坛", "  L                sign in to the forum"));
-    add(T("  O                退出论坛登录", "  O                sign out of the forum"));
+  } else if (tab_ == Tab::Extensions) {
+    section("[扩展页面]", "[Extension pages]");
+    add(T("  ↑↓ / j k         选择 / 滚动",
+          "  ↑↓ / j k         select / scroll"));
+    add(T("  Enter            打开页面或条目",
+          "  Enter            open a page or item"));
+    add(T("  e / n            填写扩展提供的表单",
+          "  e / n            fill in the extension's form"));
+    add(T("  m                加载下一页", "  m                load the next page"));
+    add(T("  r                刷新", "  r                refresh"));
+    add(T("  Esc / q          返回上一级", "  Esc / q          go back"));
+    add(T("  L / O            登录 / 退出论坛账号",
+          "  L / O            sign in / out of the forum"));
   } else if (tab_ == Tab::Search) {
     section("[搜索]", "[Search]");
     add(T("  输入             编辑关键词", "  type             edit the query"));
@@ -4174,12 +3268,6 @@ bool App::HandleEvent(Event event) {
   if (mode_ == Mode::HomeManage) {
     return HandleHomeManageKey(std::move(event));
   }
-  if (mode_ == Mode::ForumManage) {
-    return HandleForumManageKey(std::move(event));
-  }
-  if (mode_ == Mode::ForumApi) {
-    return HandleForumApiKey(std::move(event));
-  }
   if (mode_ == Mode::SourceReview) {
     return HandleSourceReviewKey(std::move(event));
   }
@@ -4213,6 +3301,9 @@ bool App::HandleEvent(Event event) {
   }
   if (mode_ == Mode::PluginForm) {
     return HandlePluginFormKey(std::move(event));
+  }
+  if (mode_ == Mode::PluginManager) {
+    return HandlePluginManagerKey(std::move(event));
   }
   if (mode_ == Mode::TopBarSettings) {
     return HandleTopBarSettingsKey(std::move(event));
@@ -4274,31 +3365,12 @@ bool App::HandleEvent(Event event) {
       OpenHomeManage();
     } else if (mode_ == Mode::Browse && tab_ == Tab::News) {
       OpenNewsMenu();
-    } else if (mode_ == Mode::Browse && tab_ == Tab::Forum) {
-      OpenForumManage(false);
-    } else if (mode_ == Mode::ForumDetail) {
-      OpenForumManage(true);
     }
     return true;
   }
   if (event == Event::Character('a')) {
     if (mode_ == Mode::Browse && tab_ == Tab::News) {
       StartNewsEdit(true);
-    } else if (mode_ == Mode::ForumDetail) {
-      StartForumReply();
-    }
-    return true;
-  }
-  if (event == Event::Character('c')) {
-    if (mode_ == Mode::Browse && tab_ == Tab::Forum) {
-      StartForumCreate();
-    }
-    return true;
-  }
-  if (event == Event::Character('A')) {
-    if ((mode_ == Mode::Browse && tab_ == Tab::Forum) ||
-        mode_ == Mode::ForumDetail) {
-      OpenForumApi();
     }
     return true;
   }
@@ -4307,7 +3379,7 @@ bool App::HandleEvent(Event event) {
     return true;
   }
   if (event == Event::Character('O')) {
-    if (tab_ == Tab::Forum && ForumLoggedIn()) {
+    if (tab_ == Tab::Extensions && ForumLoggedIn()) {
       LogoutForum();
     } else if (LoggedIn()) {
       Logout();
@@ -4417,89 +3489,8 @@ bool App::HandleEvent(Event event) {
     return true;
   }
 
-  if (mode_ == Mode::ForumDetail) {
-    if (event == Event::Escape) {
-      mode_ = Mode::Browse;
-      forumThread_ = ForumThreadState{};
-      status_.clear();
-      return true;
-    }
-    if (event == Event::ArrowUp || event == Event::Character('k')) {
-      if (forumThread_.scroll > 0) --forumThread_.scroll;
-      return true;
-    }
-    if (event == Event::ArrowDown || event == Event::Character('j')) {
-      ++forumThread_.scroll;
-      return true;
-    }
-    if (event == Event::PageUp) {
-      forumThread_.scroll = std::max(0, forumThread_.scroll - 10);
-      return true;
-    }
-    if (event == Event::PageDown) {
-      forumThread_.scroll += 10;
-      return true;
-    }
-    if (event == Event::Home) {
-      forumThread_.scroll = 0;
-      return true;
-    }
-    if (event == Event::End) {
-      forumThread_.scroll = 1 << 30;
-      return true;
-    }
-    if (event == Event::Character('o')) {
-      OpenCurrent();
-      return true;
-    }
-    return true;
-  }
-
-  if (tab_ == Tab::Forum) {
-    if (event == Event::ArrowUp || event == Event::Character('k')) {
-      if (forum_.selected > 0) --forum_.selected;
-      return true;
-    }
-    if (event == Event::ArrowDown || event == Event::Character('j')) {
-      if (forum_.selected + 1 < static_cast<int>(forum_.items.size())) {
-        ++forum_.selected;
-      } else if (forum_.hasMore && !forum_.loading) {
-        LoadForum(true);
-      }
-      return true;
-    }
-    if (event == Event::PageUp) {
-      forum_.selected = std::max(0, forum_.selected - 10);
-      return true;
-    }
-    if (event == Event::PageDown) {
-      forum_.selected =
-          std::min(std::max(0, static_cast<int>(forum_.items.size()) - 1),
-                   forum_.selected + 10);
-      return true;
-    }
-    if (event == Event::Home) {
-      forum_.selected = 0;
-      return true;
-    }
-    if (event == Event::End) {
-      forum_.selected =
-          std::max(0, static_cast<int>(forum_.items.size()) - 1);
-      return true;
-    }
-    if (event == Event::Return) {
-      OpenForumDiscussion();
-      return true;
-    }
-    if (event == Event::Character('n')) {
-      if (forum_.hasMore && !forum_.loading) LoadForum(true);
-      return true;
-    }
-    if (event == Event::Character('o')) {
-      OpenCurrent();
-      return true;
-    }
-    return true;
+  if (tab_ == Tab::Extensions) {
+    return extensions_.HandleEvent(event);
   }
 
   if (tab_ == Tab::Me) {
@@ -4593,7 +3584,7 @@ bool App::HandleSettingsMenuKey(Event event) {
   }
   if (event == Event::ArrowUp || event == Event::Character('k') ||
       event == Event::ArrowDown || event == Event::Character('j')) {
-    settings_.selected = (settings_.selected + 1) % 4;
+    settings_.selected = (settings_.selected + 1) % 5;
     return true;
   }
   if (event == Event::Return || event == Event::Character(' ')) {
@@ -4607,8 +3598,10 @@ bool App::HandleSettingsMenuKey(Event event) {
           (cfg_.showRawDetails ? T("开", "On") : T("关", "Off"));
     } else if (settings_.selected == 2) {
       CycleUiLanguage();
-    } else {
+    } else if (settings_.selected == 3) {
       OpenTopBarSettings();
+    } else {
+      OpenPluginManager();
     }
     return true;
   }
@@ -4709,7 +3702,7 @@ void App::RebuildTopBar() {
       {"contact", Tab::Contact, "联系", "Contact"},
       {"platform", Tab::Platform, "平台", "Platform"},
       {"search", Tab::Search, "搜索", "Search"},
-      {"forum", Tab::Forum, "论坛", "Forum"},
+      {"extensions", Tab::Extensions, "扩展", "Extensions"},
       {"me", Tab::Me, "我的", "Me"},
   };
 
@@ -4747,6 +3740,41 @@ void App::RebuildTopBar() {
     entry.action = i;
     // Plugin actions stay out of the way until the user pins them.
     add(std::move(entry), false, true);
+  }
+
+  // Shortcuts declared by extensions through topbar_json(). A "page" entry
+  // opens one of the extension tabs; an "action" entry runs a one-shot
+  // action, exactly like the entries above.
+  for (const PluginTopbarEntry& shortcut : plugins_.Topbar()) {
+    TopBarEntry entry;
+    entry.id = shortcut.id;
+    entry.title = LocalizedPluginLabel(shortcut.title, lang_);
+    if (entry.title.empty()) entry.title = shortcut.id;
+    entry.subtitle = shortcut.pluginId;
+    for (const PluginInfo& info : plugins_.Plugins()) {
+      if (info.id == shortcut.pluginId) {
+        entry.subtitle = info.name;
+        break;
+      }
+    }
+    if (shortcut.kind == "page") {
+      entry.kind = TopBarEntry::Kind::PluginPage;
+      entry.extensionPlugin = shortcut.pluginId;
+      entry.extensionPage = shortcut.target;
+      add(std::move(entry), shortcut.visible, shortcut.collapsed);
+      continue;
+    }
+    const auto it = std::find_if(
+        pluginActions_.begin(), pluginActions_.end(),
+        [&](const PluginAction& action) {
+          return action.pluginId == shortcut.pluginId &&
+                 action.id == shortcut.target;
+        });
+    if (it == pluginActions_.end()) continue;
+    if (!PluginScopesAllow(*it, cfg_.token.scopes)) continue;
+    entry.kind = TopBarEntry::Kind::PluginAction;
+    entry.action = static_cast<int>(std::distance(pluginActions_.begin(), it));
+    add(std::move(entry), shortcut.visible, shortcut.collapsed);
   }
 
   const std::vector<TopBarState> states =
@@ -4883,6 +3911,12 @@ void App::ActivateTopBarItem(int index) {
     topBarSelected_ = index;
     return;
   }
+  if (entry.kind == TopBarEntry::Kind::PluginPage) {
+    SwitchTab(Tab::Extensions);
+    extensions_.OpenPage(entry.extensionPlugin, entry.extensionPage);
+    topBarSelected_ = index;
+    return;
+  }
   if (entry.action >= 0 &&
       entry.action < static_cast<int>(pluginActions_.size())) {
     OpenPluginActionFromTopBar(entry.action);
@@ -4944,6 +3978,89 @@ void App::OpenPlugins() {
   pluginMenu_ = PluginMenuState{};
   mode_ = Mode::PluginMenu;
   status_.clear();
+}
+
+void App::OpenPluginManager() {
+  pluginManager_ = PluginManagerState{};
+  mode_ = Mode::PluginManager;
+  status_.clear();
+}
+
+Element App::PluginManagerView() {
+  const std::vector<PluginEntry> entries = plugins_.Entries();
+  Elements lines;
+  lines.push_back(text(T("扩展管理", "Extensions")) | bold);
+  lines.push_back(
+      text(T("Space 启用 / 停用。停用后不再提供页面、动作和顶栏入口，"
+             "设置与登录状态仍然保留。",
+             "Space toggles a module. A disabled module contributes no pages, "
+             "actions or top bar entries; its settings and sign-in stay.")) |
+      dim);
+  lines.push_back(separator());
+
+  if (entries.empty()) {
+    lines.push_back(text(T("没有安装插件或扩展。",
+                           "No plugins or extensions installed.")) |
+                    dim);
+  }
+
+  const int total = static_cast<int>(entries.size());
+  const int height = std::max(2, (screen_.dimy() - 8) / 2);
+  const int start = std::clamp(pluginManager_.selected / 2 - height / 2, 0,
+                               std::max(0, (total + 1) / 2 - height));
+  const int end = std::min(total, start + height);
+  for (int i = start; i < end; ++i) {
+    const PluginEntry& entry = entries[static_cast<std::size_t>(i)];
+    const bool selected = pluginManager_.selected == i;
+    const Decorator style = selected ? Decorator(bold) : Decorator(nothing);
+
+    Elements row;
+    row.push_back(text(selected ? "▶ " : "  ") |
+                  color(selected ? Color::Cyan : Color::GrayDark));
+    row.push_back(text(entry.info.name.empty() ? entry.info.id
+                                               : entry.info.name) |
+                  style);
+    if (!entry.info.version.empty()) {
+      row.push_back(text(" " + entry.info.version) | dim);
+    }
+    row.push_back(filler());
+    row.push_back(text(entry.enabled ? T("已启用", "Enabled")
+                                     : T("已停用", "Disabled")) |
+                  (entry.enabled ? color(Color::Green)
+                                 : color(Color::GrayDark)));
+    Element line = hbox(std::move(row));
+    if (selected) line = line | inverted;
+    lines.push_back(line);
+
+    std::string detail;
+    if (entry.serverKind == "host") {
+      detail = T("服务器: 复用 ", "Server: ") + entry.serverService;
+    } else if (entry.serverKind == "custom") {
+      detail = T("服务器: ", "Server: ") +
+               (entry.serverUrl.empty() ? T("自定义（未配置）",
+                                            "custom (not set)")
+                                        : entry.serverUrl);
+    } else {
+      detail = T("服务器: 不使用", "Server: none");
+    }
+    detail += " · ";
+    detail += T("页面 ", "pages ") + std::to_string(entry.pageCount);
+    detail += T("，动作 ", ", actions ") + std::to_string(entry.actionCount);
+    detail += T("，设置 ", ", settings ") + std::to_string(entry.settingCount);
+    lines.push_back(text("    " + Ellipsize(detail,
+                                            std::max(20, screen_.dimx() - 8))) |
+                    dim);
+  }
+
+  lines.push_back(separator());
+  if (!pluginManager_.message.empty()) {
+    lines.push_back(text(pluginManager_.message) | color(Color::Yellow));
+  }
+  lines.push_back(
+      text(T("↑↓ 选择   Space 启用 / 停用   Esc 返回",
+             "↑↓ select   Space enable / disable   Esc back")) |
+      dim);
+  return vbox(std::move(lines)) | border;
 }
 
 void App::RefreshVisiblePluginActions() {
@@ -5035,9 +4152,7 @@ void App::ApplyPluginRefresh(const std::string& target) {
     return;
   }
   if (target == "forum") {
-    forum_ = ForumState{};
-    forumThread_ = ForumThreadState{};
-    if (tab_ == Tab::Forum) LoadForum(false);
+    extensions_.Reload();
     return;
   }
   if (target == "me") {
@@ -5045,6 +4160,62 @@ void App::ApplyPluginRefresh(const std::string& target) {
     meLoading_ = false;
     if (tab_ == Tab::Me) LoadMe();
   }
+}
+
+bool App::HandlePluginManagerKey(Event event) {
+  if (event == Event::Escape || event == Event::Character('q') ||
+      event == Event::Character('P')) {
+    mode_ = Mode::Settings;
+    return true;
+  }
+
+  std::vector<PluginEntry> entries = plugins_.Entries();
+  if (entries.empty()) return true;
+  const int count = static_cast<int>(entries.size());
+  pluginManager_.selected = std::clamp(pluginManager_.selected, 0, count - 1);
+
+  if (event == Event::ArrowUp || event == Event::Character('k')) {
+    pluginManager_.selected = (pluginManager_.selected + count - 1) % count;
+    return true;
+  }
+  if (event == Event::ArrowDown || event == Event::Character('j')) {
+    pluginManager_.selected = (pluginManager_.selected + 1) % count;
+    return true;
+  }
+  if (event == Event::Home) {
+    pluginManager_.selected = 0;
+    return true;
+  }
+  if (event == Event::End) {
+    pluginManager_.selected = count - 1;
+    return true;
+  }
+  if (event == Event::Return || event == Event::Character(' ')) {
+    const PluginEntry& entry = entries[static_cast<std::size_t>(
+        pluginManager_.selected)];
+    const std::string name =
+        entry.info.name.empty() ? entry.info.id : entry.info.name;
+    const bool enable = !entry.enabled;
+    std::string error;
+    if (!plugins_.SetEnabled(entry.info.id, enable, error)) {
+      pluginManager_.message = error;
+      return true;
+    }
+    pluginManager_.message =
+        (enable ? T("已启用 ", "Enabled ") : T("已停用 ", "Disabled ")) + name;
+    // The module no longer contributes actions, pages or top bar entries.
+    pluginActions_ = plugins_.Actions();
+    RefreshVisiblePluginActions();
+    RebuildTopBar();
+    extensions_.ResetPages();
+    if (tab_ == Tab::Extensions) extensions_.Activate();
+    // Drop any half-open action form that belonged to the module.
+    if (mode_ == Mode::PluginManager) {
+      pluginForm_ = PluginFormState{};
+    }
+    return true;
+  }
+  return true;
 }
 
 bool App::HandlePluginMenuKey(Event event) {
@@ -5244,158 +4415,6 @@ bool App::HandleTopBarSettingsKey(Event event) {
       topBarSettings_.message = T("顺序已保存", "Order saved");
     }
     return true;
-  }
-  return true;
-}
-
-bool App::HandleForumApiKey(Event event) {
-  const auto presets = ForumApiPresets();
-
-  if (forumApiTool_.show_presets) {
-    if (event == Event::Escape || event == Event::Character('p')) {
-      forumApiTool_.show_presets = false;
-      return true;
-    }
-    if (event == Event::ArrowUp || event == Event::Character('k')) {
-      forumApiTool_.preset_selected =
-          (forumApiTool_.preset_selected +
-           static_cast<int>(presets.size()) - 1) %
-          static_cast<int>(presets.size());
-      return true;
-    }
-    if (event == Event::ArrowDown || event == Event::Character('j')) {
-      forumApiTool_.preset_selected =
-          (forumApiTool_.preset_selected + 1) %
-          static_cast<int>(presets.size());
-      return true;
-    }
-    if (event == Event::Return) {
-      if (!presets.empty()) {
-        const ForumApiPreset& preset =
-            presets[static_cast<std::size_t>(forumApiTool_.preset_selected)];
-        forumApiTool_.path = preset.path;
-        forumApiTool_.body = preset.body;
-        forumApiTool_.cursor = forumApiTool_.path.size();
-        if (preset.method == "POST") {
-          forumApiTool_.method = 1;
-        } else if (preset.method == "PATCH") {
-          forumApiTool_.method = 2;
-        } else if (preset.method == "DELETE") {
-          forumApiTool_.method = 3;
-        } else {
-          forumApiTool_.method = 0;
-        }
-        forumApiTool_.status =
-            T("已载入预设: ", "Preset loaded: ") + preset.name;
-      }
-      forumApiTool_.show_presets = false;
-      return true;
-    }
-    return true;
-  }
-
-  if (event == Event::Escape) {
-    mode_ = forumApiTool_.from_detail ? Mode::ForumDetail : Mode::Browse;
-    return true;
-  }
-  if (event == Event::Tab) {
-    forumApiTool_.method = (forumApiTool_.method + 1) % 4;
-    return true;
-  }
-  if (event.input() == std::string(1, '\x10')) {  // Ctrl-P: presets
-    forumApiTool_.show_presets = true;
-    forumApiTool_.preset_selected = 0;
-    return true;
-  }
-  if (event.input() == std::string(1, '\x05')) {  // Ctrl-E: edit body
-    if (forumApiTool_.method == 0 || forumApiTool_.method == 3) {
-      forumApiTool_.status =
-          T("GET / DELETE 不需要请求体", "GET / DELETE have no request body");
-      return true;
-    }
-    nlohmann::json current =
-        nlohmann::json::parse(forumApiTool_.body, nullptr, false);
-    if (current.is_discarded()) current = nlohmann::json::object();
-    std::string error;
-    auto edited = EditJsonDocument(current, "spark-tui-api", error);
-    if (!edited) {
-      if (!error.empty()) forumApiTool_.status = error;
-      return true;
-    }
-    forumApiTool_.body = edited->dump(2);
-    forumApiTool_.status = T("请求体已更新", "Request body updated");
-    return true;
-  }
-  if (forumApiTool_.busy) return true;
-
-  if (event == Event::Return ||
-      event.input() == std::string(1, '\x12')) {  // Ctrl-R: send
-    SendForumApiRequest();
-    return true;
-  }
-  if (event == Event::ArrowUp) {
-    if (forumApiTool_.scroll > 0) --forumApiTool_.scroll;
-    return true;
-  }
-  if (event == Event::ArrowDown) {
-    ++forumApiTool_.scroll;
-    return true;
-  }
-  if (event == Event::PageUp) {
-    forumApiTool_.scroll = std::max(0, forumApiTool_.scroll - 10);
-    return true;
-  }
-  if (event == Event::PageDown) {
-    forumApiTool_.scroll += 10;
-    return true;
-  }
-  std::string& path = forumApiTool_.path;
-  if (event.input() == std::string(1, '\x15')) {  // Ctrl-U clears the path
-    path.clear();
-    forumApiTool_.cursor = 0;
-    return true;
-  }
-  if (event == Event::Home) {
-    forumApiTool_.cursor = 0;
-    return true;
-  }
-  if (event == Event::End) {
-    forumApiTool_.cursor = path.size();
-    return true;
-  }
-  if (event == Event::Backspace) {
-    if (forumApiTool_.cursor > 0) {
-      const std::size_t previous =
-          Utf8Prev(path, forumApiTool_.cursor);
-      path.erase(previous, forumApiTool_.cursor - previous);
-      forumApiTool_.cursor = previous;
-    }
-    return true;
-  }
-  if (event == Event::Delete) {
-    if (forumApiTool_.cursor < path.size()) {
-      const std::size_t next = Utf8Next(path, forumApiTool_.cursor);
-      path.erase(forumApiTool_.cursor, next - forumApiTool_.cursor);
-    }
-    return true;
-  }
-  if (event == Event::ArrowLeft) {
-    forumApiTool_.cursor = Utf8Prev(path, forumApiTool_.cursor);
-    return true;
-  }
-  if (event == Event::ArrowRight) {
-    forumApiTool_.cursor = Utf8Next(path, forumApiTool_.cursor);
-    return true;
-  }
-  if (event.is_character()) {
-    const std::string character = event.character();
-    if (!character.empty() &&
-        static_cast<unsigned char>(character[0]) >= 32 &&
-        character[0] != 127) {
-      path.insert(forumApiTool_.cursor, character);
-      forumApiTool_.cursor += character.size();
-      return true;
-    }
   }
   return true;
 }
@@ -5605,121 +4624,6 @@ bool App::HandleHomeManageKey(Event event) {
   }
   if (event == Event::Character('r')) {
     LoadHomeManage();
-    return true;
-  }
-  return true;
-}
-
-bool App::HandleForumManageKey(Event event) {
-  if (forumManage_.confirm > 0) {
-    if (event == Event::Character('y') || event == Event::Character('Y') ||
-        event == Event::Return) {
-      const auto actions = ForumActions();
-      const int index = forumManage_.confirm - 1;
-      if (index >= 0 && index < static_cast<int>(actions.size())) {
-        RunForumAction(actions[static_cast<std::size_t>(index)]);
-      } else {
-        forumManage_.confirm = 0;
-      }
-    } else if (event == Event::Character('n') ||
-               event == Event::Character('N') ||
-               event == Event::Escape) {
-      forumManage_.confirm = 0;
-    }
-    return true;
-  }
-
-  if (forumManage_.renaming) {
-    if (forumManage_.busy) return true;
-    if (event == Event::Escape) {
-      forumManage_.renaming = false;
-      forumManage_.message.clear();
-      return true;
-    }
-    if (event == Event::Return) {
-      SubmitForumRename();
-      return true;
-    }
-    std::string& title = forumManage_.title;
-    if (event == Event::Home) {
-      forumManage_.title_cursor = 0;
-      return true;
-    }
-    if (event == Event::End) {
-      forumManage_.title_cursor = title.size();
-      return true;
-    }
-    if (event == Event::ArrowLeft) {
-      forumManage_.title_cursor = Utf8Prev(title, forumManage_.title_cursor);
-      return true;
-    }
-    if (event == Event::ArrowRight) {
-      forumManage_.title_cursor = Utf8Next(title, forumManage_.title_cursor);
-      return true;
-    }
-    if (event == Event::Backspace) {
-      if (forumManage_.title_cursor > 0) {
-        const std::size_t previous =
-            Utf8Prev(title, forumManage_.title_cursor);
-        title.erase(previous, forumManage_.title_cursor - previous);
-        forumManage_.title_cursor = previous;
-      }
-      return true;
-    }
-    if (event == Event::Delete) {
-      if (forumManage_.title_cursor < title.size()) {
-        const std::size_t next =
-            Utf8Next(title, forumManage_.title_cursor);
-        title.erase(forumManage_.title_cursor,
-                    next - forumManage_.title_cursor);
-      }
-      return true;
-    }
-    if (event.is_character()) {
-      const std::string character = event.character();
-      if (!character.empty() &&
-          static_cast<unsigned char>(character[0]) >= 32 &&
-          character[0] != 127) {
-        title.insert(forumManage_.title_cursor, character);
-        forumManage_.title_cursor += character.size();
-        return true;
-      }
-    }
-    return true;
-  }
-
-  if (event == Event::Escape || event == Event::Character('q')) {
-    ++forumManage_.generation;
-    forumManage_.confirm = 0;
-    forumManage_.renaming = false;
-    mode_ = forumManage_.from_detail ? Mode::ForumDetail : Mode::Browse;
-    return true;
-  }
-  if (forumManage_.busy) return true;
-
-  const auto actions = ForumActions();
-  if (actions.empty()) return true;
-
-  if (event == Event::ArrowUp || event == Event::Character('k')) {
-    forumManage_.selected =
-        (forumManage_.selected + static_cast<int>(actions.size()) - 1) %
-        static_cast<int>(actions.size());
-    return true;
-  }
-  if (event == Event::ArrowDown || event == Event::Character('j')) {
-    forumManage_.selected =
-        (forumManage_.selected + 1) % static_cast<int>(actions.size());
-    return true;
-  }
-  if (event == Event::Return || event == Event::Character(' ')) {
-    const int index = forumManage_.selected;
-    if (index < 0 || index >= static_cast<int>(actions.size())) return true;
-    const ForumAction action = actions[static_cast<std::size_t>(index)];
-    if (action == ForumAction::Hide || action == ForumAction::Delete) {
-      forumManage_.confirm = index + 1;
-      return true;
-    }
-    RunForumAction(action);
     return true;
   }
   return true;

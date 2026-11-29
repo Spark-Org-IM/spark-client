@@ -42,9 +42,20 @@ const spark_plugin_api* spark_plugin_entry(uint32_t host_abi_version);
 
 - `api_request` / `forum_request`：由宿主带着用户令牌发起请求，插件只拿
   JSON 结果；
-- `settings_json`：实例地址、界面语言、插件私有数据目录；
+- `request(service, method, path, body_json)`（ABI 2）：同一传输的通用形式，
+  `service` 支持 `"api"`、`"forum"`，以及按插件的 `server_json` 解析的
+  `"@self"`；未知服务返回 `{"error":{"code":"no_service",...}}`。
+  `forum_request` 从 ABI 2 起等价于 `request("forum", ...)`，保留是为了
+  ABI 1 插件；
+- `settings_json`：实例地址（`main` / `status` / `forum`）、界面语言、插件
+  私有数据目录；`forum` 是论坛地址，**不含令牌**；
 - `log`；
-- `free_string`。
+- `free_string`；
+- ABI 2 扩展接口：`notify`、`auth_status` / `auth_login` / `auth_logout`、
+  `plugin_settings` / `plugin_settings_save`，见 2.1。
+
+`settings_json` 里的 `language` 可能是 `system`，此时插件自己按
+`LC_ALL` / `LANG` 之类做一次兜底即可；第一方扩展的做法是先当 `zh-cn`。
 
 宿主**不会**把 `Config`、`ApiClient`、令牌、加密数据或任何凭据交给插件。
 插件也不应该尝试从配置目录读取令牌；需要数据时通过 `api_request` 让宿主
@@ -53,6 +64,121 @@ const spark_plugin_api* spark_plugin_entry(uint32_t host_abi_version);
 > 说明：插件是原生动态库，和主程序同进程运行。上述是 API 层的强制边界；
 > 如果以后要防住恶意插件直接读文件，需要把插件放到子进程并配合
 > Landlock/seccomp，这是后续的加固项。
+
+## 2.1 扩展接口（ABI 2，均为可选）
+
+ABI 2 给扩展预留了六类接口。全部是 append-only：宿主和插件都按
+`struct_size` 探测，对方没有哪一项时退回默认行为，不会因为版本差一点就
+加载失败。
+
+| 方向 | 接口 | 用途 |
+| --- | --- | --- |
+| 插件 → 宿主 | `pages_json` / `view_json` / `submit_json` | 页面内容（见 3.1） |
+| 插件 → 宿主 | `topbar_json` | 顶栏 / 侧栏条目 |
+| 插件 → 宿主 | `settings_schema_json` | 设置项 |
+| 宿主 → 插件 | `notify` | 通知 |
+| 宿主 → 插件 | `auth_status` / `auth_login` / `auth_logout` | 登录 |
+| 插件 → 宿主 | `server_json` + `request("@self", ...)` | 服务器配置 |
+
+SDK 对应：`Host::Notify()`、`Host::AuthStatus()` / `AuthLogin()` /
+`AuthLogout()`、`Host::PluginSettings()` / `SavePluginSettings()`，以及
+`Plugin::TopbarJson()` / `SettingsSchemaJson()` / `ServerJson()`。
+
+### 顶栏
+
+```json
+[{"id": "forum", "title": {"zh-cn": "论坛", "en-us": "Forum"},
+  "icon": "forum", "kind": "page", "target": "forum", "order": 20,
+  "visible": true, "collapsed": false}]
+```
+
+`kind` 是 `page`（打开 `pages_json` 里的页面）或 `action`（执行
+`actions_json` 里的动作）。条目是追加的，用户保存过的可见性和顺序优先。
+TUI 把它显示为顶栏入口；GTK 里每个扩展页面本来就是侧栏页，所以 `page`
+条目只用来说明该页的默认可见性，`action` 条目会生成固定入口。
+
+### 设置项
+
+```json
+{"fields": [{"key": "page_size",
+  "label": {"zh-cn": "每页主题数", "en-us": "Topics per page"},
+  "help": {"zh-cn": "5–100", "en-us": "5-100"},
+  "type": "number", "default": "20", "required": false,
+  "choices": ["a", "b"]}]}
+```
+
+`type` 是 `text` / `url` / `number` / `bool` / `password` / `choice`，未知
+类型按 `text` 处理。值由宿主保存在
+`<插件数据目录>/<插件 id>/settings.json`，插件用
+`Host::PluginSettings()` 读取（`{"values": {...}}`），用
+`Host::SavePluginSettings({...})` 合并写入。插件不直接写用户的
+`config.toml`，也看不到其他插件或 core 的配置。
+
+> 0.5.0 只提供接口和持久化：设置窗口还没有渲染扩展字段，排在 0.5.x。
+
+### 通知
+
+```c
+host.Notify(/*level=*/0, "已刷新 20 个主题");
+```
+
+`level`：0 信息、1 警告、2 错误。宿主把消息排队，前端下一帧取走：TUI
+写进状态行，GTK 用 toast。通知中心（历史、已读）还没做。
+
+### 鉴权
+
+```c
+host.AuthStatus();   // {"authenticated":true,"service":"forum","user":{...}}
+host.AuthLogin(R"({"username":"me","password":"..."})");
+host.AuthLogout();
+```
+
+身份和令牌都不跨 ABI：
+
+- `{"kind":"host","service":"forum"}`：宿主用 `ForumSignIn` 登录、把令牌
+  写回配置并保存，只把用户信息返回给插件；
+- `{"kind":"host","service":"api"}`（Spark ORG）：回答
+  `{"ok":false,"error":{"code":"interactive_login_required"}}`，设备码流程
+  仍由前端自己的登录菜单负责；
+- `custom` 服务器：返回 `unsupported`。扩展自己定义凭据格式，把令牌存在
+  `plugin_settings` 里，宿主只负责带上 `Bearer`。
+
+> 登录 / 登出 / 设置 UI 在 0.5.0 只有接口，前端入口排在 0.5.x。
+
+### 服务器配置（三选一）
+
+`server_json` 返回恰好一种描述：
+
+```json
+{"kind": "none"}
+{"kind": "host", "service": "forum"}
+{"kind": "custom", "title": {"zh-cn": "我的服务器", "en-us": "My server"},
+ "url": "https://example.org", "auth": "bearer"}
+```
+
+- `none`：不需要网络，`request("@self", ...)` 返回 `no_service`；
+- `host`：复用用户已配置的服务器（`api` / `forum`），地址、证书校验和
+  令牌都由宿主负责；
+- `custom`：扩展自带的服务器。默认地址来自描述符，用户可以改
+  `server_url`；设置里的 `token` 会作为 `Bearer` 发出去。
+
+插件里统一写 `Host::Request("@self", method, path, body)`，由宿主按描述符
+解析，插件不需要知道用户最终连的是哪台服务器。
+
+### 扩展管理器
+
+启停由 core 负责，不依赖任何前端：
+
+- `PluginHost::Entries()` 列出每个已加载模块：id / 名称 / 版本、启停状态、
+  服务器描述符、页面 / 动作 / 设置项数量；
+- `PluginHost::SetEnabled(id, enabled, error)` 更新状态并写入
+  `config.toml` 的 `[plugins] disabled`；
+- 停用的模块**仍然加载**，所以设置和登录状态还能在管理器里查看；它只是
+  不再贡献页面、动作和顶栏入口，`view_json` / `submit_json` / `run_json`
+  也会被宿主拒绝。
+
+TUI 在“设置 → 扩展管理”里切换（立即生效，页面和顶栏会重建）；GTK 在
+“设置 → 扩展”里用开关切换，重启后生效。
 
 ## 3. 动作模型
 
@@ -84,6 +210,74 @@ const spark_plugin_api* spark_plugin_entry(uint32_t host_abi_version);
 动作：登录时客户端会保存令牌返回的 scopes，前端只显示 scopes 全部满足的
 动作。旧令牌没有记录 scopes 时视为未知，全部显示，由服务端最终鉴权。
 
+## 3.1 页面模型（ABI 2）
+
+除了动作，ABI 2 插件还可以向前端贡献**页面**。前端不硬编码任何功能名：
+它问宿主要页面列表，然后渲染插件返回的视图文档。
+
+```c
+char* (*pages_json)(spark_plugin* plugin);
+char* (*view_json)(spark_plugin* plugin, const char* params_json);
+char* (*submit_json)(spark_plugin* plugin, const char* form_json);
+```
+
+`pages_json` 返回描述符数组，`title` 保留所有语言：
+
+```json
+[{"id": "forum", "title": {"zh-cn": "论坛", "en-us": "Forum"},
+  "icon": "forum", "order": 20}]
+```
+
+`view_json` 的入参是前端给的 JSON：
+
+```json
+{"page": "forum", "item": "12", "next": "<游标>", "width": 96}
+```
+
+- 没有 `item`：渲染该页的首屏（列表）；
+- 有 `item`：渲染该条目的详情；
+- `next`：列表的下一页游标，由插件自己解释，前端原样回传；
+- `width`：建议的换行宽度（终端列数），插件可忽略。
+
+返回的视图文档：
+
+```json
+{"type": "list", "title": "论坛",
+ "items": [{"id": "12", "title": "新站点", "subtitle": "Jianyin Li · 3 条回复",
+            "badge": "置顶", "tags": ["General"], "url": "https://..."}],
+ "next": "<游标>",
+ "form": {"action": "create", "title": "发新帖", "fields": [...]}}
+
+{"type": "detail", "item": "12", "title": "新站点",
+ "meta": [{"label": "作者", "value": "Jianyin Li"}],
+ "body": [{"kind": "text", "text": "..."}],
+ "tags": ["General"],
+ "form": {"action": "reply", "title": "回复", "fields": [...]}}
+
+{"type": "text", "title": "...", "text": "..."}
+{"type": "error", "message": "..."}
+```
+
+`form.fields` 与动作的字段格式相同（`key` / `label` / `type` /
+`required` / `initial`）。前端把用户填的值放进 `form` 文档的 `values`
+对象，交给 `submit_json`：
+
+```json
+{"action": "reply", "item": "12",
+ "fields": [...], "values": {"content": "谢谢"}}
+```
+
+`submit_json` 返回：
+
+```json
+{"ok": true, "message": "已发布", "view": {"type": "detail", ...}}
+```
+
+`ok=false` 时 `message` 会原样显示给用户；`view` 可省略，此时前端重新请求
+当前页。节点类型只增不改，前端遇到不认识的 `type` 应当显示错误而不是崩溃。
+
+公开页面里**不要**放需要保密的字段：视图会被写进前端日志和调试 dump。
+
 ## 4. 在 TUI / GTK 里使用
 
 TUI：
@@ -104,13 +298,18 @@ GTK：
 
 ### 4.1 把插件动作放进顶栏
 
-插件动作会自动成为顶栏候选（默认隐藏、默认收进“已折叠”）。在 TUI 的
-“设置 → 顶栏元素”或 GTK 的“设置 → 顶栏 → 顶栏元素”里打开显示、调整
-顺序或移出折叠组即可。顶栏/TUI 标签与 GTK 侧栏共用同一份 `[topbar]`
-配置，详见 [`TOPBAR.md`](TOPBAR.md)。
+插件动作会自动成为顶栏候选（默认隐藏、默认收进“已折叠”），扩展还可以
+用 `topbar_json` 声明自己的入口（见 2.1）。在 TUI 的“设置 → 顶栏元素”
+或 GTK 的“设置 → 顶栏 → 顶栏元素”里打开显示、调整顺序或移出折叠组即可。
+顶栏/TUI 标签与 GTK 侧栏共用同一份 `[topbar]` 配置，详见
+[`TOPBAR.md`](TOPBAR.md)。
 
 动作成功后插件可以返回 `{"refresh":"news"}`（也支持 `forum` / `me`），
 TUI 会清掉对应缓存并在当前页重新加载。
+
+扩展页面在 TUI 的“扩展”标签（第 6 个标签）里：先选页面，再按
+`↑↓` 选条目、`Enter` 打开、`e` / `n` 填写插件提供的表单、`m` 加载下一页、
+`r` 刷新、`Esc` 返回。GTK 为每个扩展页面生成一个侧边栏页面，交互相同。
 
 ## 5. 加载路径
 
@@ -126,8 +325,8 @@ TUI 会清掉对应缓存并在当前页重新加载。
 
 ## 6. 构建与打包
 
-插件**不在本项目里构建**，也不属于 `spark-client` 的源码包或发布产物。官方插件
-放在独立项目 `spark-client-plugins`，第三方插件同样各自构建：
+插件和扩展**不在本项目里构建**，也不属于 `spark-client` 的源码包或发布产物。
+官方的插件与扩展放在独立项目 `spark-client-plugins`，第三方插件同样各自构建：
 
 ```bash
 cmake -S ~/Projects/spark-client-plugins -B build \
@@ -137,15 +336,19 @@ ctest --test-dir build --output-on-failure
 ```
 
 - 插件只使用 `plugin/api.h` / `plugin/sdk.h`，不链接 `spark_core`、GTK 或 FTXUI；
+- 扩展和插件用同一套构建方式（`spark_add_extension()`），也是独立的
+  `sparkapp-extension-forum` 包，不链接 core；
 - 主项目安装 SDK 头文件到 `/usr/include/spark-client/plugin/`，并在
   `sparkapp-core` 上提供 `spark-plugin-abi-<N>` 虚拟包（`N` 即
   `SPARK_PLUGIN_ABI_VERSION`）；
 - 插件包自己声明依赖 `spark-plugin-abi-<N>`，ABI 变化后旧插件不会被错误安装；
-- `sparkapp-tui` / `sparkapp-gui` **不依赖**任何插件；
+- `sparkapp-tui` / `sparkapp-gtk` **不依赖**任何插件；
 - 插件安装到 `<libdir>/spark-client/plugins/`。
 
-官方插件：
+官方插件与扩展：
 
+- `plugins/forum`（`sparkapp-extension-forum`）：论坛列表、主题、回复、
+  发新帖；
 - `plugins/manage-news`：新闻保存/删除、主页置顶增删；
 - `plugins/manage-forum`：主题发布、回复、修改（置顶/锁定/隐藏）、删除。
 

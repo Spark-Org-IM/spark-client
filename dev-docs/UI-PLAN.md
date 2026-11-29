@@ -1,5 +1,7 @@
 # 主页与详情渲染计划
 
+> 多后端（GTK / Qt）与扩展化重构见 [REFACTOR-MULTI-BACKEND.md](REFACTOR-MULTI-BACKEND.md)。
+
 > 状态：计划阶段，尚未实现  
 > 目标：启动进入主页；详情默认渲染为人可读内容；底层 JSON 可通过设置项和快捷键查看。
 

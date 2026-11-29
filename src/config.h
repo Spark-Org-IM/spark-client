@@ -79,6 +79,10 @@ struct Config {
   ForumAccount forum;
   // Order and flags of the configurable top bar / navigation entries.
   std::vector<TopBarPref> topBar;
+  // Plugin ids the user switched off in the extension manager. The modules
+  // are still loaded (their settings and sign-in stay reachable), but they
+  // contribute no pages, actions or top bar entries.
+  std::vector<std::string> pluginsDisabled;
 
   // Not serialised; where this config was loaded from / is saved to.
   std::string configPath;

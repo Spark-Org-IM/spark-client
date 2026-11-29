@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.0
+
+### 变更
+
+- `spark-gui` 改名为 `spark-gtk`，包名也改为 `sparkapp-gtk`；新包通过
+  `Replaces` / `Breaks: sparkapp-gui (<< 0.5.0)` 取代旧包，`spark-client`
+  入口自动选择 `spark-gtk` 或 `spark-tui`。
+- 论坛从 `spark_core` 移出，改为插件 ABI 2 扩展 `sparkapp-extension-forum`
+  （源码在 `spark-client-plugins`）：主题列表 / 详情 / 回复 / 发新帖 / 标签，
+  两个前端共用；core 只保留论坛地址与令牌，以及换取 / 校验令牌的登录逻辑。
+- 插件 ABI 升到 2（只追加）：通用 `request`、扩展页面、顶栏、设置项、通知、
+  鉴权、服务器描述符（复用已有服务器 / 自定义 / 不用服务器）；ABI 1 插件
+  继续加载。
+- core 新增扩展管理器：`PluginHost::Entries()` / `SetEnabled()`，启停写入
+  `config.toml` 的 `[plugins] disabled`；TUI 在“设置 → 扩展管理”，GTK 在
+  “设置 → 扩展”。
+- TUI 第 6 个标签改为“扩展”，GTK 为每个扩展页面生成一个侧栏页。
+- CI 增加“core 不得引用 UI 工具包”检查，FTXUI 只能出现在 `src/ui` / `src/tui`。
+
+### 构建
+
+- 本仓库不再构建或打包任何插件 / 扩展；删除 `extensions/`，`sparkapp-core`
+  只提供 SDK 头文件和 `spark-plugin-abi-<N>` 虚拟包。
+- `sparkapp-tui` / `sparkapp-gtk` 通过 `Recommends` 提示安装
+  `sparkapp-extension-forum`，不硬依赖。
+
 ## 0.4.2
 
 ### 新增

@@ -1,6 +1,6 @@
 // spark-client: the frontend dispatcher shipped with sparkapp-core.
 //
-// It inspects the session, then execs either spark-gui (graphical session) or
+// It inspects the session, then execs either spark-gtk (graphical session) or
 // spark-tui (terminal / SSH). When the selected frontend is not installed it
 // reports which package is missing, using a dialog in a graphical session and
 // stderr everywhere else.
@@ -23,7 +23,7 @@
 
 namespace {
 
-constexpr const char* kGuiName = "spark-gui";
+constexpr const char* kGuiName = "spark-gtk";
 constexpr const char* kTuiName = "spark-tui";
 
 std::string SelfDir(const char* argv0) {
@@ -130,7 +130,7 @@ void PrintUsage() {
       "spark-client — Spark ORG 客户端入口\n"
       "\n"
       "检测当前会话并启动对应前端：\n"
-      "  桌面会话 / 非终端启动 → spark-gui\n"
+      "  桌面会话 / 非终端启动 → spark-gtk\n"
       "  终端 / SSH            → spark-tui\n"
       "\n"
       "选项:\n"
@@ -166,7 +166,7 @@ int main(int argc, char** argv) {
   if (requested == spark::UiMode::Gtk) {
     if (gui.empty()) {
       ShowError(
-          "未找到 spark-gui：请安装 sparkapp-gui 软件包（GTK 前端）。",
+          "未找到 spark-gtk：请安装 sparkapp-gtk 软件包（GTK 前端）。",
           graphical);
       return 1;
     }
@@ -185,7 +185,7 @@ int main(int argc, char** argv) {
     if (!gui.empty()) return RunFrontend(gui, argc, argv);
     if (!tui.empty() && terminal) return RunFrontend(tui, argc, argv);
     ShowError(
-        "未找到 spark-gui：请安装 sparkapp-gui 软件包（GTK 前端），"
+        "未找到 spark-gtk：请安装 sparkapp-gtk 软件包（GTK 前端），"
         "或在终端安装 sparkapp-tui。",
         graphical);
     return 1;
@@ -194,7 +194,7 @@ int main(int argc, char** argv) {
   if (!tui.empty()) return RunFrontend(tui, argc, argv);
   if (!gui.empty() && graphical) return RunFrontend(gui, argc, argv);
   if (!gui.empty() && !terminal) return RunFrontend(gui, argc, argv);
-  ShowError("未找到任何前端：请安装 sparkapp-tui 或 sparkapp-gui 软件包。",
+  ShowError("未找到任何前端：请安装 sparkapp-tui 或 sparkapp-gtk 软件包。",
             graphical);
   return 1;
 }

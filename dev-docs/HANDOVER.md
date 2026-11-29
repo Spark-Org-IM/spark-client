@@ -44,7 +44,7 @@
 ```text
 <config dir>/main.toml        core 配置（config dir = spark-client）
 <data dir>/spark-client/extensions.db  扩展设置（SQLite，数据目录）
-<data dir>/plugin-data/<id>/  扩展数据（data 命名空间）
+<data dir>/spark-client/plugin-data/<id>/  扩展数据（data 命名空间）
 ```
 
 区别不是名字，而是**能不能直接改**：

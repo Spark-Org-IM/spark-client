@@ -155,7 +155,7 @@ char* (*run_shortcut_json)(spark_plugin* plugin, const char* shortcut,
 ```text
 <config dir>/main.toml        # core 配置（config dir = spark-client）
 <data dir>/spark-client/extensions.db   # 所有扩展的设置（SQLite）
-<data dir>/plugin-data/<id>/  # 扩展数据（缓存/下载等，不可直接编辑）
+<data dir>/spark-client/plugin-data/<id>/  # 扩展数据（缓存/下载等，不可直接编辑）
 ```
 
 **配置**可以直接改：`spark-extcfg edit <id>` 会把设置导出成 TOML，用

@@ -193,6 +193,16 @@ Config Config::Load(const std::string& path) {
     }
   }
 
+  if (const toml::table* plugins = root["plugins"].as_table()) {
+    if (const toml::array* disabled = (*plugins)["disabled"].as_array()) {
+      for (const auto& node : *disabled) {
+        if (const auto id = node.value<std::string>(); id && !id->empty()) {
+          cfg.pluginsDisabled.push_back(*id);
+        }
+      }
+    }
+  }
+
   if (const toml::table* topbar = root["topbar"].as_table()) {
     if (const toml::array* items = (*topbar)["items"].as_array()) {
       for (const auto& node : *items) {
@@ -275,6 +285,14 @@ bool Config::Save() const {
       auth.insert_or_assign("scopes", std::move(scopes));
     }
     root.insert_or_assign("auth", std::move(auth));
+  }
+
+  if (!pluginsDisabled.empty()) {
+    toml::array disabled;
+    for (const std::string& id : pluginsDisabled) disabled.push_back(id);
+    toml::table plugins;
+    plugins.insert_or_assign("disabled", std::move(disabled));
+    root.insert_or_assign("plugins", std::move(plugins));
   }
 
   if (!topBar.empty()) {

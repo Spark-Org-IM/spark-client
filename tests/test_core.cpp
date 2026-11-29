@@ -254,6 +254,7 @@ int main() {
     cfg.topBar = {{"page:home", true, false},
                   {"page:news", true, true},
                   {"plugin:manage-news:save-news", false, true}};
+    cfg.pluginsDisabled = {"manage-forum", "forum"};
     cfg.forum.token = "flarum_test";
     cfg.forum.userId = "2";
     cfg.forum.username = "hoewllo";
@@ -298,6 +299,10 @@ int main() {
     CHECK(loaded.topBar[2].id == "plugin:manage-news:save-news");
     CHECK(!loaded.topBar[2].visible);
     CHECK(loaded.topBar[2].collapsed);
+    CHECK(loaded.pluginsDisabled.size() == 2);
+    CHECK(loaded.pluginsDisabled[0] == "manage-forum");
+    CHECK(loaded.pluginsDisabled[1] == "forum");
+    CHECK(text.find("[plugins]") != std::string::npos);
     CHECK(loaded.forum.token == "flarum_test");
     CHECK(loaded.forum.userId == "2");
     CHECK(loaded.forum.username == "hoewllo");

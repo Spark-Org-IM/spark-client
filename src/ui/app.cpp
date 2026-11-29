@@ -1945,6 +1945,7 @@ Element App::Content() {
   if (mode_ == Mode::InstanceSettings) return InstanceSettingsView();
   if (mode_ == Mode::PluginMenu) return PluginMenuView();
   if (mode_ == Mode::PluginForm) return PluginFormView();
+  if (mode_ == Mode::PluginManager) return PluginManagerView();
   if (mode_ == Mode::TopBarSettings) return TopBarSettingsView();
   if (mode_ == Mode::HomeManage) return HomeManageView();
   if (mode_ == Mode::SourceReview) return SourceReviewView();
@@ -2527,7 +2528,7 @@ Element App::LoginView() {
 
 Element App::SettingsMenuView() {
   Elements rows;
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < 5; ++i) {
     const bool selected = settings_.selected == i;
     const Decorator style = selected ? Decorator(bold) : Decorator(nothing);
     std::string label;
@@ -2542,13 +2543,21 @@ Element App::SettingsMenuView() {
     } else if (i == 2) {
       label = T("界面语言", "Interface language");
       value = UiLanguageDisplay();
-    } else {
+    } else if (i == 3) {
       label = T("顶栏元素", "Top bar entries");
       int visible = 0;
       for (const TopBarEntry& entry : topBar_) {
         if (entry.visible) ++visible;
       }
       value = std::to_string(visible) + "/" + std::to_string(topBar_.size());
+    } else {
+      label = T("扩展管理", "Extensions");
+      int enabled = 0;
+      const std::vector<PluginEntry> entries = plugins_.Entries();
+      for (const PluginEntry& entry : entries) {
+        if (entry.enabled) ++enabled;
+      }
+      value = std::to_string(enabled) + "/" + std::to_string(entries.size());
     }
     rows.push_back(hbox({
         text(selected ? "▶ " : "  ") |
@@ -3293,6 +3302,9 @@ bool App::HandleEvent(Event event) {
   if (mode_ == Mode::PluginForm) {
     return HandlePluginFormKey(std::move(event));
   }
+  if (mode_ == Mode::PluginManager) {
+    return HandlePluginManagerKey(std::move(event));
+  }
   if (mode_ == Mode::TopBarSettings) {
     return HandleTopBarSettingsKey(std::move(event));
   }
@@ -3572,7 +3584,7 @@ bool App::HandleSettingsMenuKey(Event event) {
   }
   if (event == Event::ArrowUp || event == Event::Character('k') ||
       event == Event::ArrowDown || event == Event::Character('j')) {
-    settings_.selected = (settings_.selected + 1) % 4;
+    settings_.selected = (settings_.selected + 1) % 5;
     return true;
   }
   if (event == Event::Return || event == Event::Character(' ')) {
@@ -3586,8 +3598,10 @@ bool App::HandleSettingsMenuKey(Event event) {
           (cfg_.showRawDetails ? T("开", "On") : T("关", "Off"));
     } else if (settings_.selected == 2) {
       CycleUiLanguage();
-    } else {
+    } else if (settings_.selected == 3) {
       OpenTopBarSettings();
+    } else {
+      OpenPluginManager();
     }
     return true;
   }
@@ -3966,6 +3980,89 @@ void App::OpenPlugins() {
   status_.clear();
 }
 
+void App::OpenPluginManager() {
+  pluginManager_ = PluginManagerState{};
+  mode_ = Mode::PluginManager;
+  status_.clear();
+}
+
+Element App::PluginManagerView() {
+  const std::vector<PluginEntry> entries = plugins_.Entries();
+  Elements lines;
+  lines.push_back(text(T("扩展管理", "Extensions")) | bold);
+  lines.push_back(
+      text(T("Space 启用 / 停用。停用后不再提供页面、动作和顶栏入口，"
+             "设置与登录状态仍然保留。",
+             "Space toggles a module. A disabled module contributes no pages, "
+             "actions or top bar entries; its settings and sign-in stay.")) |
+      dim);
+  lines.push_back(separator());
+
+  if (entries.empty()) {
+    lines.push_back(text(T("没有安装插件或扩展。",
+                           "No plugins or extensions installed.")) |
+                    dim);
+  }
+
+  const int total = static_cast<int>(entries.size());
+  const int height = std::max(2, (screen_.dimy() - 8) / 2);
+  const int start = std::clamp(pluginManager_.selected / 2 - height / 2, 0,
+                               std::max(0, (total + 1) / 2 - height));
+  const int end = std::min(total, start + height);
+  for (int i = start; i < end; ++i) {
+    const PluginEntry& entry = entries[static_cast<std::size_t>(i)];
+    const bool selected = pluginManager_.selected == i;
+    const Decorator style = selected ? Decorator(bold) : Decorator(nothing);
+
+    Elements row;
+    row.push_back(text(selected ? "▶ " : "  ") |
+                  color(selected ? Color::Cyan : Color::GrayDark));
+    row.push_back(text(entry.info.name.empty() ? entry.info.id
+                                               : entry.info.name) |
+                  style);
+    if (!entry.info.version.empty()) {
+      row.push_back(text(" " + entry.info.version) | dim);
+    }
+    row.push_back(filler());
+    row.push_back(text(entry.enabled ? T("已启用", "Enabled")
+                                     : T("已停用", "Disabled")) |
+                  (entry.enabled ? color(Color::Green)
+                                 : color(Color::GrayDark)));
+    Element line = hbox(std::move(row));
+    if (selected) line = line | inverted;
+    lines.push_back(line);
+
+    std::string detail;
+    if (entry.serverKind == "host") {
+      detail = T("服务器: 复用 ", "Server: ") + entry.serverService;
+    } else if (entry.serverKind == "custom") {
+      detail = T("服务器: ", "Server: ") +
+               (entry.serverUrl.empty() ? T("自定义（未配置）",
+                                            "custom (not set)")
+                                        : entry.serverUrl);
+    } else {
+      detail = T("服务器: 不使用", "Server: none");
+    }
+    detail += " · ";
+    detail += T("页面 ", "pages ") + std::to_string(entry.pageCount);
+    detail += T("，动作 ", ", actions ") + std::to_string(entry.actionCount);
+    detail += T("，设置 ", ", settings ") + std::to_string(entry.settingCount);
+    lines.push_back(text("    " + Ellipsize(detail,
+                                            std::max(20, screen_.dimx() - 8))) |
+                    dim);
+  }
+
+  lines.push_back(separator());
+  if (!pluginManager_.message.empty()) {
+    lines.push_back(text(pluginManager_.message) | color(Color::Yellow));
+  }
+  lines.push_back(
+      text(T("↑↓ 选择   Space 启用 / 停用   Esc 返回",
+             "↑↓ select   Space enable / disable   Esc back")) |
+      dim);
+  return vbox(std::move(lines)) | border;
+}
+
 void App::RefreshVisiblePluginActions() {
   visiblePluginActions_.clear();
   for (int i = 0; i < static_cast<int>(pluginActions_.size()); ++i) {
@@ -4063,6 +4160,62 @@ void App::ApplyPluginRefresh(const std::string& target) {
     meLoading_ = false;
     if (tab_ == Tab::Me) LoadMe();
   }
+}
+
+bool App::HandlePluginManagerKey(Event event) {
+  if (event == Event::Escape || event == Event::Character('q') ||
+      event == Event::Character('P')) {
+    mode_ = Mode::Settings;
+    return true;
+  }
+
+  std::vector<PluginEntry> entries = plugins_.Entries();
+  if (entries.empty()) return true;
+  const int count = static_cast<int>(entries.size());
+  pluginManager_.selected = std::clamp(pluginManager_.selected, 0, count - 1);
+
+  if (event == Event::ArrowUp || event == Event::Character('k')) {
+    pluginManager_.selected = (pluginManager_.selected + count - 1) % count;
+    return true;
+  }
+  if (event == Event::ArrowDown || event == Event::Character('j')) {
+    pluginManager_.selected = (pluginManager_.selected + 1) % count;
+    return true;
+  }
+  if (event == Event::Home) {
+    pluginManager_.selected = 0;
+    return true;
+  }
+  if (event == Event::End) {
+    pluginManager_.selected = count - 1;
+    return true;
+  }
+  if (event == Event::Return || event == Event::Character(' ')) {
+    const PluginEntry& entry = entries[static_cast<std::size_t>(
+        pluginManager_.selected)];
+    const std::string name =
+        entry.info.name.empty() ? entry.info.id : entry.info.name;
+    const bool enable = !entry.enabled;
+    std::string error;
+    if (!plugins_.SetEnabled(entry.info.id, enable, error)) {
+      pluginManager_.message = error;
+      return true;
+    }
+    pluginManager_.message =
+        (enable ? T("已启用 ", "Enabled ") : T("已停用 ", "Disabled ")) + name;
+    // The module no longer contributes actions, pages or top bar entries.
+    pluginActions_ = plugins_.Actions();
+    RefreshVisiblePluginActions();
+    RebuildTopBar();
+    extensions_.ResetPages();
+    if (tab_ == Tab::Extensions) extensions_.Activate();
+    // Drop any half-open action form that belonged to the module.
+    if (mode_ == Mode::PluginManager) {
+      pluginForm_ = PluginFormState{};
+    }
+    return true;
+  }
+  return true;
 }
 
 bool App::HandlePluginMenuKey(Event event) {

@@ -51,6 +51,7 @@ class App {
     SourceReview,      // review source changes + token probes
     PluginMenu,        // optional plugin action list
     PluginForm,        // field form for one plugin action
+    PluginManager,     // enable / disable installed plugins and extensions
     TopBarSettings,    // visibility / collapsed / order of top bar entries
   };
 
@@ -145,6 +146,11 @@ class App {
 
   struct PluginMenuState {
     int selected = 0;
+  };
+
+  struct PluginManagerState {
+    int selected = 0;
+    std::string message;
   };
 
   struct PluginFormState {
@@ -248,6 +254,7 @@ class App {
   void OpenSettings();
   void OpenInstanceSettings();
   void OpenPlugins();
+  void OpenPluginManager();
   void OpenPluginAction(int index);
   void OpenPluginActionFromTopBar(int index);
   void RunPluginAction();
@@ -303,6 +310,7 @@ class App {
   ftxui::Element InstanceSettingsView();
   ftxui::Element PluginMenuView();
   ftxui::Element PluginFormView();
+  ftxui::Element PluginManagerView();
   ftxui::Element TopBarStrip();
   ftxui::Element TopBarSettingsView();
   ftxui::Element HelpView();
@@ -320,6 +328,7 @@ class App {
   bool HandleInstanceSettingsKey(ftxui::Event event);
   bool HandlePluginMenuKey(ftxui::Event event);
   bool HandlePluginFormKey(ftxui::Event event);
+  bool HandlePluginManagerKey(ftxui::Event event);
   bool HandleTopBarSettingsKey(ftxui::Event event);
   std::string& SettingsField();
 
@@ -373,6 +382,7 @@ class App {
   SourceReviewState sourceReview_;
   PluginMenuState pluginMenu_;
   PluginFormState pluginForm_;
+  PluginManagerState pluginManager_;
   std::vector<PluginAction> pluginActions_;
   std::vector<TopBarEntry> topBar_;
   int topBarSelected_ = 0;  // index into topBar_, or -1 for the collapsed item

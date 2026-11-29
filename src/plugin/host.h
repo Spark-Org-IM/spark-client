@@ -89,6 +89,23 @@ struct PluginNotification {
   std::string message;
 };
 
+// One installed module as seen by the extension manager: what it contributed,
+// which server it uses and whether the user switched it off. The module stays
+// loaded while disabled, so the manager can still show its settings and
+// sign-in state.
+struct PluginEntry {
+  PluginInfo info;
+  bool enabled = true;
+  std::string serverKind = "none";  // none / host / custom
+  std::string serverService;        // "forum" for {"kind":"host"}
+  std::string serverUrl;            // default URL for {"kind":"custom"}
+  bool hasPages = false;
+  bool hasSettings = false;
+  int pageCount = 0;
+  int actionCount = 0;
+  int settingCount = 0;
+};
+
 // Loads optional plugin shared objects and proxies their requests. The host
 // never gives a plugin access to Config, ApiClient or any token; plugins only
 // see the narrow C ABI in plugin/api.h.
@@ -107,6 +124,15 @@ class PluginHost {
   int LoadDirectory(const std::string& directory);
 
   const std::vector<PluginInfo>& Plugins() const { return plugins_; }
+
+  // Extension manager. Entries() lists every loaded module, including the
+  // ones the user switched off; SetEnabled() persists the choice in
+  // [plugins] disabled and returns false only when the module is unknown or
+  // the config could not be saved.
+  std::vector<PluginEntry> Entries() const;
+  bool SetEnabled(const std::string& pluginId, bool enabled,
+                  std::string& error);
+
   std::vector<PluginAction> Actions() const;
   // Pages from every ABI 2 module, sorted by `order`. Frontends render one
   // entry per page and call View() when the user opens it.

@@ -297,6 +297,8 @@ std::vector<std::string> SplitPathList(const char* value) {
 struct PluginHost::Module {
   PluginHost* host = nullptr;
   std::string id;
+  // False when the user switched the module off in the extension manager.
+  bool enabled = true;
   // Server descriptor from server_json(), defaulting to "no server".
   nlohmann::json server = {{"kind", "none"}};
   // Per-module host table; `userdata` points back at this module so every
@@ -458,6 +460,11 @@ int PluginHost::LoadFile(const std::string& path) {
   }
   // From here on every host callback can attribute itself to this module.
   module->id = plugin.id;
+  module->enabled =
+      config_ == nullptr ||
+      std::find(config_->pluginsDisabled.begin(),
+                config_->pluginsDisabled.end(),
+                plugin.id) == config_->pluginsDisabled.end();
 
   auto loaded = std::make_unique<Loaded>();
   loaded->handle = handle;
@@ -616,9 +623,63 @@ int PluginHost::LoadFile(const std::string& path) {
   return 1;
 }
 
+std::vector<PluginEntry> PluginHost::Entries() const {
+  std::vector<PluginEntry> entries;
+  entries.reserve(loaded_.size());
+  for (const auto& plugin : loaded_) {
+    PluginEntry entry;
+    entry.info = plugin->info;
+    entry.enabled = plugin->module == nullptr || plugin->module->enabled;
+    entry.hasPages = plugin->hasViews;
+    entry.hasSettings = plugin->hasSettings;
+    entry.pageCount = static_cast<int>(plugin->pages.size());
+    entry.actionCount = static_cast<int>(plugin->actions.size());
+    entry.settingCount = static_cast<int>(plugin->settings.fields.size());
+    if (plugin->module != nullptr) {
+      const nlohmann::json& server = plugin->module->server;
+      entry.serverKind = server.value("kind", std::string("none"));
+      entry.serverService = server.value("service", std::string{});
+      entry.serverUrl = server.value("url", std::string{});
+    }
+    entries.push_back(std::move(entry));
+  }
+  return entries;
+}
+
+bool PluginHost::SetEnabled(const std::string& pluginId, bool enabled,
+                            std::string& error) {
+  Loaded* target = nullptr;
+  for (const auto& plugin : loaded_) {
+    if (plugin->info.id == pluginId) {
+      target = plugin.get();
+      break;
+    }
+  }
+  if (target == nullptr || target->module == nullptr) {
+    error = "unknown plugin: " + pluginId;
+    return false;
+  }
+  target->module->enabled = enabled;
+  if (config_ == nullptr) return true;
+
+  auto& disabled = config_->pluginsDisabled;
+  const auto it = std::find(disabled.begin(), disabled.end(), pluginId);
+  if (enabled) {
+    if (it != disabled.end()) disabled.erase(it);
+  } else if (it == disabled.end()) {
+    disabled.push_back(pluginId);
+  }
+  if (!config_->Save()) {
+    error = "cannot save the plugin state";
+    return false;
+  }
+  return true;
+}
+
 std::vector<PluginAction> PluginHost::Actions() const {
   std::vector<PluginAction> actions;
   for (const auto& plugin : loaded_) {
+    if (plugin->module == nullptr || !plugin->module->enabled) continue;
     actions.insert(actions.end(), plugin->actions.begin(),
                    plugin->actions.end());
   }
@@ -628,6 +689,7 @@ std::vector<PluginAction> PluginHost::Actions() const {
 std::vector<PluginPage> PluginHost::Pages() const {
   std::vector<PluginPage> pages;
   for (const auto& plugin : loaded_) {
+    if (plugin->module == nullptr || !plugin->module->enabled) continue;
     pages.insert(pages.end(), plugin->pages.begin(), plugin->pages.end());
   }
   std::stable_sort(pages.begin(), pages.end(),
@@ -640,6 +702,7 @@ std::vector<PluginPage> PluginHost::Pages() const {
 std::vector<PluginTopbarEntry> PluginHost::Topbar() const {
   std::vector<PluginTopbarEntry> entries;
   for (const auto& plugin : loaded_) {
+    if (plugin->module == nullptr || !plugin->module->enabled) continue;
     entries.insert(entries.end(), plugin->topbar.begin(),
                    plugin->topbar.end());
   }
@@ -895,6 +958,11 @@ void PluginHost::View(const std::string& pluginId,
     view = {{"type", "error"}, {"message", "unknown plugin: " + pluginId}};
     return;
   }
+  if (target->module != nullptr && !target->module->enabled) {
+    view = {{"type", "error"},
+            {"message", pluginId + " is switched off in the settings"}};
+    return;
+  }
   if (!target->hasViews) {
     view = {{"type", "error"},
             {"message", pluginId + " does not provide pages"}};
@@ -932,6 +1000,10 @@ bool PluginHost::Submit(const std::string& pluginId,
   }
   if (target == nullptr) {
     error = "unknown plugin: " + pluginId;
+    return false;
+  }
+  if (target->module != nullptr && !target->module->enabled) {
+    error = pluginId + " is switched off in the settings";
     return false;
   }
   if (!target->hasViews) {
@@ -977,6 +1049,10 @@ bool PluginHost::Run(const std::string& pluginId, const std::string& action,
   }
   if (target == nullptr) {
     error = "unknown plugin: " + pluginId;
+    return false;
+  }
+  if (target->module != nullptr && !target->module->enabled) {
+    error = pluginId + " is switched off in the settings";
     return false;
   }
 

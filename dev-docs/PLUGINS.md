@@ -165,6 +165,21 @@ host.AuthLogout();
 插件里统一写 `Host::Request("@self", method, path, body)`，由宿主按描述符
 解析，插件不需要知道用户最终连的是哪台服务器。
 
+### 扩展管理器
+
+启停由 core 负责，不依赖任何前端：
+
+- `PluginHost::Entries()` 列出每个已加载模块：id / 名称 / 版本、启停状态、
+  服务器描述符、页面 / 动作 / 设置项数量；
+- `PluginHost::SetEnabled(id, enabled, error)` 更新状态并写入
+  `config.toml` 的 `[plugins] disabled`；
+- 停用的模块**仍然加载**，所以设置和登录状态还能在管理器里查看；它只是
+  不再贡献页面、动作和顶栏入口，`view_json` / `submit_json` / `run_json`
+  也会被宿主拒绝。
+
+TUI 在“设置 → 扩展管理”里切换（立即生效，页面和顶栏会重建）；GTK 在
+“设置 → 扩展”里用开关切换，重启后生效。
+
 ## 3. 动作模型
 
 插件用 JSON 描述动作，前端据此生成入口和输入表单：

@@ -45,6 +45,10 @@ class ExtensionView {
   // Opens a specific contributed page; used by top bar shortcuts. `pluginId`
   // may be empty when the page id is unique.
   void OpenPage(const std::string& pluginId, const std::string& pageId);
+  // Forgets the current page and its cached view. Called when the user
+  // enables or disables a module, so a page that disappeared cannot be
+  // rendered from stale data.
+  void ResetPages();
   // Re-fetches the current page (r / F5).
   void Reload();
 

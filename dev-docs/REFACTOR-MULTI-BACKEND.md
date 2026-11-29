@@ -552,6 +552,9 @@ dpkg-deb -f build/sparkapp-gui_0.5.0_all.deb Depends Recommends
 > - ABI 2 补齐了扩展需要的六类接口：页面内容、顶栏、设置项、通知、鉴权、
 >   服务器配置（复用已有服务器 / 自定义 / 不用服务器）。设置项和登录在
 >   0.5.0 只有宿主接口与持久化，前端入口排在 0.5.x。
+> - core 提供扩展管理器（`PluginHost::Entries()` / `SetEnabled()`）：启停
+>   写入 `[plugins] disabled`，停用的模块不再贡献页面 / 动作 / 顶栏，但
+>   设置和登录状态保留。TUI 立即生效，GTK 重启后生效。
 > - 论坛**登录**仍留在 core（`src/forum/auth.*`）：令牌不能跨插件 ABI
 >   传递，前端签名流程因此没有搬。管理菜单（置顶 / 锁定 / 隐藏 / 标签）
 >   和 JSON:API 控制台没有迁进扩展，排在 0.5.x / 0.6。

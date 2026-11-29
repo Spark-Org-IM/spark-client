@@ -131,6 +131,10 @@ token = 'flarum_…'
 user_id = '2'
 username = 'hoewllo'
 display_name = 'Jianyin Li'
+
+# 扩展管理器里停用的模块；重新启用时从这里删除。
+[plugins]
+disabled = ['manage-forum']
 ```
 
 ### 服务源与地址优先级
@@ -523,7 +527,9 @@ GTK / GNOME 前端设计、GUI/TUI 启动检测、libadwaita 主题和打包方�
 
 可选插件（新闻管理、论坛管理等）以 `sparkapp-plugin-*` 独立包安装，论坛页面
 以 `sparkapp-extension-forum` 安装，运行时都由 `spark_core` 的 C ABI 动态
-加载；前端包不依赖任何插件，只用 `Recommends` 提示。TUI 中按 `P` 打开插件
+加载；前端包不依赖任何插件，只用 `Recommends` 提示。启停由 core 的扩展
+管理器负责：TUI 在“设置 → 扩展管理”，GTK 在“设置 → 扩展”；停用后模块
+不再贡献页面、动作和顶栏入口，设置与登录状态保留。TUI 中按 `P` 打开插件
 动作列表，扩展页面在“扩展”标签里；GTK 在至少一个动作可用时显示“插件”页，
 每个扩展页面直接成为侧栏页。插件动作和扩展入口可以固定到顶栏（设置 →
 顶栏元素）。六类扩展接口（页面、顶栏、设置、通知、鉴权、服务器）见

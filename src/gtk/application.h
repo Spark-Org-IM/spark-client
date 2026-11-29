@@ -93,6 +93,8 @@ class Application {
   static void OnLanguageChanged(GObject* object, GParamSpec* spec,
                                 gpointer data);
   static void OnRawToggled(GObject* object, GParamSpec* spec, gpointer data);
+  static void OnExtensionToggled(GObject* object, GParamSpec* spec,
+                                 gpointer data);
 
   AdwApplication* app_ = nullptr;
   Config config_;

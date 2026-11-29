@@ -133,6 +133,24 @@ void ExtensionView::OpenPage(const std::string& pluginId,
   }
 }
 
+void ExtensionView::ResetPages() {
+  // Invalidate in-flight worker results before clearing the state.
+  ++generation_;
+  pages_.clear();
+  page_ = -1;
+  pageSelected_ = 0;
+  item_.clear();
+  next_.clear();
+  trail_.clear();
+  selected_ = 0;
+  scroll_ = 0;
+  form_.active = false;
+  form_.busy = false;
+  view_ = nlohmann::json::object();
+  error_.clear();
+  loading_ = false;
+}
+
 void ExtensionView::Reload() {
   if (form_.active) {
     form_.active = false;

@@ -43,9 +43,10 @@ const spark_plugin_api* spark_plugin_entry(uint32_t host_abi_version);
 - `api_request` / `forum_request`：由宿主带着用户令牌发起请求，插件只拿
   JSON 结果；
 - `request(service, method, path, body_json)`（ABI 2）：同一传输的通用形式，
-  `service` 目前支持 `"api"` 和 `"forum"`；未知服务返回
-  `{"error":{"code":"no_service",...}}`。`forum_request` 从 ABI 2 起等价于
-  `request("forum", ...)`，保留是为了 ABI 1 插件；
+  `service` 支持 `"api"`、`"forum"`，以及按插件的 `server_json` 解析的
+  `"@self"`；未知服务返回 `{"error":{"code":"no_service",...}}`。
+  `forum_request` 从 ABI 2 起等价于 `request("forum", ...)`，保留是为了
+  ABI 1 插件；
 - `settings_json`：实例地址（`main` / `status` / `forum`）、界面语言、插件
   私有数据目录；`forum` 是论坛地址，**不含令牌**；
 - `log`；

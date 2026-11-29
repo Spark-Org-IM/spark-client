@@ -185,7 +185,6 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          Start-Transcript -Path (Join-Path $env:RUNNER_TEMP 'job.log') -Append | Out-Null
           $ErrorActionPreference = 'Stop'
           $vcpkg = $env:VCPKG_INSTALLATION_ROOT
           if (-not $vcpkg) { $vcpkg = 'C:\vcpkg' }
@@ -204,23 +203,23 @@ jobs:
             '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded',
             '-DCMAKE_BUILD_TYPE=Release'
           )
-          cmake @args
+          cmake @args 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'job.log') -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build
         run: |
-          Start-Transcript -Path (Join-Path $env:RUNNER_TEMP 'job.log') -Append | Out-Null
-          cmake --build build --config Release --parallel 4
+          cmake --build build --config Release --parallel 4 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'job.log') -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Test
         run: |
-          Start-Transcript -Path (Join-Path $env:RUNNER_TEMP 'job.log') -Append | Out-Null
-          ctest --test-dir build -C Release --output-on-failure
+          ctest --test-dir build -C Release --output-on-failure 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'job.log') -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package Windows executable
         if: github.ref_type == 'tag'
         shell: pwsh
         run: |
-          Start-Transcript -Path (Join-Path $env:RUNNER_TEMP 'job.log') -Append | Out-Null
           $ErrorActionPreference = 'Stop'
           $version = (Select-String -Path build/CMakeCache.txt -Pattern '^SPARK_TUI_PROJECT_VERSION:STRING=(.+)$').Matches.Groups[1].Value
           $name = "spark-client-$version-windows-${{ matrix.arch }}"

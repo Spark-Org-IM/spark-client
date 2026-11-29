@@ -576,6 +576,13 @@ dpkg-deb -f build/sparkapp-gui_0.5.0_all.deb Depends Recommends
 
 #### 5.2 插件 ABI v2（append-only）
 
+> **实现补充（0.5.0）**：最终落地的 ABI 2 除了 `pages_json` / `view_json` /
+> `submit_json`，还追加了扩展需要的接口。宿主侧：`notify`、
+> `auth_status` / `auth_login` / `auth_logout`、`plugin_settings` /
+> `plugin_settings_save`；插件侧：`topbar_json`、`settings_schema_json`、
+> `server_json`。每一项都按 `struct_size` 单独探测，说明见
+> [`PLUGINS.md`](PLUGINS.md) 2.1。
+
 当前 ABI 检查是精确相等：
 
 ```cpp
@@ -676,6 +683,9 @@ class JsonHttpClient {
 - `src/forum/client.cpp` 迁移到扩展后，改为 `host.Request("forum", ...)`，不再直接链接 httplib。
 
 #### 5.4 迁移 forum 代码
+
+> 实际落地时扩展源码直接进入独立仓库 `spark-client-plugins/plugins/forum`，
+> 本仓库不再有 `extensions/`；下面的 `git mv` 只是当初的迁移草案。
 
 ```bash
 git mv src/forum extensions/forum

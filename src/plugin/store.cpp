@@ -167,11 +167,7 @@ bool ReplaceRows(sqlite3* db, const std::string& pluginId,
 
 }  // namespace
 
-std::string DatabasePath() {
-  return (std::filesystem::path(ConfigDir()) / "extensions.db").string();
-}
-
-std::string DataRoot() {
+std::string DataBase() {
   const char* xdg = std::getenv("XDG_DATA_HOME");
   std::string base;
   if (xdg != nullptr && *xdg != '\0') {
@@ -184,8 +180,15 @@ std::string DataRoot() {
     base = HomeDir() + "/.local/share";
 #endif
   }
-  return (std::filesystem::path(base) / "spark-client" / "plugin-data")
-      .string();
+  return (std::filesystem::path(base) / "spark-client").string();
+}
+
+std::string DatabasePath() {
+  return (std::filesystem::path(DataBase()) / "extensions.db").string();
+}
+
+std::string DataRoot() {
+  return (std::filesystem::path(DataBase()) / "plugin-data").string();
 }
 
 std::string DataDir(const std::string& pluginId) {

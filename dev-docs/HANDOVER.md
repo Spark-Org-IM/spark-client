@@ -42,8 +42,8 @@
 ## 配置与数据
 
 ```text
-<config dir>/main.toml        core 配置（旧 config.toml 自动迁移）
-<config dir>/extensions.db    扩展设置（SQLite，config 命名空间）
+<config dir>/main.toml        core 配置（config dir = spark-client）
+<data dir>/spark-client/extensions.db  扩展设置（SQLite，数据目录）
 <data dir>/plugin-data/<id>/  扩展数据（data 命名空间）
 ```
 
@@ -105,9 +105,7 @@
   五种；复杂结构（列表、嵌套）仍需 `spark-extcfg edit`；
 - 登录只有用户名 + 密码；二步验证 / OAuth 走扩展自己的页面；
 - 通知历史只在内存里，重启即清空，没有已读状态；
-- GTK 的扩展管理开关要重启后生效，TUI 立即生效；
-- 配置目录仍叫 `spark-tui`，下一轮改成 `spark-client` 且不迁移旧配置，
-  见 [`todo-2611.md`](todo-2611.md)。
+- GTK 的扩展管理开关要重启后生效，TUI 立即生效。
 
 ## 分发边界
 

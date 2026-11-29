@@ -207,7 +207,7 @@ int main() {
   // TOML config round-trip --------------------------------------------------
   {
     Config cfg;
-    cfg.configPath = TempPath("spark-tui-test-config.toml");
+    cfg.configPath = TempPath("spark-client-test-config.toml");
     cfg.instance.syncUrl = "https://sync.example/services.json";
     cfg.instance.mainOverride = "https://127.0.0.1:8096";
     cfg.instance.statusOverride = "https://status.example";
@@ -316,42 +316,20 @@ int main() {
     CHECK(round_trip[2].id == "page:news");
   }
 
-  // Legacy JSON migration ---------------------------------------------------
+  // No legacy config migration ----------------------------------------------
   {
-    const std::string jsonPath = TempPath("spark-tui-legacy.json");
-    const std::string tomlPath = TempPath("spark-tui-legacy.toml");
+    const std::string missing = TempPath("spark-client-missing.toml");
+    const std::string oldJson = TempPath("spark-client-missing.json");
     {
-      std::ofstream out(jsonPath, std::ios::trunc);
-      out << R"({
-        "baseUrl": "https://127.0.0.1:8096",
-        "language": "zh-cn",
-        "insecure": true,
-        "token": {
-          "plaintext": "spark_legacy",
-          "id": 7,
-          "label": "old",
-          "username": "olduser"
-        }
-      })";
+      std::ofstream out(oldJson, std::ios::trunc);
+      out << R"({"baseUrl":"https://legacy.example","language":"ja"})";
     }
-
-    const Config migrated = Config::Load(tomlPath);
-    CHECK(migrated.configPath == tomlPath);
-    CHECK(migrated.instance.mainOverride.has_value());
-    CHECK(migrated.instance.mainOverride.value() == "https://127.0.0.1:8096");
-    CHECK(migrated.language == "zh-cn");
-    CHECK(migrated.insecure);
-    CHECK(migrated.token.plaintext == "spark_legacy");
-    CHECK(migrated.token.id == "7");
-    CHECK(migrated.token.label == "old");
-    CHECK(migrated.token.username == "olduser");
-
-    // Saving writes TOML at the new path.
-    CHECK(migrated.Save());
-    CHECK(ReadFile(tomlPath).find("[instance]") != std::string::npos);
-
-    std::remove(jsonPath.c_str());
-    std::remove(tomlPath.c_str());
+    const Config fresh = Config::Load(missing);
+    CHECK(fresh.configPath == missing);
+    CHECK(!fresh.instance.mainOverride.has_value());
+    CHECK(fresh.language != "ja");
+    CHECK(fresh.token.plaintext.empty());
+    std::remove(oldJson.c_str());
   }
 
   // Detail rendering --------------------------------------------------------

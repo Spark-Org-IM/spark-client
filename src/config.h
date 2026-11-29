@@ -97,8 +97,8 @@ struct Config {
   // Not serialised; where this config was loaded from / is saved to.
   std::string configPath;
 
-  // Loads TOML. When `path` does not exist and ends in ".toml", a legacy
-  // "config.json" next to it is migrated automatically.
+  // Loads TOML. A missing file yields a default Config; nothing is migrated
+  // from older config.json / config.toml files.
   static Config Load(const std::string& path);
   bool Save() const;
 

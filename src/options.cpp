@@ -108,7 +108,7 @@ std::string Usage() {
 其它选项:
   -l, --lang LANG        语言: system | zh-cn | en-us
   -k, --insecure         跳过 TLS 证书校验（自签名开发环境）
-      --config PATH      配置文件（默认: ~/.config/spark-tui/main.toml）
+      --config PATH      配置文件（默认: ~/.config/spark-client/main.toml）
       --ui MODE          前端: auto | tui | gtk（默认 auto）
   -h, --help             显示帮助
   -v, --version          显示版本

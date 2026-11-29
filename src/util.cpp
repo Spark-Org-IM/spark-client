@@ -372,15 +372,15 @@ std::string ConfigDir() {
 #ifdef _WIN32
   const char* appdata = std::getenv("APPDATA");
   if (appdata != nullptr && *appdata != '\0') {
-    return (std::filesystem::path(appdata) / "spark-tui").string();
+    return (std::filesystem::path(appdata) / "spark-client").string();
   }
-  return (std::filesystem::path(HomeDir()) / ".config" / "spark-tui").string();
+  return (std::filesystem::path(HomeDir()) / ".config" / "spark-client").string();
 #else
   const char* xdg = std::getenv("XDG_CONFIG_HOME");
   if (xdg != nullptr && *xdg != '\0') {
-    return (std::filesystem::path(xdg) / "spark-tui").string();
+    return (std::filesystem::path(xdg) / "spark-client").string();
   }
-  return (std::filesystem::path(HomeDir()) / ".config" / "spark-tui").string();
+  return (std::filesystem::path(HomeDir()) / ".config" / "spark-client").string();
 #endif
 }
 

@@ -7,11 +7,12 @@
 
 namespace spark::plugin_store {
 
-// Extension configuration lives in a SQLite database next to the core config:
-//   <config dir>/main.toml   (core)
-//   <config dir>/extensions.db (plugins and extensions)
-// Data (caches, downloaded files, ...) stays in the XDG data directory and is
-// never part of the editable config.
+// Core configuration lives in <config dir>/main.toml. Extension settings and
+// all other writable state stay under the XDG data directory, so the config
+// root only ever contains main.toml:
+//   <data dir>/spark-client/extensions.db      (plugins and extensions)
+//   <data dir>/spark-client/plugin-data/<id>/  (caches, downloaded files)
+std::string DataBase();
 std::string DatabasePath();
 std::string DataRoot();
 std::string DataDir(const std::string& pluginId);

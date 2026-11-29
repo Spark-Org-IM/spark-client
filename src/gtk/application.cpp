@@ -62,6 +62,21 @@ std::string LocalizedPluginLabel(const nlohmann::json& label,
   return {};
 }
 
+struct ExtensionSettingsDialog {
+  class Application* app = nullptr;
+  std::string pluginId;
+  AdwDialog* dialog = nullptr;
+  std::vector<std::pair<PluginSettingField, GtkWidget*>> fields;
+};
+
+struct ExtensionLoginDialog {
+  class Application* app = nullptr;
+  std::string pluginId;
+  AdwDialog* dialog = nullptr;
+  GtkWidget* username = nullptr;
+  GtkWidget* password = nullptr;
+};
+
 GtkWidget* MakeSidebarRow(const std::string& title, const char* icon) {
   GtkWidget* row = gtk_list_box_row_new();
   GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
@@ -738,6 +753,261 @@ void Application::DrainPluginNotifications() {
   }
 }
 
+void Application::ShowExtensionSettings(const std::string& pluginId) {
+  const PluginSettingsSchema* schema = nullptr;
+  for (const PluginSettingsSchema& candidate : plugins_.SettingSchemas()) {
+    if (candidate.pluginId == pluginId) {
+      schema = &candidate;
+      break;
+    }
+  }
+  if (schema == nullptr || schema->fields.empty()) {
+    Toast(Tr("这个扩展没有设置项", "This extension has no settings",
+             UiLanguage(config_)));
+    return;
+  }
+
+  std::string name = pluginId;
+  for (const PluginInfo& info : plugins_.Plugins()) {
+    if (info.id == pluginId) {
+      name = info.name.empty() ? info.id : info.name;
+      break;
+    }
+  }
+
+  const nlohmann::json stored = plugins_.Settings(pluginId);
+  const nlohmann::json values =
+      stored.contains("values") && stored.at("values").is_object()
+          ? stored.at("values")
+          : nlohmann::json::object();
+
+  AdwDialog* dialog = ADW_DIALOG(adw_dialog_new());
+  adw_dialog_set_title(
+      dialog, Tr("扩展设置: ", "Extension settings: ",
+                 UiLanguage(config_))
+                  .append(name)
+                  .c_str());
+  adw_dialog_set_content_width(dialog, 640);
+  adw_dialog_set_content_height(dialog, 600);
+
+  AdwToolbarView* toolbar = ADW_TOOLBAR_VIEW(adw_toolbar_view_new());
+  AdwHeaderBar* header = ADW_HEADER_BAR(adw_header_bar_new());
+  GtkWidget* save = gtk_button_new_with_label(
+      Tr("保存", "Save", UiLanguage(config_)).c_str());
+  gtk_widget_add_css_class(save, "suggested-action");
+  adw_header_bar_pack_end(header, save);
+  adw_toolbar_view_add_top_bar(toolbar, GTK_WIDGET(header));
+
+  GtkWidget* page = adw_preferences_page_new();
+  GtkWidget* group = adw_preferences_group_new();
+  adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), name.c_str());
+
+  auto* context = new ExtensionSettingsDialog();
+  context->app = this;
+  context->pluginId = pluginId;
+  context->dialog = dialog;
+
+  for (const PluginSettingField& field : schema->fields) {
+    std::string initial = field.default_value;
+    if (values.contains(field.key)) {
+      const nlohmann::json& raw = values.at(field.key);
+      if (raw.is_string()) {
+        initial = raw.get<std::string>();
+      } else if (raw.is_boolean()) {
+        initial = raw.get<bool>() ? "true" : "false";
+      } else if (raw.is_number_integer()) {
+        initial = std::to_string(raw.get<long long>());
+      } else if (raw.is_number()) {
+        initial = std::to_string(raw.get<double>());
+      }
+    }
+    std::string label = LocalizedPluginLabel(field.label, UiLanguage(config_));
+    if (label.empty()) label = field.key;
+
+    GtkWidget* row = nullptr;
+    if (field.type == "bool") {
+      row = adw_switch_row_new();
+      adw_switch_row_set_active(ADW_SWITCH_ROW(row), initial == "true");
+    } else if (field.type == "choice") {
+      row = adw_combo_row_new();
+      GtkStringList* model = gtk_string_list_new(nullptr);
+      gint selected = GTK_INVALID_LIST_POSITION;
+      for (std::size_t i = 0; i < field.choices.size(); ++i) {
+        gtk_string_list_append(model, field.choices[i].c_str());
+        if (field.choices[i] == initial) {
+          selected = static_cast<gint>(i);
+        }
+      }
+      adw_combo_row_set_model(ADW_COMBO_ROW(row), G_LIST_MODEL(model));
+      g_object_unref(model);
+      if (selected != GTK_INVALID_LIST_POSITION) {
+        adw_combo_row_set_selected(ADW_COMBO_ROW(row), selected);
+      }
+    } else {
+      row = field.type == "password" ? adw_password_entry_row_new()
+                                     : adw_entry_row_new();
+      gtk_editable_set_text(GTK_EDITABLE(row), initial.c_str());
+    }
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), label.c_str());
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), row);
+    context->fields.emplace_back(field, row);
+  }
+
+  adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
+                           ADW_PREFERENCES_GROUP(group));
+  adw_toolbar_view_set_content(toolbar, page);
+
+  g_object_set_data_full(
+      G_OBJECT(save), "extension-settings", context,
+      [](gpointer data) {
+        delete static_cast<ExtensionSettingsDialog*>(data);
+      });
+  g_signal_connect(save, "clicked",
+                   G_CALLBACK(&Application::OnExtensionSettingsSave), this);
+  g_signal_connect(
+      dialog, "closed",
+      G_CALLBACK(+[](AdwDialog*, gpointer data) {
+        static_cast<ExtensionSettingsDialog*>(data)->dialog = nullptr;
+      }),
+      context);
+  adw_dialog_set_child(dialog, GTK_WIDGET(toolbar));
+  adw_dialog_present(dialog, window_);
+}
+
+void Application::OnExtensionSettingsSave(GtkButton* button, gpointer) {
+  auto* context = static_cast<ExtensionSettingsDialog*>(
+      g_object_get_data(G_OBJECT(button), "extension-settings"));
+  if (context == nullptr || context->app == nullptr) return;
+  nlohmann::json values = nlohmann::json::object();
+  for (const auto& [field, row] : context->fields) {
+    if (field.type == "bool") {
+      values[field.key] = adw_switch_row_get_active(ADW_SWITCH_ROW(row)) != 0;
+    } else if (field.type == "choice") {
+      const guint selected = adw_combo_row_get_selected(ADW_COMBO_ROW(row));
+      values[field.key] =
+          selected < field.choices.size() ? field.choices[selected] : "";
+    } else {
+      const char* text = gtk_editable_get_text(GTK_EDITABLE(row));
+      values[field.key] = text == nullptr ? "" : text;
+    }
+  }
+  auto* app = context->app;
+  const std::string pluginId = context->pluginId;
+  if (context->dialog != nullptr) adw_dialog_close(context->dialog);
+  app->worker_->Submit([app, pluginId, values] {
+    std::string error;
+    const bool ok = app->plugins_.SaveSettings(pluginId, values, error);
+    PostToMainThread([app, ok, error] {
+      app->Toast(ok ? Tr("设置已保存", "Settings saved",
+                         UiLanguage(app->config_))
+                    : error);
+      if (ok) {
+        for (const auto& page : app->pages_) page->Refresh();
+      }
+    });
+  });
+}
+
+void Application::ShowExtensionLogin(const std::string& pluginId) {
+  std::string name = pluginId;
+  for (const PluginInfo& info : plugins_.Plugins()) {
+    if (info.id == pluginId) {
+      name = info.name.empty() ? info.id : info.name;
+      break;
+    }
+  }
+
+  AdwDialog* dialog = ADW_DIALOG(adw_dialog_new());
+  adw_dialog_set_title(
+      dialog, Tr("登录: ", "Sign in: ", UiLanguage(config_)).append(name).c_str());
+  adw_dialog_set_content_width(dialog, 460);
+  adw_dialog_set_content_height(dialog, 360);
+
+  AdwToolbarView* toolbar = ADW_TOOLBAR_VIEW(adw_toolbar_view_new());
+  AdwHeaderBar* header = ADW_HEADER_BAR(adw_header_bar_new());
+  GtkWidget* submit = gtk_button_new_with_label(
+      Tr("登录", "Sign in", UiLanguage(config_)).c_str());
+  gtk_widget_add_css_class(submit, "suggested-action");
+  adw_header_bar_pack_end(header, submit);
+  adw_toolbar_view_add_top_bar(toolbar, GTK_WIDGET(header));
+
+  GtkWidget* page = adw_preferences_page_new();
+  GtkWidget* group = adw_preferences_group_new();
+  adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), name.c_str());
+  adw_preferences_group_set_description(
+      ADW_PREFERENCES_GROUP(group),
+      Tr("密码只用于换取令牌，不会保存。",
+         "The password is only used to obtain a token and is not saved.",
+         UiLanguage(config_))
+          .c_str());
+  GtkWidget* username = adw_entry_row_new();
+  adw_preferences_row_set_title(
+      ADW_PREFERENCES_ROW(username),
+      Tr("用户名 / 邮箱", "Username / email", UiLanguage(config_)).c_str());
+  GtkWidget* password = adw_password_entry_row_new();
+  adw_preferences_row_set_title(
+      ADW_PREFERENCES_ROW(password),
+      Tr("密码", "Password", UiLanguage(config_)).c_str());
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), username);
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), password);
+  adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
+                           ADW_PREFERENCES_GROUP(group));
+  adw_toolbar_view_set_content(toolbar, page);
+
+  auto* context = new ExtensionLoginDialog();
+  context->app = this;
+  context->pluginId = pluginId;
+  context->dialog = dialog;
+  context->username = username;
+  context->password = password;
+  g_object_set_data_full(
+      G_OBJECT(submit), "extension-login", context,
+      [](gpointer data) { delete static_cast<ExtensionLoginDialog*>(data); });
+  g_signal_connect(submit, "clicked",
+                   G_CALLBACK(&Application::OnExtensionLoginSubmit), this);
+  g_signal_connect(
+      dialog, "closed",
+      G_CALLBACK(+[](AdwDialog*, gpointer data) {
+        static_cast<ExtensionLoginDialog*>(data)->dialog = nullptr;
+      }),
+      context);
+  adw_dialog_set_child(dialog, GTK_WIDGET(toolbar));
+  adw_dialog_present(dialog, window_);
+}
+
+void Application::OnExtensionLoginSubmit(GtkButton* button, gpointer) {
+  auto* context = static_cast<ExtensionLoginDialog*>(
+      g_object_get_data(G_OBJECT(button), "extension-login"));
+  if (context == nullptr || context->app == nullptr) return;
+  const char* username =
+      gtk_editable_get_text(GTK_EDITABLE(context->username));
+  const char* password =
+      gtk_editable_get_text(GTK_EDITABLE(context->password));
+  auto* app = context->app;
+  const std::string pluginId = context->pluginId;
+  const nlohmann::json credentials = {
+      {"username", username == nullptr ? "" : username},
+      {"password", password == nullptr ? "" : password},
+  };
+  if (context->dialog != nullptr) adw_dialog_close(context->dialog);
+  app->worker_->Submit([app, pluginId, credentials] {
+    const nlohmann::json result = app->plugins_.AuthLogin(pluginId, credentials);
+    PostToMainThread([app, result] {
+      if (result.value("ok", false)) {
+        app->Toast(Tr("已登录", "Signed in", UiLanguage(app->config_)));
+        for (const auto& page : app->pages_) page->Refresh();
+        return;
+      }
+      const nlohmann::json error =
+          result.contains("error") && result.at("error").is_object()
+              ? result.at("error")
+              : nlohmann::json::object();
+      app->Toast(error.value("message", Tr("登录失败", "Sign-in failed",
+                                           UiLanguage(app->config_))));
+    });
+  });
+}
+
 void Application::ShowSettings() {
   if (settings_window_ != nullptr) {
     gtk_window_present(GTK_WINDOW(settings_window_));
@@ -890,6 +1160,43 @@ void Application::ShowSettings() {
                            g_strdup(entry.info.id.c_str()), g_free);
     g_signal_connect(row, "notify::active",
                      G_CALLBACK(&Application::OnExtensionToggled), this);
+
+    if (entry.hasSettings) {
+      GtkWidget* settings = gtk_button_new_with_label(
+          T(ctx, "设置", "Settings").c_str());
+      g_object_set_data_full(G_OBJECT(settings), "plugin-id",
+                             g_strdup(entry.info.id.c_str()), g_free);
+      g_signal_connect(
+          settings, "clicked",
+          G_CALLBACK(+[](GtkButton* button, gpointer data) {
+            auto* self = static_cast<Application*>(data);
+            const char* id = static_cast<const char*>(
+                g_object_get_data(G_OBJECT(button), "plugin-id"));
+            if (id != nullptr) self->ShowExtensionSettings(id);
+          }),
+          this);
+      adw_action_row_add_suffix(ADW_ACTION_ROW(row), settings);
+    }
+
+    const nlohmann::json auth = plugins_.AuthStatus(entry.info.id);
+    if (auth.value("service", std::string{}) == "forum" &&
+        !auth.value("authenticated", false)) {
+      GtkWidget* login = gtk_button_new_with_label(
+          T(ctx, "登录", "Sign in").c_str());
+      g_object_set_data_full(G_OBJECT(login), "plugin-id",
+                             g_strdup(entry.info.id.c_str()), g_free);
+      g_signal_connect(
+          login, "clicked",
+          G_CALLBACK(+[](GtkButton* button, gpointer data) {
+            auto* self = static_cast<Application*>(data);
+            const char* id = static_cast<const char*>(
+                g_object_get_data(G_OBJECT(button), "plugin-id"));
+            if (id != nullptr) self->ShowExtensionLogin(id);
+          }),
+          this);
+      adw_action_row_add_suffix(ADW_ACTION_ROW(row), login);
+    }
+
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(extensions), row);
   }
   adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
@@ -939,6 +1246,33 @@ void Application::ShowSettings() {
     }
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
                              ADW_PREFERENCES_GROUP(shortcut_group));
+  }
+
+  const std::vector<PluginNotification> notifications = plugins_.Notifications();
+  if (!notifications.empty()) {
+    GtkWidget* notice_group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(notice_group),
+                                    T(ctx, "最近通知", "Recent notifications").c_str());
+    const std::size_t count = std::min<std::size_t>(notifications.size(), 10);
+    for (std::size_t i = 0; i < count; ++i) {
+      const PluginNotification& notification =
+          notifications[notifications.size() - 1 - i];
+      std::string name = notification.pluginId;
+      for (const PluginInfo& info : plugins_.Plugins()) {
+        if (info.id == notification.pluginId) {
+          name = info.name.empty() ? info.id : info.name;
+          break;
+        }
+      }
+      const std::string label =
+          (notification.level >= 2 ? T(ctx, "[错误] ", "[error] ")
+           : notification.level == 1 ? T(ctx, "[警告] ", "[warn] ")
+                                     : std::string{}) +
+          name;
+      AddInfoRow(notice_group, label, notification.message);
+    }
+    adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
+                             ADW_PREFERENCES_GROUP(notice_group));
   }
 
   GtkWidget* accounts = adw_preferences_group_new();

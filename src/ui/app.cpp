@@ -1149,7 +1149,10 @@ Element App::Content() {
   if (mode_ == Mode::PluginMenu) return PluginMenuView();
   if (mode_ == Mode::PluginForm) return PluginFormView();
   if (mode_ == Mode::PluginManager) return PluginManagerView();
+  if (mode_ == Mode::ExtensionSettings) return ExtensionSettingsView();
+  if (mode_ == Mode::ExtensionLogin) return ExtensionLoginView();
   if (mode_ == Mode::ShortcutSettings) return ShortcutSettingsView();
+  if (mode_ == Mode::Notifications) return NotificationsView();
   if (mode_ == Mode::TopBarSettings) return TopBarSettingsView();
   if (mode_ == Mode::SourceReview) return SourceReviewView();
   if (tab_ == Tab::Me) return MeView();
@@ -1380,7 +1383,7 @@ Element App::LoginView() {
 
 Element App::SettingsMenuView() {
   Elements rows;
-  for (int i = 0; i < 6; ++i) {
+  for (int i = 0; i < 7; ++i) {
     const bool selected = settings_.selected == i;
     const Decorator style = selected ? Decorator(bold) : Decorator(nothing);
     std::string label;
@@ -1410,6 +1413,9 @@ Element App::SettingsMenuView() {
         if (entry.enabled) ++enabled;
       }
       value = std::to_string(enabled) + "/" + std::to_string(entries.size());
+    } else if (i == 5) {
+      label = T("通知", "Notifications");
+      value = std::to_string(plugins_.Notifications().size());
     } else {
       label = T("快捷键", "Shortcuts");
       const std::vector<PluginShortcut> shortcuts = plugins_.Shortcuts();
@@ -1931,8 +1937,32 @@ Element App::HelpView() {
   } else if (mode_ == Mode::PluginManager) {
     section("[扩展管理]", "[Extensions]");
     add(T("  ↑↓ / j k         选择模块", "  ↑↓ / j k         select a module"));
-    add(T("  Space / Enter    启用 / 停用", "  Space / Enter    enable / disable"));
+    add(T("  Space            启用 / 停用", "  Space            enable / disable"));
+    add(T("  Enter            扩展设置", "  Enter            extension settings"));
+    add(T("  l                扩展登录", "  l                extension sign-in"));
+    add(T("  e                用编辑器改配置", "  e                edit config in $EDITOR"));
+    add(T("  c / b / i        清空 / 备份 / 导入数据",
+          "  c / b / i        clear / backup / import data"));
     add(T("  Esc              返回设置", "  Esc              back to settings"));
+  } else if (mode_ == Mode::ExtensionSettings) {
+    section("[扩展设置]", "[Extension settings]");
+    add(T("  ↑↓ / Tab         切换字段", "  ↑↓ / Tab         switch field"));
+    add(T("  Enter            下一项 / 保存",
+          "  Enter            next field / save"));
+    add(T("  空格             切换开关 / 选项", "  Space            toggle / cycle"));
+    add(T("  Ctrl-S           保存", "  Ctrl-S           save"));
+    add(T("  Esc              返回扩展管理", "  Esc              back to extensions"));
+  } else if (mode_ == Mode::ExtensionLogin) {
+    section("[扩展登录]", "[Extension sign-in]");
+    add(T("  Tab / ↑↓         切换用户名 / 密码",
+          "  Tab / ↑↓         switch username / password"));
+    add(T("  Enter            登录", "  Enter            sign in"));
+    add(T("  Esc              返回扩展管理", "  Esc              back to extensions"));
+  } else if (mode_ == Mode::Notifications) {
+    section("[通知]", "[Notifications]");
+    add(T("  ↑↓ / j k         滚动", "  ↑↓ / j k         scroll"));
+    add(T("  c                清空", "  c                clear"));
+    add(T("  Esc / q          返回设置", "  Esc / q          back to settings"));
   } else if (mode_ == Mode::TopBarSettings) {
     section("[顶栏设置]", "[Top bar]");
     add(T("  ↑↓ / j k         选择元素", "  ↑↓ / j k         select an entry"));
@@ -2116,8 +2146,17 @@ bool App::HandleEvent(Event event) {
   if (mode_ == Mode::PluginManager) {
     return HandlePluginManagerKey(std::move(event));
   }
+  if (mode_ == Mode::ExtensionSettings) {
+    return HandleExtensionSettingsKey(std::move(event));
+  }
+  if (mode_ == Mode::ExtensionLogin) {
+    return HandleExtensionLoginKey(std::move(event));
+  }
   if (mode_ == Mode::ShortcutSettings) {
     return HandleShortcutSettingsKey(std::move(event));
+  }
+  if (mode_ == Mode::Notifications) {
+    return HandleNotificationsKey(std::move(event));
   }
   if (mode_ == Mode::TopBarSettings) {
     return HandleTopBarSettingsKey(std::move(event));
@@ -2295,7 +2334,7 @@ bool App::HandleSettingsMenuKey(Event event) {
   }
   if (event == Event::ArrowUp || event == Event::Character('k') ||
       event == Event::ArrowDown || event == Event::Character('j')) {
-    settings_.selected = (settings_.selected + 1) % 6;
+    settings_.selected = (settings_.selected + 1) % 7;
     return true;
   }
   if (event == Event::Return || event == Event::Character(' ')) {
@@ -2313,6 +2352,8 @@ bool App::HandleSettingsMenuKey(Event event) {
       OpenTopBarSettings();
     } else if (settings_.selected == 4) {
       OpenPluginManager();
+    } else if (settings_.selected == 5) {
+      OpenNotifications();
     } else {
       OpenShortcutSettings();
     }
@@ -2735,6 +2776,306 @@ void App::RunGlobalShortcut(const std::string& shortcutId) {
   });
 }
 
+void App::OpenExtensionSettings(const std::string& pluginId) {
+  const PluginSettingsSchema* schema = nullptr;
+  for (const PluginSettingsSchema& candidate : plugins_.SettingSchemas()) {
+    if (candidate.pluginId == pluginId) {
+      schema = &candidate;
+      break;
+    }
+  }
+  if (schema == nullptr || schema->fields.empty()) {
+    pluginManager_.message =
+        T("这个扩展没有设置项", "This extension has no settings");
+    return;
+  }
+  extensionSettings_ = ExtensionSettingsState{};
+  extensionSettings_.pluginId = pluginId;
+  extensionSettings_.fields = schema->fields;
+  const nlohmann::json stored = plugins_.Settings(pluginId);
+  const nlohmann::json values =
+      stored.contains("values") && stored.at("values").is_object()
+          ? stored.at("values")
+          : nlohmann::json::object();
+  for (const PluginSettingField& field : schema->fields) {
+    std::string value = field.default_value;
+    if (values.contains(field.key)) {
+      const nlohmann::json& raw = values.at(field.key);
+      if (raw.is_string()) {
+        value = raw.get<std::string>();
+      } else if (raw.is_boolean()) {
+        value = raw.get<bool>() ? "true" : "false";
+      } else if (raw.is_number_integer()) {
+        value = std::to_string(raw.get<long long>());
+      } else if (raw.is_number()) {
+        value = std::to_string(raw.get<double>());
+      }
+    }
+    extensionSettings_.values.push_back(value);
+    extensionSettings_.cursors.push_back(value.size());
+  }
+  mode_ = Mode::ExtensionSettings;
+  status_.clear();
+}
+
+void App::SaveExtensionSettings() {
+  nlohmann::json values = nlohmann::json::object();
+  for (std::size_t i = 0; i < extensionSettings_.fields.size(); ++i) {
+    const PluginSettingField& field = extensionSettings_.fields[i];
+    const std::string& raw = extensionSettings_.values[i];
+    if (field.type == "bool") {
+      values[field.key] = raw == "true";
+    } else if (field.type == "number") {
+      try {
+        values[field.key] = std::stoll(raw);
+      } catch (const std::exception&) {
+        values[field.key] = raw;
+      }
+    } else {
+      values[field.key] = raw;
+    }
+  }
+  extensionSettings_.busy = true;
+  extensionSettings_.message.clear();
+  const std::string pluginId = extensionSettings_.pluginId;
+  const int generation = ++extensionSettings_.generation;
+  worker_.Submit([this, pluginId, values, generation] {
+    std::string error;
+    const bool ok = plugins_.SaveSettings(pluginId, values, error);
+    worker_.Post([this, ok, error, generation] {
+      if (generation != extensionSettings_.generation) return;
+      extensionSettings_.busy = false;
+      extensionSettings_.message =
+          ok ? T("设置已保存", "Settings saved") : error;
+      if (ok) {
+        extensions_.ResetPages();
+        if (tab_ == Tab::Extensions) extensions_.Activate();
+      }
+    });
+  });
+}
+
+void App::OpenExtensionLogin(const std::string& pluginId) {
+  const nlohmann::json status = plugins_.AuthStatus(pluginId);
+  const std::string service = status.value("service", std::string{});
+  if (service.empty() || service == "none") {
+    pluginManager_.message =
+        T("这个扩展不使用登录", "This extension does not use sign-in");
+    return;
+  }
+  extensionLogin_ = ExtensionLoginState{};
+  extensionLogin_.pluginId = pluginId;
+  mode_ = Mode::ExtensionLogin;
+  status_.clear();
+}
+
+void App::SubmitExtensionLogin() {
+  if (extensionLogin_.busy) return;
+  extensionLogin_.busy = true;
+  extensionLogin_.message = T("登录中…", "Signing in…");
+  const std::string pluginId = extensionLogin_.pluginId;
+  const nlohmann::json credentials = {
+      {"username", extensionLogin_.username},
+      {"password", extensionLogin_.password},
+  };
+  const int generation = ++extensionLogin_.generation;
+  worker_.Submit([this, pluginId, credentials, generation] {
+    const nlohmann::json result = plugins_.AuthLogin(pluginId, credentials);
+    worker_.Post([this, result, generation] {
+      if (generation != extensionLogin_.generation) return;
+      extensionLogin_.busy = false;
+      if (result.value("ok", false)) {
+        pluginManager_.message = T("已登录", "Signed in");
+        mode_ = Mode::PluginManager;
+        extensions_.ResetPages();
+        if (tab_ == Tab::Extensions) extensions_.Activate();
+        return;
+      }
+      const nlohmann::json error =
+          result.contains("error") && result.at("error").is_object()
+              ? result.at("error")
+              : nlohmann::json::object();
+      extensionLogin_.message =
+          error.value("message", T("登录失败", "Sign-in failed"));
+    });
+  });
+}
+
+Element App::ExtensionSettingsView() {
+  std::string name = extensionSettings_.pluginId;
+  for (const PluginInfo& info : plugins_.Plugins()) {
+    if (info.id == extensionSettings_.pluginId) {
+      name = info.name.empty() ? info.id : info.name;
+      break;
+    }
+  }
+  Elements lines;
+  lines.push_back(text(T("扩展设置: ", "Extension settings: ") + name) | bold);
+  lines.push_back(separator());
+
+  for (int i = 0; i < static_cast<int>(extensionSettings_.fields.size()); ++i) {
+    const PluginSettingField& field =
+        extensionSettings_.fields[static_cast<std::size_t>(i)];
+    const bool active = extensionSettings_.field == i && !extensionSettings_.busy;
+    std::string label = LocalizedPluginLabel(field.label, lang_);
+    if (label.empty()) label = field.key;
+    const std::string& value =
+        extensionSettings_.values[static_cast<std::size_t>(i)];
+
+    Elements row;
+    row.push_back(text(active ? "▶ " : "  ") |
+                  color(active ? Color::Cyan : Color::GrayDark));
+    row.push_back(text(label + (field.required ? " *" : "")) | bold);
+    row.push_back(text("  "));
+    if (field.type == "bool") {
+      row.push_back(text(value == "true" ? T("开", "On") : T("关", "Off")));
+    } else if (field.type == "password") {
+      std::string masked;
+      for (std::size_t k = 0; k < value.size();) {
+        char32_t cp = 0;
+        const std::size_t n = Utf8Decode(value, k, cp);
+        if (n == 0) break;
+        masked.push_back('*');
+        k += n;
+      }
+      row.push_back(text(masked));
+    } else if (active) {
+      const std::size_t cursor =
+          std::min(extensionSettings_.cursors[static_cast<std::size_t>(i)],
+                   value.size());
+      row.push_back(text(value.substr(0, cursor)));
+      row.push_back(text("▏") | color(Color::Cyan));
+      row.push_back(text(value.substr(cursor)));
+    } else {
+      row.push_back(text(value.empty() ? T("(空)", "(empty)") : value) |
+                    (value.empty() ? dim : nothing));
+    }
+    if (field.type == "choice" && !field.choices.empty()) {
+      row.push_back(text("  [" + std::to_string(field.choices.size()) +
+                         "]" ) | dim);
+    }
+    lines.push_back(hbox(std::move(row)));
+  }
+
+  lines.push_back(separator());
+  if (!extensionSettings_.message.empty()) {
+    lines.push_back(text(extensionSettings_.message) | color(Color::Yellow));
+  }
+  lines.push_back(
+      text(T("↑↓ / Tab 切换   Enter 下一项 / 保存   空格 切换开关 / 选项   "
+             "Esc 返回",
+             "↑↓ / Tab switch   Enter next / save   Space toggle / cycle   "
+             "Esc back")) |
+      dim);
+  return vbox(std::move(lines)) | border;
+}
+
+Element App::ExtensionLoginView() {
+  std::string name = extensionLogin_.pluginId;
+  for (const PluginInfo& info : plugins_.Plugins()) {
+    if (info.id == extensionLogin_.pluginId) {
+      name = info.name.empty() ? info.id : info.name;
+      break;
+    }
+  }
+  Elements lines;
+  lines.push_back(text(T("登录: ", "Sign in: ") + name) | bold);
+  lines.push_back(
+      text(T("凭据只用于换取令牌，密码不会保存。",
+             "The password is used once to obtain a token and is not saved.")) |
+      dim);
+  lines.push_back(separator());
+
+  auto fieldRow = [&](int index, const std::string& label,
+                      const std::string& value, bool password) -> Element {
+    const bool active = extensionLogin_.field == index && !extensionLogin_.busy;
+    Elements row;
+    row.push_back(text(active ? "▶ " : "  ") |
+                  color(active ? Color::Cyan : Color::GrayDark));
+    row.push_back(text(label) | bold);
+    row.push_back(text("  "));
+    if (password) {
+      std::string masked;
+      for (std::size_t k = 0; k < value.size();) {
+        char32_t cp = 0;
+        const std::size_t n = Utf8Decode(value, k, cp);
+        if (n == 0) break;
+        masked.push_back('*');
+        k += n;
+      }
+      row.push_back(text(masked));
+      if (active) row.push_back(text("▏") | color(Color::Cyan));
+    } else if (active) {
+      const std::size_t cursor =
+          std::min(extensionLogin_.cursor, value.size());
+      row.push_back(text(value.substr(0, cursor)));
+      row.push_back(text("▏") | color(Color::Cyan));
+      row.push_back(text(value.substr(cursor)));
+    } else {
+      row.push_back(text(value));
+    }
+    return hbox(std::move(row));
+  };
+
+  lines.push_back(fieldRow(0, T("用户名 / 邮箱", "Username / email"),
+                           extensionLogin_.username, false));
+  lines.push_back(fieldRow(1, T("密码", "Password"), extensionLogin_.password,
+                           true));
+  lines.push_back(separator());
+  if (!extensionLogin_.message.empty()) {
+    lines.push_back(text(extensionLogin_.message) | color(Color::Yellow));
+  }
+  lines.push_back(text(T("Tab / ↑↓ 切换   Enter 登录   Esc 返回",
+                         "Tab / ↑↓ switch   Enter sign in   Esc back")) |
+                  dim);
+  return vbox(std::move(lines)) | border;
+}
+
+void App::OpenNotifications() {
+  notificationScroll_ = 0;
+  mode_ = Mode::Notifications;
+  status_.clear();
+}
+
+Element App::NotificationsView() {
+  const std::vector<PluginNotification> notifications =
+      plugins_.Notifications();
+  Elements lines;
+  lines.push_back(text(T("通知", "Notifications")) | bold);
+  lines.push_back(
+      text(T("最近 100 条来自扩展的通知；c 清空。",
+             "The last 100 notifications from extensions; c clears them.")) |
+      dim);
+  lines.push_back(separator());
+
+  if (notifications.empty()) {
+    lines.push_back(text(T("暂无通知", "No notifications")) | dim);
+  }
+
+  const int height = std::max(3, screen_.dimy() - 8);
+  std::vector<std::string> rows;
+  for (auto it = notifications.rbegin(); it != notifications.rend(); ++it) {
+    std::string name = it->pluginId;
+    for (const PluginInfo& info : plugins_.Plugins()) {
+      if (info.id == it->pluginId) {
+        name = info.name.empty() ? info.id : info.name;
+        break;
+      }
+    }
+    const std::string level = it->level >= 2 ? T("[错误] ", "[error] ")
+                               : it->level == 1 ? T("[警告] ", "[warn] ")
+                                                : std::string{};
+    rows.push_back(level + name + ": " + it->message);
+  }
+  lines.push_back(vbox(ScrollLines(rows, notificationScroll_, height)) |
+                  flex);
+  lines.push_back(separator());
+  lines.push_back(text(T("↑↓ 滚动   c 清空   Esc 返回",
+                         "↑↓ scroll   c clear   Esc back")) |
+                  dim);
+  return vbox(std::move(lines)) | border;
+}
+
 Element App::ShortcutSettingsView() {
   const std::vector<PluginShortcut> shortcuts = plugins_.Shortcuts();
   Elements lines;
@@ -2873,10 +3214,6 @@ Element App::PluginManagerView() {
   if (!pluginManager_.message.empty()) {
     lines.push_back(text(pluginManager_.message) | color(Color::Yellow));
   }
-  lines.push_back(separator());
-  if (!pluginManager_.message.empty()) {
-    lines.push_back(text(pluginManager_.message) | color(Color::Yellow));
-  }
   if (!pluginManager_.prompt.empty()) {
     const std::string label =
         pluginManager_.prompt == "backup"
@@ -2900,10 +3237,10 @@ Element App::PluginManagerView() {
                     color(Color::Yellow));
   } else {
     lines.push_back(
-        text(T("↑↓ 选择   Space 启停   e 编辑配置   c 清空数据   b 备份   "
-               "i 导入   Esc 返回",
-               "↑↓ select   Space toggle   e edit config   c clear data   "
-               "b backup   i import   Esc back")) |
+        text(T("↑↓ 选择   Space 启停   Enter 设置   l 登录   e 编辑配置   "
+               "c 清空数据   b 备份   i 导入   Esc 返回",
+               "↑↓ select   Space toggle   Enter settings   l sign in   "
+               "e edit config   c clear data   b backup   i import   Esc back")) |
         dim);
   }
   return vbox(std::move(lines)) | border;
@@ -2990,6 +3327,185 @@ void App::ApplyPluginRefresh(const std::string& target) {
   // "news", "forum" and anything else describe an extension page now.
   extensions_.ResetPages();
   if (tab_ == Tab::Extensions) extensions_.Activate();
+}
+
+bool App::HandleExtensionSettingsKey(Event event) {
+  const int count = static_cast<int>(extensionSettings_.fields.size());
+  if (event == Event::Escape) {
+    mode_ = Mode::PluginManager;
+    return true;
+  }
+  if (count == 0) return true;
+  extensionSettings_.field =
+      std::clamp(extensionSettings_.field, 0, count - 1);
+  PluginSettingField& field =
+      extensionSettings_.fields[static_cast<std::size_t>(
+          extensionSettings_.field)];
+  std::string& value = extensionSettings_.values[static_cast<std::size_t>(
+      extensionSettings_.field)];
+  std::size_t& cursor = extensionSettings_.cursors[static_cast<std::size_t>(
+      extensionSettings_.field)];
+
+  if (event == Event::Tab || event == Event::ArrowDown) {
+    extensionSettings_.field = (extensionSettings_.field + 1) % count;
+    return true;
+  }
+  if (event == Event::TabReverse || event == Event::ArrowUp) {
+    extensionSettings_.field = (extensionSettings_.field + count - 1) % count;
+    return true;
+  }
+  if (event == Event::Character(' ')) {
+    if (field.type == "bool") {
+      value = value == "true" ? "false" : "true";
+      return true;
+    }
+    if (field.type == "choice" && !field.choices.empty()) {
+      auto it = std::find(field.choices.begin(), field.choices.end(), value);
+      if (it == field.choices.end()) {
+        value = field.choices.front();
+      } else {
+        ++it;
+        value = it == field.choices.end() ? field.choices.front() : *it;
+      }
+      return true;
+    }
+  }
+  if (event == Event::Return) {
+    if (field.type == "bool" || field.type == "choice") {
+      return HandleExtensionSettingsKey(Event::Character(' '));
+    }
+    if (extensionSettings_.field + 1 < count) {
+      ++extensionSettings_.field;
+      return true;
+    }
+    SaveExtensionSettings();
+    return true;
+  }
+  if (!event.input().empty() &&
+      static_cast<unsigned char>(event.input()[0]) == 19) {
+    SaveExtensionSettings();
+    return true;
+  }
+  if (field.type == "bool" || field.type == "choice") return true;
+  if (event == Event::Backspace) {
+    if (cursor > 0) {
+      std::size_t start = cursor - 1;
+      while (start > 0 &&
+             (static_cast<unsigned char>(value[start]) & 0xC0) == 0x80) {
+        --start;
+      }
+      value.erase(start, cursor - start);
+      cursor = start;
+    }
+    return true;
+  }
+  if (event == Event::ArrowLeft) {
+    if (cursor > 0) {
+      --cursor;
+      while (cursor > 0 &&
+             (static_cast<unsigned char>(value[cursor]) & 0xC0) == 0x80) {
+        --cursor;
+      }
+    }
+    return true;
+  }
+  if (event == Event::ArrowRight) {
+    if (cursor < value.size()) {
+      ++cursor;
+      while (cursor < value.size() &&
+             (static_cast<unsigned char>(value[cursor]) & 0xC0) == 0x80) {
+        ++cursor;
+      }
+    }
+    return true;
+  }
+  if (event.is_character()) {
+    const std::string text = event.character();
+    value.insert(cursor, text);
+    cursor += text.size();
+    return true;
+  }
+  return true;
+}
+
+bool App::HandleExtensionLoginKey(Event event) {
+  if (event == Event::Escape) {
+    mode_ = Mode::PluginManager;
+    return true;
+  }
+  if (extensionLogin_.busy) return true;
+  std::string* field = extensionLogin_.field == 0 ? &extensionLogin_.username
+                                                  : &extensionLogin_.password;
+  if (event == Event::Tab || event == Event::ArrowDown) {
+    extensionLogin_.field = (extensionLogin_.field + 1) % 2;
+    extensionLogin_.cursor =
+        (extensionLogin_.field == 0 ? extensionLogin_.username
+                                    : extensionLogin_.password)
+            .size();
+    return true;
+  }
+  if (event == Event::TabReverse || event == Event::ArrowUp) {
+    extensionLogin_.field = (extensionLogin_.field + 1) % 2;
+    extensionLogin_.cursor =
+        (extensionLogin_.field == 0 ? extensionLogin_.username
+                                    : extensionLogin_.password)
+            .size();
+    return true;
+  }
+  if (event == Event::Return) {
+    if (extensionLogin_.field == 0) {
+      extensionLogin_.field = 1;
+      extensionLogin_.cursor = extensionLogin_.password.size();
+      return true;
+    }
+    if (extensionLogin_.username.empty() || extensionLogin_.password.empty()) {
+      extensionLogin_.message =
+          T("用户名和密码都不能为空", "Username and password are required");
+      return true;
+    }
+    SubmitExtensionLogin();
+    return true;
+  }
+  if (event == Event::Backspace) {
+    if (extensionLogin_.cursor > 0) {
+      std::size_t start = extensionLogin_.cursor - 1;
+      while (start > 0 &&
+             (static_cast<unsigned char>((*field)[start]) & 0xC0) == 0x80) {
+        --start;
+      }
+      field->erase(start, extensionLogin_.cursor - start);
+      extensionLogin_.cursor = start;
+    }
+    return true;
+  }
+  if (event.is_character()) {
+    const std::string text = event.character();
+    field->insert(extensionLogin_.cursor, text);
+    extensionLogin_.cursor += text.size();
+    return true;
+  }
+  return true;
+}
+
+bool App::HandleNotificationsKey(Event event) {
+  if (event == Event::Escape || event == Event::Character('q')) {
+    mode_ = Mode::Settings;
+    return true;
+  }
+  if (event == Event::ArrowUp || event == Event::Character('k')) {
+    if (notificationScroll_ > 0) --notificationScroll_;
+    return true;
+  }
+  if (event == Event::ArrowDown || event == Event::Character('j')) {
+    ++notificationScroll_;
+    return true;
+  }
+  if (event == Event::Character('c')) {
+    plugins_.ClearNotifications();
+    notificationScroll_ = 0;
+    return true;
+  }
+  return true;
 }
 
 bool App::HandleShortcutSettingsKey(Event event) {
@@ -3204,7 +3720,19 @@ bool App::HandlePluginManagerKey(Event event) {
     pluginManager_.selected = count - 1;
     return true;
   }
-  if (event == Event::Return || event == Event::Character(' ')) {
+  if (event == Event::Return) {
+    const PluginEntry& entry = entries[static_cast<std::size_t>(
+        pluginManager_.selected)];
+    OpenExtensionSettings(entry.info.id);
+    return true;
+  }
+  if (event == Event::Character('l')) {
+    const PluginEntry& entry = entries[static_cast<std::size_t>(
+        pluginManager_.selected)];
+    OpenExtensionLogin(entry.info.id);
+    return true;
+  }
+  if (event == Event::Character(' ')) {
     const PluginEntry& entry = entries[static_cast<std::size_t>(
         pluginManager_.selected)];
     const std::string name =

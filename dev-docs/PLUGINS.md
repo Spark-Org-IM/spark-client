@@ -173,7 +173,9 @@ spark-extcfg data import <id> <目录>
 
 TUI 的扩展管理里对应 `c` / `b` / `i`。备份是目录复制：`<目录>/<id>/`。
 
-> 0.5.0 只提供接口和持久化：设置窗口还没有渲染扩展字段，排在 0.5.x。
+> 设置表单：TUI 在扩展管理里按 `Enter`，GTK 在扩展行点“设置”，都会按
+> `settings_schema_json` 渲染。五种基本类型（text / password / bool /
+> number / choice）可以直接改；`spark-extcfg edit` 始终可用。
 
 ### 通知
 
@@ -182,7 +184,9 @@ host.Notify(/*level=*/0, "已刷新 20 个主题");
 ```
 
 `level`：0 信息、1 警告、2 错误。宿主把消息排队，前端下一帧取走：TUI
-写进状态行，GTK 用 toast。通知中心（历史、已读）还没做。
+写进状态行，GTK 用 toast。宿主另外保留最近 100 条历史：TUI 在
+`设置 → 通知` 查看，GTK 在设置页“最近通知”看最近 10 条；TUI 里 `c` 清空。
+历史只在内存里。
 
 ### 鉴权
 
@@ -202,7 +206,8 @@ host.AuthLogout();
 - `custom` 服务器：返回 `unsupported`。扩展自己定义凭据格式，把令牌存在
   `plugin_settings` 里，宿主只负责带上 `Bearer`。
 
-> 登录 / 登出 / 设置 UI 在 0.5.0 只有接口，前端入口排在 0.5.x。
+> 前端入口：TUI 扩展管理按 `l`，GTK 扩展行“登录”（只对 `service: "forum"`
+> 且未登录的扩展显示）。凭据只用于换取令牌，密码不保存。
 
 ### 服务器配置（三选一）
 

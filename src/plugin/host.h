@@ -181,6 +181,10 @@ class PluginHost {
                            const nlohmann::json& credentials);
   nlohmann::json AuthLogout(const std::string& pluginId);
 
+  // Notification history (most recent last), for the notification list.
+  std::vector<PluginNotification> Notifications() const;
+  void ClearNotifications();
+
   // Takes every queued notification. Frontends call this once per frame and
   // render the messages with their own notification style.
   std::vector<PluginNotification> DrainNotifications();
@@ -260,6 +264,7 @@ class PluginHost {
   // Notifications queued by modules from worker threads, drained by the UI.
   mutable std::mutex notifyMutex_;
   std::vector<PluginNotification> notifications_;
+  std::vector<PluginNotification> notificationHistory_;
 };
 
 // Whether an action's declared scopes are all present in the token scopes.

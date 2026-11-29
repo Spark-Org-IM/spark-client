@@ -50,9 +50,26 @@
 区别不是名字，而是**能不能直接改**：
 
 - 配置：`spark-extcfg edit <id>` 导出 TOML → 系统 editor → 校验 → 写回
-  SQLite；TUI 扩展管理里按 `e`；
+  SQLite；TUI 扩展管理里按 `e`；如果扩展提供了 `settings_schema_json`，
+  TUI（扩展管理 `Enter`）和 GTK（扩展行“设置”）会按 schema 渲染表单；
 - 数据：不提供编辑器，只能
   `spark-extcfg data clear|backup|import <id> [目录]`，TUI 里是 `c` / `b` / `i`。
+
+## 扩展设置与登录
+
+- 设置表单由扩展的 `settings_schema_json` 描述（`key` / `label` / `type` /
+  `default` / `choices` / `required`）。值以 `{"values": {...}}` 存进
+  `extensions.db`，保存后调用 `PluginHost::SaveSettings()` 并让页面
+  `Refresh()`。
+- 登录只对声明了 `auth: "forum"` 的扩展出现：TUI 扩展管理按 `l`，GTK 扩展
+  行“登录”。凭据交给 `auth_login` 换取令牌，密码不落盘。
+
+## 通知
+
+- `PluginHost` 保留最近 100 条通知历史（`notificationHistory_`），
+  `notify` 入队时同步记录；
+- TUI：`设置 → 通知`，↑↓ 滚动、`c` 清空；
+- GTK：设置页“最近通知”组显示最近 10 条。
 
 ## 快捷键
 
@@ -84,9 +101,10 @@
 
 ## 还没做的
 
-- 设置窗口没有渲染 `settings_schema_json`（值已持久化，UI 排在后续版本）；
-- 登录 UI 只有宿主接口，扩展还不能在页面里发起登录表单；
-- 通知中心（历史 / 已读）没有做，目前只是状态行 / toast；
+- 扩展设置表单只支持 `text` / `password` / `bool` / `number` / `choice`
+  五种；复杂结构（列表、嵌套）仍需 `spark-extcfg edit`；
+- 登录只有用户名 + 密码；二步验证 / OAuth 走扩展自己的页面；
+- 通知历史只在内存里，重启即清空，没有已读状态；
 - GTK 的扩展管理开关要重启后生效，TUI 立即生效；
 - `ApiClient` 里的 `List` / `Item` / `Search` / `HomeNews` 等辅助方法还在，
   但前端已不再调用；等确认没有外部使用者后再删。

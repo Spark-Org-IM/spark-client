@@ -96,7 +96,8 @@ App::App(Options opts, Config cfg)
                           ? T("已在浏览器打开: ", "Opened in browser: ") + target
                           : T("无法启动 xdg-open",
                               "Could not start xdg-open"));
-          }) {}
+          },
+          [](const std::string& key) { return ImportPgpKey(key); }) {}
 
 int App::Run() {
   LoadSiteSync();

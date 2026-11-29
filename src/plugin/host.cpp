@@ -419,6 +419,7 @@ int PluginHost::LoadFile(const std::string& path) {
   module->api.plugin_settings = &PluginHost::PluginSettingsThunk;
   module->api.plugin_settings_save = &PluginHost::PluginSettingsSaveThunk;
   module->api.open_external = &PluginHost::OpenExternalThunk;
+  module->api.import_pgp = &PluginHost::ImportPgpThunk;
 
   spark_plugin* instance = api->create(&module->api);
   if (instance == nullptr) {
@@ -1330,6 +1331,12 @@ int PluginHost::OpenExternalThunk(void* userdata, const char* url) {
   // Only URLs, never a shell command: OpenUrl hands the string to the
   // platform opener without a shell.
   return OpenUrl(url) ? 1 : 0;
+}
+
+int PluginHost::ImportPgpThunk(void* userdata, const char* armored_key) {
+  (void)userdata;
+  if (armored_key == nullptr || *armored_key == '\0') return 0;
+  return ImportPgpKey(armored_key) ? 1 : 0;
 }
 
 void PluginHost::LogThunk(void* userdata, int level, const char* message) {

@@ -28,9 +28,10 @@ class ExtensionView {
       const std::string& initial, const std::string& prefix,
       std::string& error)>;
   using OpenFn = std::function<void(const std::string& url)>;
+  using ImportFn = std::function<bool(const std::string& key)>;
 
   ExtensionView(PluginHost& plugins, Worker& worker, StatusFn status,
-                EditorFn editor, OpenFn open);
+                EditorFn editor, OpenFn open, ImportFn import_key);
 
   void SetLanguage(const std::string& lang) { lang_ = lang; }
   // Terminal size, used to wrap text in the extension so every frontend shows
@@ -95,6 +96,7 @@ class ExtensionView {
   StatusFn status_;
   EditorFn editor_;
   OpenFn open_;
+  ImportFn import_key_;
   std::string lang_ = "zh-cn";
 
   std::vector<PluginPage> pages_;

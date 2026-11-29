@@ -104,6 +104,16 @@ class Host {
     return api_->open_external(api_->userdata, url.c_str()) != 0;
   }
 
+  // Imports an ASCII-armored OpenPGP public key. False on an old host or when
+  // gpg rejects the key.
+  bool ImportPgpKey(const std::string& armored_key) const {
+    if (api_ == nullptr || !HasField(&spark_host_api::import_pgp) ||
+        api_->import_pgp == nullptr) {
+      return false;
+    }
+    return api_->import_pgp(api_->userdata, armored_key.c_str()) != 0;
+  }
+
   // Merges {"values":{...}} (or a bare object) and returns the new values, or
   // {"ok":false,"error":{...}}.
   std::string SavePluginSettings(const std::string& settings_json) const {

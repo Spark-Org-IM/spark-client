@@ -208,6 +208,7 @@ class PluginHost {
   static char* PluginSettingsSaveThunk(void* userdata,
                                        const char* settings_json);
   static int OpenExternalThunk(void* userdata, const char* url);
+  static int ImportPgpThunk(void* userdata, const char* armored_key);
 
   int LoadFile(const std::string& path);
   // Internal lookup. Returns mutable state even from const methods: settings

@@ -67,12 +67,14 @@ const nlohmann::json& ArrayField(const nlohmann::json& doc, const char* key) {
 }  // namespace
 
 ExtensionView::ExtensionView(PluginHost& plugins, Worker& worker,
-                             StatusFn status, EditorFn editor, OpenFn open)
+                             StatusFn status, EditorFn editor, OpenFn open,
+                             ImportFn import_key)
     : plugins_(plugins),
       worker_(worker),
       status_(std::move(status)),
       editor_(std::move(editor)),
-      open_(std::move(open)) {}
+      open_(std::move(open)),
+      import_key_(std::move(import_key)) {}
 
 std::string ExtensionView::Tr(const std::string& zh,
                               const std::string& en) const {
@@ -350,6 +352,21 @@ bool ExtensionView::HandleEvent(const ftxui::Event& event) {
       status_(Tr("没有可打开的链接", "No link to open"));
     } else {
       open_(link);
+    }
+    return true;
+  }
+
+  // Contact details may carry an ASCII-armored key; the frontend owns the
+  // actual gpg call, so a view cannot run commands.
+  if (event == ftxui::Event::Character('i')) {
+    const std::string key =
+        view_.is_object() ? view_.value("pgp_key", std::string{}) : std::string{};
+    if (key.empty()) {
+      status_(Tr("没有可导入的公钥", "No public key to import"));
+    } else if (import_key_(key)) {
+      status_(Tr("已导入 PGP 公钥", "PGP public key imported"));
+    } else {
+      status_(Tr("导入失败，请检查 gpg", "Import failed; check gpg"));
     }
     return true;
   }

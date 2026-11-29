@@ -213,6 +213,18 @@ void ExtensionPage::RenderList() {
     gtk_box_append(GTK_BOX(content_), more);
   }
 
+  const std::string pgp_key =
+      view_.is_object() ? view_.value("pgp_key", std::string{})
+                        : std::string{};
+  if (!pgp_key.empty()) {
+    GtkWidget* import =
+        MakePillButton(T(ctx_, "导入 PGP 公钥", "Import PGP key"),
+                       "dialog-password-symbolic",
+                       G_CALLBACK(&ExtensionPage::OnImportPgp), this);
+    gtk_widget_set_halign(import, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(content_), import);
+  }
+
   if (view_.is_object() && view_.contains("form")) {
     GtkWidget* compose =
         MakePillButton(view_.at("form").value("title", T(ctx_, "新建", "New")),
@@ -286,6 +298,18 @@ void ExtensionPage::RenderDetail() {
                        G_CALLBACK(&ExtensionPage::OnOpenLink), this);
     gtk_widget_set_halign(open, GTK_ALIGN_START);
     gtk_box_append(GTK_BOX(content_), open);
+  }
+
+  const std::string pgp_key =
+      view_.is_object() ? view_.value("pgp_key", std::string{})
+                        : std::string{};
+  if (!pgp_key.empty()) {
+    GtkWidget* import =
+        MakePillButton(T(ctx_, "导入 PGP 公钥", "Import PGP key"),
+                       "dialog-password-symbolic",
+                       G_CALLBACK(&ExtensionPage::OnImportPgp), this);
+    gtk_widget_set_halign(import, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(content_), import);
   }
 
   if (view_.is_object() && view_.contains("form")) {
@@ -452,6 +476,18 @@ void ExtensionPage::OnOpenLink(GtkButton*, gpointer data) {
   if (!OpenUrl(url)) {
     self->ctx_.toast(T(self->ctx_, "无法打开链接", "Could not open the link"));
   }
+}
+
+void ExtensionPage::OnImportPgp(GtkButton*, gpointer data) {
+  auto* self = static_cast<ExtensionPage*>(data);
+  const std::string key =
+      self->view_.is_object() ? self->view_.value("pgp_key", std::string{})
+                              : std::string{};
+  if (key.empty()) return;
+  self->ctx_.toast(
+      ImportPgpKey(key)
+          ? T(self->ctx_, "已导入 PGP 公钥", "PGP public key imported")
+          : T(self->ctx_, "导入失败，请检查 gpg", "Import failed; check gpg"));
 }
 
 void ExtensionPage::OnBack(GtkButton*, gpointer data) {

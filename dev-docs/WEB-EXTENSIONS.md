@@ -40,10 +40,10 @@
 
 迁移按顺序做，缺什么补什么（全部 append-only，仍属 ABI 2）：
 
-1. `open_external(url)`：视图里的链接用系统浏览器打开（平台页先用到）；
-2. `input` 视图节点：搜索关键词输入；
-3. `file` / `run` 类受限接口或专门的 `import_pgp`：联系页的 PGP 导入
-   （优先用专用接口，不开放任意命令）；
+1. ~~`open_external(url)`~~（已完成）：视图里的链接用系统浏览器打开；
+2. ~~`import_pgp(key)`~~（已完成）：联系页导入 ASCII Armor 公钥，不开放
+   任意命令；
+3. `input` 视图节点：搜索关键词输入（下一步）；
 4. 首页聚合如果 `list` 表达不了，再加 `sections` 节点或让首页扩展返回
    `detail` + `form`。
 

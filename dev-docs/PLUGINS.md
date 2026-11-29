@@ -52,7 +52,8 @@ const spark_plugin_api* spark_plugin_entry(uint32_t host_abi_version);
 - `log`；
 - `free_string`；
 - ABI 2 扩展接口：`notify`、`auth_status` / `auth_login` / `auth_logout`、
-  `plugin_settings` / `plugin_settings_save`，见 2.1。
+  `plugin_settings` / `plugin_settings_save`、`open_external`、`import_pgp`，
+  见 2.1。
 
 `settings_json` 里的 `language` 可能是 `system`，此时插件自己按
 `LC_ALL` / `LANG` 之类做一次兜底即可；第一方扩展的做法是先当 `zh-cn`。
@@ -275,6 +276,13 @@ char* (*submit_json)(spark_plugin* plugin, const char* form_json);
 
 `ok=false` 时 `message` 会原样显示给用户；`view` 可省略，此时前端重新请求
 当前页。节点类型只增不改，前端遇到不认识的 `type` 应当显示错误而不是崩溃。
+
+视图可以带两个可选字段，交给前端处理，插件自己不执行任何命令：
+
+- `url`：平台、联系等页面的链接。TUI 按 `o`、GTK 点“打开链接”，相对地址
+  按 API origin 解析；
+- `pgp_key`：ASCII Armor 公钥。TUI 按 `i`、GTK 点“导入 PGP 公钥”，宿主调用
+  `gpg --import`；插件拿不到 keyring。
 
 公开页面里**不要**放需要保密的字段：视图会被写进前端日志和调试 dump。
 

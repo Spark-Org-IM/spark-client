@@ -46,6 +46,7 @@ class ExtensionPage : public Page {
   static void OnRowActivated(AdwActionRow* row, gpointer data);
   static void OnBack(GtkButton* button, gpointer data);
   static void OnOpenLink(GtkButton* button, gpointer data);
+  static void OnImportPgp(GtkButton* button, gpointer data);
   static void OnReply(GtkButton* button, gpointer data);
   static void OnSubmit(GtkButton* button, gpointer data);
   static void OnRetry(GtkButton* button, gpointer data);

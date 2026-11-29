@@ -123,6 +123,11 @@ typedef struct spark_host_api {
   // Windows). Returns 1 when a handler was started, 0 otherwise. Extensions
   // use it for view links; the host never accepts a command, only a URL.
   int (*open_external)(void* userdata, const char* url);
+
+  // Imports an ASCII-armored OpenPGP public key into the user's keyring,
+  // exactly like the built-in contact page did. Returns 1 on success. Only
+  // key material, never a file path or command.
+  int (*import_pgp)(void* userdata, const char* armored_key);
 } spark_host_api;
 
 // Table exported by the plugin. Modules must keep this layout stable: fields

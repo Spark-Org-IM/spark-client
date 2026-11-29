@@ -3,6 +3,7 @@
   "version-string": "0.6.0",
   "description": "Spark ORG terminal client",
   "dependencies": [
-    "openssl"
+    "openssl",
+    "sqlite3"
   ]
 }

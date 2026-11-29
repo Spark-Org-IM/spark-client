@@ -39,7 +39,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build libssl-dev dpkg-dev patchelf file
+            build-essential cmake ninja-build libssl-dev libsqlite3-dev dpkg-dev patchelf file
 
       - name: Install GTK packaging dependencies
         if: github.ref_type == 'tag'
@@ -245,7 +245,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build libssl-dev \
+            build-essential cmake ninja-build libssl-dev libsqlite3-dev \
             libgtk-4-dev libadwaita-1-dev pkg-config
 
       - name: Configure GTK frontend

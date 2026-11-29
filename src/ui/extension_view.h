@@ -46,7 +46,8 @@ class ExtensionView {
   void Activate();
   // Opens a specific contributed page; used by top bar shortcuts. `pluginId`
   // may be empty when the page id is unique.
-  void OpenPage(const std::string& pluginId, const std::string& pageId);
+  void OpenPage(const std::string& pluginId, const std::string& pageId,
+                const std::string& item = {});
   // Forgets the current page and its cached view. Called when the user
   // enables or disables a module, so a page that disappeared cannot be
   // rendered from stale data.
@@ -71,6 +72,7 @@ class ExtensionView {
 
   void LoadPages();
   void LoadView(const std::string& item, const std::string& next);
+  void RunPageShortcut(const std::string& id);
   void OpenItem(int index);
   void OpenForm();
   void SubmitForm();

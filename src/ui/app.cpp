@@ -12,6 +12,8 @@
 #include <ftxui/component/component.hpp>
 
 #include "service_source.h"
+#include "plugin/store.h"
+#include "shortcut.h"
 #include "i18n.h"
 #include "ui/render_detail.h"
 #include "util.h"
@@ -72,6 +74,31 @@ Element ScrollLines(const std::vector<std::string>& lines, int& scroll,
   }
   if (view.empty()) view.push_back(text("—"));
   return vbox(std::move(view));
+}
+
+// Global shortcuts are limited to Ctrl+letter and F1-F12: unambiguous and
+// safe to match without stealing ordinary typing.
+std::optional<std::string> ShortcutKeyFromEvent(const Event& event) {
+  if (event == Event::F1) return "f1";
+  if (event == Event::F2) return "f2";
+  if (event == Event::F3) return "f3";
+  if (event == Event::F4) return "f4";
+  if (event == Event::F5) return "f5";
+  if (event == Event::F6) return "f6";
+  if (event == Event::F7) return "f7";
+  if (event == Event::F8) return "f8";
+  if (event == Event::F9) return "f9";
+  if (event == Event::F10) return "f10";
+  if (event == Event::F11) return "f11";
+  if (event == Event::F12) return "f12";
+  const std::string& input = event.input();
+  if (input.size() == 1) {
+    const unsigned char c = static_cast<unsigned char>(input[0]);
+    if (c >= 1 && c <= 26) {
+      return "ctrl-" + std::string(1, static_cast<char>('a' + c - 1));
+    }
+  }
+  return std::nullopt;
 }
 
 }  // namespace
@@ -1122,6 +1149,7 @@ Element App::Content() {
   if (mode_ == Mode::PluginMenu) return PluginMenuView();
   if (mode_ == Mode::PluginForm) return PluginFormView();
   if (mode_ == Mode::PluginManager) return PluginManagerView();
+  if (mode_ == Mode::ShortcutSettings) return ShortcutSettingsView();
   if (mode_ == Mode::TopBarSettings) return TopBarSettingsView();
   if (mode_ == Mode::SourceReview) return SourceReviewView();
   if (tab_ == Tab::Me) return MeView();
@@ -1352,7 +1380,7 @@ Element App::LoginView() {
 
 Element App::SettingsMenuView() {
   Elements rows;
-  for (int i = 0; i < 5; ++i) {
+  for (int i = 0; i < 6; ++i) {
     const bool selected = settings_.selected == i;
     const Decorator style = selected ? Decorator(bold) : Decorator(nothing);
     std::string label;
@@ -1374,7 +1402,7 @@ Element App::SettingsMenuView() {
         if (entry.visible) ++visible;
       }
       value = std::to_string(visible) + "/" + std::to_string(topBar_.size());
-    } else {
+    } else if (i == 4) {
       label = T("扩展管理", "Extensions");
       int enabled = 0;
       const std::vector<PluginEntry> entries = plugins_.Entries();
@@ -1382,6 +1410,19 @@ Element App::SettingsMenuView() {
         if (entry.enabled) ++enabled;
       }
       value = std::to_string(enabled) + "/" + std::to_string(entries.size());
+    } else {
+      label = T("快捷键", "Shortcuts");
+      const std::vector<PluginShortcut> shortcuts = plugins_.Shortcuts();
+      int bound = 0;
+      for (const PluginShortcut& shortcut : shortcuts) {
+        for (const ShortcutBinding& binding : cfg_.shortcuts) {
+          if (binding.id == shortcut.id) {
+            ++bound;
+            break;
+          }
+        }
+      }
+      value = std::to_string(bound) + "/" + std::to_string(shortcuts.size());
     }
     rows.push_back(hbox({
         text(selected ? "▶ " : "  ") |
@@ -2075,6 +2116,9 @@ bool App::HandleEvent(Event event) {
   if (mode_ == Mode::PluginManager) {
     return HandlePluginManagerKey(std::move(event));
   }
+  if (mode_ == Mode::ShortcutSettings) {
+    return HandleShortcutSettingsKey(std::move(event));
+  }
   if (mode_ == Mode::TopBarSettings) {
     return HandleTopBarSettingsKey(std::move(event));
   }
@@ -2098,6 +2142,16 @@ bool App::HandleEvent(Event event) {
       helpScroll_ = 1 << 30;
     }
     return true;
+  }
+
+  // User-bound global shortcuts. Ctrl+letter / F-keys do not collide with
+  // ordinary typing; anything the extension claims first is left alone.
+  if (const auto key = ShortcutKeyFromEvent(event)) {
+    for (const ShortcutBinding& binding : cfg_.shortcuts) {
+      if (binding.key != *key) continue;
+      RunGlobalShortcut(binding.id);
+      return true;
+    }
   }
 
   // Extensions own their keys first: typing in a search box must not trigger
@@ -2241,7 +2295,7 @@ bool App::HandleSettingsMenuKey(Event event) {
   }
   if (event == Event::ArrowUp || event == Event::Character('k') ||
       event == Event::ArrowDown || event == Event::Character('j')) {
-    settings_.selected = (settings_.selected + 1) % 5;
+    settings_.selected = (settings_.selected + 1) % 6;
     return true;
   }
   if (event == Event::Return || event == Event::Character(' ')) {
@@ -2257,8 +2311,10 @@ bool App::HandleSettingsMenuKey(Event event) {
       CycleUiLanguage();
     } else if (settings_.selected == 3) {
       OpenTopBarSettings();
-    } else {
+    } else if (settings_.selected == 4) {
       OpenPluginManager();
+    } else {
+      OpenShortcutSettings();
     }
     return true;
   }
@@ -2638,6 +2694,115 @@ void App::OpenPluginManager() {
   status_.clear();
 }
 
+void App::OpenShortcutSettings() {
+  shortcutSettings_ = ShortcutSettingsState{};
+  mode_ = Mode::ShortcutSettings;
+  status_.clear();
+}
+
+void App::RunGlobalShortcut(const std::string& shortcutId) {
+  SetStatus(T("执行快捷键…", "Running shortcut…"));
+  worker_.Submit([this, shortcutId] {
+    nlohmann::json result;
+    std::string error;
+    const bool ok = plugins_.RunShortcut(shortcutId, nlohmann::json::object(),
+                                         result, error);
+    worker_.Post([this, ok, shortcutId, result, error] {
+      if (!ok) {
+        SetStatus(error);
+        return;
+      }
+      const std::string page = result.value("page", std::string{});
+      const std::string item = result.value("item", std::string{});
+      if (!page.empty()) {
+        const std::string prefix = "shortcut:";
+        std::string rest = shortcutId.rfind(prefix, 0) == 0
+                               ? shortcutId.substr(prefix.size())
+                               : std::string{};
+        const std::size_t colon = rest.find(':');
+        const std::string pluginId =
+            colon == std::string::npos ? std::string{} : rest.substr(0, colon);
+        SwitchTab(Tab::Extensions);
+        extensions_.OpenPage(pluginId, page, item);
+      }
+      const std::string message = result.value("message", std::string{});
+      if (!message.empty()) {
+        SetStatus(message);
+      } else if (page.empty()) {
+        SetStatus(T("完成", "Done"));
+      }
+    });
+  });
+}
+
+Element App::ShortcutSettingsView() {
+  const std::vector<PluginShortcut> shortcuts = plugins_.Shortcuts();
+  Elements lines;
+  lines.push_back(text(T("扩展快捷键", "Extension shortcuts")) | bold);
+  lines.push_back(
+      text(T("扩展只声明用途；按键由你在这里设置（Ctrl+字母 或 F1–F12）。",
+             "Extensions only declare what they do; you choose the key here "
+             "(Ctrl+letter or F1-F12).")) |
+      dim);
+  lines.push_back(separator());
+
+  if (shortcuts.empty()) {
+    lines.push_back(text(T("没有扩展声明全局快捷键。",
+                           "No extension declares a global shortcut.")) |
+                    dim);
+  }
+
+  for (int i = 0; i < static_cast<int>(shortcuts.size()); ++i) {
+    const PluginShortcut& shortcut = shortcuts[static_cast<std::size_t>(i)];
+    const bool selected = shortcutSettings_.selected == i;
+    std::string pluginName = shortcut.pluginId;
+    for (const PluginInfo& info : plugins_.Plugins()) {
+      if (info.id == shortcut.pluginId) {
+        pluginName = info.name.empty() ? info.id : info.name;
+        break;
+      }
+    }
+    std::string title = LocalizedPluginLabel(shortcut.title, lang_);
+    if (title.empty()) title = shortcut.entryId;
+    std::string description = LocalizedPluginLabel(shortcut.description, lang_);
+
+    std::string key;
+    for (const ShortcutBinding& binding : cfg_.shortcuts) {
+      if (binding.id == shortcut.id) {
+        key = binding.key;
+        break;
+      }
+    }
+
+    Elements row;
+    row.push_back(text(selected ? "▶ " : "  ") |
+                  color(selected ? Color::Cyan : Color::GrayDark));
+    row.push_back(text(pluginName + " / " + title) | bold);
+    if (!description.empty()) row.push_back(text("  " + description) | dim);
+    row.push_back(filler());
+    row.push_back(text(key.empty() ? T("未设置", "not set") : key) |
+                  (key.empty() ? dim : color(Color::Green)));
+    Element line = hbox(std::move(row));
+    if (selected) line = line | inverted;
+    lines.push_back(line);
+  }
+
+  lines.push_back(separator());
+  if (shortcutSettings_.editing) {
+    lines.push_back(text(T("按下 Ctrl+字母 或 F1–F12，Esc 取消",
+                           "Press Ctrl+letter or F1-F12, Esc cancels")) |
+                    color(Color::Yellow));
+  }
+  if (!shortcutSettings_.message.empty()) {
+    lines.push_back(text(shortcutSettings_.message) | color(Color::Yellow));
+  }
+  lines.push_back(
+      text(T("↑↓ 选择   Enter 设置   d 清除   Esc 返回",
+             "↑↓ select   Enter set   d clear   Esc back")) |
+      dim);
+  return vbox(std::move(lines)) | border;
+}
+
 Element App::PluginManagerView() {
   const std::vector<PluginEntry> entries = plugins_.Entries();
   Elements lines;
@@ -2708,10 +2873,39 @@ Element App::PluginManagerView() {
   if (!pluginManager_.message.empty()) {
     lines.push_back(text(pluginManager_.message) | color(Color::Yellow));
   }
-  lines.push_back(
-      text(T("↑↓ 选择   Space 启用 / 停用   Esc 返回",
-             "↑↓ select   Space enable / disable   Esc back")) |
-      dim);
+  lines.push_back(separator());
+  if (!pluginManager_.message.empty()) {
+    lines.push_back(text(pluginManager_.message) | color(Color::Yellow));
+  }
+  if (!pluginManager_.prompt.empty()) {
+    const std::string label =
+        pluginManager_.prompt == "backup"
+            ? T("备份目录: ", "Backup directory: ")
+            : T("导入目录: ", "Import directory: ");
+    const std::string& value = pluginManager_.buffer;
+    const std::size_t cursor = std::min(pluginManager_.cursor, value.size());
+    lines.push_back(hbox({
+        text(label) | bold,
+        text(value.substr(0, cursor)),
+        text("▏") | color(Color::Cyan),
+        text(value.substr(cursor)),
+    }));
+    lines.push_back(text(T("Enter 执行   Esc 取消",
+                           "Enter run   Esc cancel")) |
+                    dim);
+  } else if (pluginManager_.confirm == 1) {
+    lines.push_back(text(T("清除该扩展的数据？y 确认 / n 取消",
+                           "Clear this extension's data? y confirm / n "
+                           "cancel")) |
+                    color(Color::Yellow));
+  } else {
+    lines.push_back(
+        text(T("↑↓ 选择   Space 启停   e 编辑配置   c 清空数据   b 备份   "
+               "i 导入   Esc 返回",
+               "↑↓ select   Space toggle   e edit config   c clear data   "
+               "b backup   i import   Esc back")) |
+        dim);
+  }
   return vbox(std::move(lines)) | border;
 }
 
@@ -2798,6 +2992,94 @@ void App::ApplyPluginRefresh(const std::string& target) {
   if (tab_ == Tab::Extensions) extensions_.Activate();
 }
 
+bool App::HandleShortcutSettingsKey(Event event) {
+  const std::vector<PluginShortcut> shortcuts = plugins_.Shortcuts();
+  const int count = static_cast<int>(shortcuts.size());
+  if (count == 0) {
+    if (event == Event::Escape || event == Event::Character('q')) {
+      mode_ = Mode::Settings;
+    }
+    return true;
+  }
+  shortcutSettings_.selected =
+      std::clamp(shortcutSettings_.selected, 0, count - 1);
+  const PluginShortcut& selected =
+      shortcuts[static_cast<std::size_t>(shortcutSettings_.selected)];
+
+  if (event == Event::Escape) {
+    if (shortcutSettings_.editing) {
+      shortcutSettings_.editing = false;
+      shortcutSettings_.message = T("已取消", "Cancelled");
+    } else {
+      mode_ = Mode::Settings;
+    }
+    return true;
+  }
+  if (shortcutSettings_.editing) {
+    const auto key = ShortcutKeyFromEvent(event);
+    if (!key) {
+      shortcutSettings_.message =
+          T("只支持 Ctrl+字母 或 F1–F12", "Only Ctrl+letter or F1-F12");
+      return true;
+    }
+    const auto normalized = NormalizeShortcutKey(*key);
+    if (!normalized) {
+      shortcutSettings_.message = T("按键无效", "Invalid key");
+      return true;
+    }
+    if (ShortcutKeyTaken(cfg_.shortcuts, *normalized, selected.id)) {
+      shortcutSettings_.message =
+          T("这个按键已被其他快捷方式占用", "That key is already bound");
+      return true;
+    }
+    bool replaced = false;
+    for (ShortcutBinding& binding : cfg_.shortcuts) {
+      if (binding.id != selected.id) continue;
+      binding.key = *normalized;
+      replaced = true;
+      break;
+    }
+    if (!replaced) {
+      cfg_.shortcuts.push_back(ShortcutBinding{selected.id, *normalized});
+    }
+    SaveConfig();
+    shortcutSettings_.editing = false;
+    shortcutSettings_.message =
+        T("已绑定: ", "Bound: ") + *normalized;
+    return true;
+  }
+
+  if (event == Event::ArrowUp || event == Event::Character('k')) {
+    shortcutSettings_.selected =
+        (shortcutSettings_.selected + count - 1) % count;
+    return true;
+  }
+  if (event == Event::ArrowDown || event == Event::Character('j')) {
+    shortcutSettings_.selected = (shortcutSettings_.selected + 1) % count;
+    return true;
+  }
+  if (event == Event::Return || event == Event::Character(' ')) {
+    shortcutSettings_.editing = true;
+    shortcutSettings_.message.clear();
+    return true;
+  }
+  if (event == Event::Character('d') || event == Event::Delete) {
+    const auto before = cfg_.shortcuts.size();
+    cfg_.shortcuts.erase(
+        std::remove_if(cfg_.shortcuts.begin(), cfg_.shortcuts.end(),
+                       [&](const ShortcutBinding& binding) {
+                         return binding.id == selected.id;
+                       }),
+        cfg_.shortcuts.end());
+    if (cfg_.shortcuts.size() != before) {
+      SaveConfig();
+      shortcutSettings_.message = T("已清除绑定", "Binding cleared");
+    }
+    return true;
+  }
+  return true;
+}
+
 bool App::HandlePluginManagerKey(Event event) {
   if (event == Event::Escape || event == Event::Character('q') ||
       event == Event::Character('P')) {
@@ -2809,6 +3091,102 @@ bool App::HandlePluginManagerKey(Event event) {
   if (entries.empty()) return true;
   const int count = static_cast<int>(entries.size());
   pluginManager_.selected = std::clamp(pluginManager_.selected, 0, count - 1);
+  PluginEntry& selected = entries[static_cast<std::size_t>(
+      pluginManager_.selected)];
+
+  if (!pluginManager_.prompt.empty()) {
+    if (event == Event::Escape) {
+      pluginManager_.prompt.clear();
+      return true;
+    }
+    if (event == Event::Return) {
+      const std::string directory = pluginManager_.buffer;
+      std::string error;
+      const bool backup = pluginManager_.prompt == "backup";
+      pluginManager_.prompt.clear();
+      if (directory.empty()) {
+        pluginManager_.message = T("目录不能为空", "Directory is empty");
+        return true;
+      }
+      const bool ok =
+          backup ? plugin_store::BackupData(selected.info.id, directory, error)
+                 : plugin_store::ImportData(selected.info.id, directory,
+                                            error);
+      pluginManager_.message =
+          ok ? (backup ? T("已备份数据", "Data backed up")
+                       : T("已导入数据", "Data imported"))
+             : error;
+      return true;
+    }
+    if (event == Event::Backspace) {
+      const std::size_t end = pluginManager_.cursor;
+      if (end > 0 && end <= pluginManager_.buffer.size()) {
+        std::size_t start = end - 1;
+        while (start > 0 &&
+               (static_cast<unsigned char>(pluginManager_.buffer[start]) &
+                0xC0) == 0x80) {
+          --start;
+        }
+        pluginManager_.buffer.erase(start, end - start);
+        pluginManager_.cursor = start;
+      }
+      return true;
+    }
+    if (event.is_character()) {
+      const std::string text = event.character();
+      pluginManager_.buffer.insert(pluginManager_.cursor, text);
+      pluginManager_.cursor += text.size();
+      return true;
+    }
+    return true;
+  }
+
+  if (pluginManager_.confirm == 1) {
+    if (event == Event::Character('y')) {
+      std::string error;
+      pluginManager_.confirm = 0;
+      pluginManager_.message =
+          plugin_store::ClearData(selected.info.id, error)
+              ? T("已清空数据", "Data cleared")
+              : error;
+    } else if (event == Event::Character('n') || event == Event::Escape) {
+      pluginManager_.confirm = 0;
+    }
+    return true;
+  }
+
+  if (event == Event::Character('e')) {
+    const std::string pluginId = selected.info.id;
+    const auto path = WriteTempFile(
+        "spark-extension-" + pluginId, plugin_store::ToToml(
+                                           plugin_store::Load(pluginId)));
+    if (!path) {
+      pluginManager_.message = T("无法创建临时文件",
+                                 "Could not create a temporary file");
+      return true;
+    }
+    bool edited = false;
+    screen_.WithRestoredIO([&] { edited = EditFile(*path); })();
+    std::string error;
+    const bool ok = edited && plugin_store::ImportToml(pluginId, *path, error);
+    std::string message =
+        ok ? T("配置已更新", "Configuration updated")
+           : (edited ? error : T("已取消", "Cancelled"));
+    std::remove(path->c_str());
+    pluginManager_.message = message;
+    return true;
+  }
+  if (event == Event::Character('c')) {
+    pluginManager_.confirm = 1;
+    return true;
+  }
+  if (event == Event::Character('b') || event == Event::Character('i')) {
+    pluginManager_.prompt =
+        event == Event::Character('b') ? "backup" : "import";
+    pluginManager_.buffer = HomeDir();
+    pluginManager_.cursor = pluginManager_.buffer.size();
+    return true;
+  }
 
   if (event == Event::ArrowUp || event == Event::Character('k')) {
     pluginManager_.selected = (pluginManager_.selected + count - 1) % count;

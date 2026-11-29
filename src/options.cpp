@@ -94,6 +94,7 @@ std::string Usage() {
 
 用法:
   spark-tui [选项]
+  spark-extcfg <命令>     扩展配置 / 数据工具（随 sparkapp-core 安装）
 
 实例地址:
   -u, --base-url URL     手动指定主服务器（等同 --main-url）
@@ -107,7 +108,7 @@ std::string Usage() {
 其它选项:
   -l, --lang LANG        语言: system | zh-cn | en-us
   -k, --insecure         跳过 TLS 证书校验（自签名开发环境）
-      --config PATH      配置文件（默认: ~/.config/spark-tui/config.toml）
+      --config PATH      配置文件（默认: ~/.config/spark-tui/main.toml）
       --ui MODE          前端: auto | tui | gtk（默认 auto）
   -h, --help             显示帮助
   -v, --version          显示版本
@@ -121,9 +122,9 @@ std::string Usage() {
   spark-tui -u https://127.0.0.1:8096 -k --no-sync
 
 快捷键:
-  1-7 切换标签   ↑↓/jk 选择   Enter 详情   n 加载更多   r 刷新
-  / 搜索   l 临时切换语言   s 设置   L 登录菜单   O 登出   o 打开链接
-  m 管理   a 新建新闻 / 回复   c 发新主题   i 导入 PGP 公钥   q 退出
+  1/2 扩展/我的   ↑↓/jk 选择   Enter 打开   / 搜索   o 打开链接
+  i 导入 PGP 公钥   r 刷新   l 临时切换语言   s 设置   P 插件动作
+  L 登录菜单   O 登出   ? 帮助   q 退出
 )";
 }
 

@@ -39,6 +39,29 @@
 2. 前端包用 `Recommends` 带上官方扩展（已在 `debian/control` 里列出）；
 3. 如果以后需要，可以做一个“首次启动”页面，引导用户从系统包管理器安装。
 
+## 配置与数据
+
+```text
+<config dir>/main.toml        core 配置（旧 config.toml 自动迁移）
+<config dir>/extensions.db    扩展设置（SQLite，config 命名空间）
+<data dir>/plugin-data/<id>/  扩展数据（data 命名空间）
+```
+
+区别不是名字，而是**能不能直接改**：
+
+- 配置：`spark-extcfg edit <id>` 导出 TOML → 系统 editor → 校验 → 写回
+  SQLite；TUI 扩展管理里按 `e`；
+- 数据：不提供编辑器，只能
+  `spark-extcfg data clear|backup|import <id> [目录]`，TUI 里是 `c` / `b` / `i`。
+
+## 快捷键
+
+- 全局：插件只声明 id / 标题 / 描述，用户在 `设置 → 快捷键` 绑定
+  Ctrl+字母或 F1–F12，保存在 `[shortcuts]`；
+- 页面：视图文档里的 `shortcuts` 自带按键，只在页面打开时生效；
+- 执行走 `run_shortcut_json`，可以返回 `view`、`message`，或
+  `page` + `item` 跳转。
+
 ## 扩展接口（ABI 2）
 
 完整说明在 [`PLUGINS.md`](PLUGINS.md)。要点：

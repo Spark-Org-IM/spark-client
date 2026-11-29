@@ -203,6 +203,22 @@ typedef struct spark_plugin_api {
   // "custom" URL can be overridden by the user through the extension setting
   // "server_url"; a stored "token" value is sent as a Bearer token.
   char* (*server_json)(spark_plugin* plugin);
+
+  // Global shortcuts the user can bind in the settings. The module does NOT
+  // choose the key; the settings list shows "<plugin name> / <description>"
+  // and the user assigns one (Ctrl+letter or F1-F12):
+  // [{"id":"new-topic","title":{"zh-cn":"发新帖","en-us":"New topic"},
+  //   "description":{"zh-cn":"在论坛发新帖","en-us":"Post a new topic"}}]
+  // Page-scoped shortcuts belong to the view document instead (`shortcuts`),
+  // where the module may specify the key because it only applies while that
+  // page is open.
+  char* (*shortcuts_json)(spark_plugin* plugin);
+  // Runs either kind. `shortcut` is the descriptor id, `context_json` is
+  // {"page":"forum","item":"12"} (empty for a global shortcut). Returns
+  // {"ok":bool,"message":"...","view":{...}} and may add
+  // {"page":"forum","item":"12"} to navigate.
+  char* (*run_shortcut_json)(spark_plugin* plugin, const char* shortcut,
+                             const char* context_json);
 } spark_plugin_api;
 
 typedef const spark_plugin_api* (*spark_plugin_entry_fn)(uint32_t host_abi);

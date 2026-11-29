@@ -133,18 +133,31 @@ Config Config::Load(const std::string& path) {
   cfg.configPath = path;
 
   std::error_code ec;
-  if (!std::filesystem::exists(path, ec)) {
-    const std::string legacy = LegacyJsonPath(path);
-    if (!legacy.empty() && std::filesystem::exists(legacy, ec)) {
-      cfg = LoadLegacyJson(legacy);
-      cfg.configPath = path;
+  std::string loadPath = path;
+  if (!std::filesystem::exists(loadPath, ec)) {
+    // 0.6.0 renamed config.toml to main.toml. Keep an existing installation
+    // working: load the old file once, then save to the new path.
+    const std::filesystem::path current(path);
+    if (current.filename() == "main.toml") {
+      const std::filesystem::path previous =
+          current.parent_path() / "config.toml";
+      if (std::filesystem::exists(previous, ec)) {
+        loadPath = previous.string();
+      }
     }
-    return cfg;
+    if (loadPath == path) {
+      const std::string legacy = LegacyJsonPath(path);
+      if (!legacy.empty() && std::filesystem::exists(legacy, ec)) {
+        cfg = LoadLegacyJson(legacy);
+        cfg.configPath = path;
+      }
+      return cfg;
+    }
   }
 
   toml::table root;
   try {
-    root = toml::parse_file(path);
+    root = toml::parse_file(loadPath);
   } catch (const std::exception&) {
     return cfg;
   }
@@ -188,6 +201,25 @@ Config Config::Load(const std::string& path) {
       for (const auto& item : *scopes) {
         if (const auto scope = item.value<std::string>()) {
           cfg.token.scopes.push_back(*scope);
+        }
+      }
+    }
+  }
+
+  if (const toml::table* shortcuts = root["shortcuts"].as_table()) {
+    if (const toml::array* bindings = (*shortcuts)["bindings"].as_array()) {
+      for (const auto& node : *bindings) {
+        const toml::table* item = node.as_table();
+        if (item == nullptr) continue;
+        ShortcutBinding binding;
+        if (const auto id = (*item)["id"].value<std::string>()) {
+          binding.id = *id;
+        }
+        if (const auto key = (*item)["key"].value<std::string>()) {
+          binding.key = *key;
+        }
+        if (!binding.id.empty() && !binding.key.empty()) {
+          cfg.shortcuts.push_back(std::move(binding));
         }
       }
     }
@@ -285,6 +317,19 @@ bool Config::Save() const {
       auth.insert_or_assign("scopes", std::move(scopes));
     }
     root.insert_or_assign("auth", std::move(auth));
+  }
+
+  if (!shortcuts.empty()) {
+    toml::array bindings;
+    for (const ShortcutBinding& binding : shortcuts) {
+      toml::table item;
+      item.insert_or_assign("id", binding.id);
+      item.insert_or_assign("key", binding.key);
+      bindings.push_back(std::move(item));
+    }
+    toml::table shortcuts_table;
+    shortcuts_table.insert_or_assign("bindings", std::move(bindings));
+    root.insert_or_assign("shortcuts", std::move(shortcuts_table));
   }
 
   if (!pluginsDisabled.empty()) {

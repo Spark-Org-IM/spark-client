@@ -126,7 +126,8 @@ void ExtensionView::Activate() {
 }
 
 void ExtensionView::OpenPage(const std::string& pluginId,
-                             const std::string& pageId) {
+                             const std::string& pageId,
+                             const std::string& item) {
   LoadPages();
   for (int i = 0; i < static_cast<int>(pages_.size()); ++i) {
     const PluginPage& page = pages_[static_cast<std::size_t>(i)];
@@ -148,7 +149,13 @@ void ExtensionView::OpenPage(const std::string& pluginId,
     error_.clear();
     query_.clear();
     editing_query_ = false;
-    LoadView({}, {});
+    if (!item.empty()) {
+      item_ = item;
+      trail_.push_back(item);
+      LoadView(item, {});
+    } else {
+      LoadView({}, {});
+    }
     return;
   }
 }
@@ -231,6 +238,47 @@ void ExtensionView::LoadView(const std::string& item, const std::string& next) {
       view_ = view;
       selected_ = 0;
       scroll_ = 0;
+    });
+  });
+}
+
+void ExtensionView::RunPageShortcut(const std::string& id) {
+  const PluginPage* page = CurrentPage();
+  if (page == nullptr) return;
+  const std::string pluginId = page->pluginId;
+  nlohmann::json context = {{"page", page->id}};
+  if (!item_.empty()) context["item"] = item_;
+
+  ++generation_;
+  const int generation = generation_;
+  loading_ = true;
+  worker_.Submit([this, pluginId, id, context, generation] {
+    nlohmann::json result;
+    std::string error;
+    const bool ok = plugins_.RunShortcut(
+        "shortcut:" + pluginId + ":" + id, context, result, error);
+    worker_.Post([this, ok, result, error, generation] {
+      if (generation != generation_) return;
+      loading_ = false;
+      if (!ok) {
+        if (status_) status_(error);
+        return;
+      }
+      const std::string message = result.value("message", std::string{});
+      if (!message.empty() && status_) status_(message);
+      if (result.contains("view") && result.at("view").is_object()) {
+        view_ = result.at("view");
+        const std::string item = view_.value("item", std::string{});
+        if (!item.empty()) item_ = item;
+        selected_ = 0;
+        scroll_ = 0;
+        return;
+      }
+      if (result.contains("item") && result.at("item").is_string()) {
+        LoadView(result.at("item").get<std::string>(), {});
+        return;
+      }
+      Reload();
     });
   });
 }
@@ -350,6 +398,21 @@ bool ExtensionView::HandleEvent(const ftxui::Event& event) {
       return true;
     }
     return false;
+  }
+
+  // Page-scoped shortcuts: the view itself chose the key, because it only
+  // applies while this page is open. The user does not configure these.
+  if (view_.is_object() && view_.contains("shortcuts") &&
+      view_.at("shortcuts").is_array() && event.is_character()) {
+    const std::string& input = event.input();
+    for (const auto& entry : view_.at("shortcuts")) {
+      if (!entry.is_object()) continue;
+      const std::string key = entry.value("key", std::string{});
+      const std::string id = entry.value("id", std::string{});
+      if (key.empty() || id.empty() || input != key) continue;
+      RunPageShortcut(id);
+      return true;
+    }
   }
 
   // A list may ask for a query (search). '/' starts editing, Enter reloads.

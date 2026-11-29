@@ -1,5 +1,7 @@
 #include "gtk/extension_page.h"
 
+#include <gdk/gdkkeysyms.h>
+
 #include <string>
 #include <utility>
 #include <vector>
@@ -68,6 +70,10 @@ void ExtensionPage::Build() {
   root_ = gtk_stack_new();
   gtk_stack_set_transition_type(GTK_STACK(root_),
                                 GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+  GtkEventController* keys = gtk_event_controller_key_new();
+  g_signal_connect(keys, "key-pressed",
+                   G_CALLBACK(&ExtensionPage::OnKeyPressed), this);
+  gtk_widget_add_controller(root_, keys);
 
   status_ = MakeStatusPage(icon_.c_str(), title_,
                            T(ctx_, "正在加载…", "Loading…"));
@@ -483,6 +489,69 @@ void ExtensionPage::OnRowActivated(AdwActionRow* row, gpointer data) {
       "id", std::string{});
   if (id.empty()) return;
   self->Load(id, {});
+}
+
+void ExtensionPage::OpenItemId(const std::string& id) {
+  if (id.empty()) return;
+  item_ = id;
+  Load(id, {});
+}
+
+gboolean ExtensionPage::OnKeyPressed(GtkEventControllerKey*, guint keyval,
+                                     guint, GdkModifierType state,
+                                     gpointer data) {
+  auto* self = static_cast<ExtensionPage*>(data);
+  if (!self->view_.is_object() || !self->view_.contains("shortcuts") ||
+      !self->view_.at("shortcuts").is_array()) {
+    return FALSE;
+  }
+  // Page shortcuts are plain characters (no Ctrl/Alt); the module chose them
+  // because they only apply while this page is open.
+  if ((state & (GDK_CONTROL_MASK | GDK_ALT_MASK)) != 0) return FALSE;
+  const guint lower = gdk_keyval_to_lower(keyval);
+  if (lower < 32 || lower > 126) return FALSE;
+  const std::string key(1, static_cast<char>(lower));
+  for (const auto& entry : self->view_.at("shortcuts")) {
+    if (!entry.is_object()) continue;
+    if (entry.value("key", std::string{}) != key) continue;
+    const std::string id = entry.value("id", std::string{});
+    if (!id.empty()) {
+      self->RunPageShortcut(id);
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+void ExtensionPage::RunPageShortcut(const std::string& id) {
+  nlohmann::json context = {{"page", id_}};
+  if (!item_.empty()) context["item"] = item_;
+  const std::string pluginId = plugin_id_;
+  ctx_.worker->Submit([this, pluginId, id, context] {
+    nlohmann::json result;
+    std::string error;
+    const bool ok = ctx_.plugins->RunShortcut(
+        "shortcut:" + pluginId + ":" + id, context, result, error);
+    PostToMainThread([this, ok, result, error] {
+      if (!ok) {
+        ctx_.toast(error);
+        return;
+      }
+      const std::string message = result.value("message", std::string{});
+      if (!message.empty()) ctx_.toast(message);
+      if (result.contains("view") && result.at("view").is_object()) {
+        view_ = result.at("view");
+        RenderView();
+        return;
+      }
+      if (result.contains("item") && result.at("item").is_string()) {
+        item_ = result.at("item").get<std::string>();
+        Load(item_, {});
+        return;
+      }
+      Refresh();
+    });
+  });
 }
 
 void ExtensionPage::OnOpenLink(GtkButton*, gpointer data) {

@@ -23,6 +23,7 @@
 #endif
 
 #include "forum/auth.h"
+#include "plugin/store.h"
 #include "util.h"
 
 namespace spark {
@@ -317,11 +318,13 @@ struct PluginHost::Loaded {
   std::vector<PluginAction> actions;
   // Empty for ABI 1 modules, which cannot contribute pages.
   std::vector<PluginPage> pages;
-  // Optional top bar entries and settings form.
+  // Optional top bar entries, settings form and global shortcuts.
   std::vector<PluginTopbarEntry> topbar;
+  std::vector<PluginShortcut> shortcuts;
   PluginSettingsSchema settings;
   bool hasViews = false;
   bool hasSettings = false;
+  bool hasShortcuts = false;
   std::mutex runMutex;
 };
 
@@ -567,6 +570,31 @@ int PluginHost::LoadFile(const std::string& path) {
     }
   }
 
+  // Global shortcuts: descriptors only; the user assigns keys.
+  if (PluginHas(api, &spark_plugin_api::shortcuts_json) &&
+      api->shortcuts_json != nullptr) {
+    const nlohmann::json entries = nlohmann::json::parse(
+        TakePluginString(api, api->shortcuts_json(instance)), nullptr, false);
+    if (entries.is_array()) {
+      for (const auto& entry_json : entries) {
+        if (!entry_json.is_object()) continue;
+        PluginShortcut shortcut;
+        shortcut.entryId = entry_json.value("id", std::string{});
+        if (shortcut.entryId.empty()) continue;
+        shortcut.id = "shortcut:" + plugin.id + ":" + shortcut.entryId;
+        shortcut.pluginId = plugin.id;
+        if (entry_json.contains("title")) {
+          shortcut.title = entry_json.at("title");
+        }
+        if (entry_json.contains("description")) {
+          shortcut.description = entry_json.at("description");
+        }
+        loaded->shortcuts.push_back(std::move(shortcut));
+      }
+    }
+    loaded->hasShortcuts = !loaded->shortcuts.empty();
+  }
+
   // Settings form the host can render. The values themselves live in the
   // plugin data directory and are reached through plugin_settings().
   if (PluginHas(api, &spark_plugin_api::settings_schema_json) &&
@@ -716,6 +744,81 @@ std::vector<PluginTopbarEntry> PluginHost::Topbar() const {
   return entries;
 }
 
+std::vector<PluginShortcut> PluginHost::Shortcuts() const {
+  std::vector<PluginShortcut> shortcuts;
+  for (const auto& plugin : loaded_) {
+    if (plugin->module == nullptr || !plugin->module->enabled) continue;
+    shortcuts.insert(shortcuts.end(), plugin->shortcuts.begin(),
+                     plugin->shortcuts.end());
+  }
+  return shortcuts;
+}
+
+bool PluginHost::RunShortcut(const std::string& shortcutId,
+                             const nlohmann::json& context,
+                             nlohmann::json& result,
+                             std::string& error) const {
+  // "shortcut:<plugin>:<entry>"; plugin ids cannot contain ':' (checked when
+  // the module is loaded), so the first two separators are unambiguous.
+  constexpr const char* kPrefix = "shortcut:";
+  if (shortcutId.rfind(kPrefix, 0) != 0) {
+    error = "unknown shortcut: " + shortcutId;
+    return false;
+  }
+  const std::string rest = shortcutId.substr(std::string(kPrefix).size());
+  const std::size_t colon = rest.find(':');
+  if (colon == std::string::npos) {
+    error = "unknown shortcut: " + shortcutId;
+    return false;
+  }
+  const std::string pluginId = rest.substr(0, colon);
+  const std::string entryId = rest.substr(colon + 1);
+
+  const Loaded* target = nullptr;
+  for (const auto& plugin : loaded_) {
+    if (plugin->info.id == pluginId) {
+      target = plugin.get();
+      break;
+    }
+  }
+  if (target == nullptr) {
+    error = "unknown plugin: " + pluginId;
+    return false;
+  }
+  if (target->module == nullptr || !target->module->enabled) {
+    error = pluginId + " is switched off in the settings";
+    return false;
+  }
+  if (!PluginHas(target->api, &spark_plugin_api::run_shortcut_json) ||
+      target->api->run_shortcut_json == nullptr) {
+    error = pluginId + " does not implement shortcuts";
+    return false;
+  }
+
+  const std::string contextText =
+      context.is_null() ? "{}" : context.dump();
+  std::lock_guard<std::mutex> lock(viewMutex_);
+  char* raw = target->api->run_shortcut_json(
+      target->instance, entryId.c_str(), contextText.c_str());
+  if (raw == nullptr) {
+    error = "extension returned no shortcut result";
+    return false;
+  }
+  const nlohmann::json parsed =
+      nlohmann::json::parse(TakePluginString(target->api, raw), nullptr,
+                            false);
+  if (parsed.is_discarded() || !parsed.is_object()) {
+    error = "extension returned invalid shortcut JSON";
+    return false;
+  }
+  result = parsed;
+  if (!parsed.value("ok", false)) {
+    error = parsed.value("message", std::string("shortcut failed"));
+    return false;
+  }
+  return true;
+}
+
 std::vector<PluginSettingsSchema> PluginHost::SettingSchemas() const {
   std::vector<PluginSettingsSchema> schemas;
   for (const auto& plugin : loaded_) {
@@ -731,66 +834,8 @@ PluginHost::Module* PluginHost::FindModule(const std::string& pluginId) const {
   return nullptr;
 }
 
-std::string PluginHost::SettingsPath(const std::string& pluginId) const {
-  return dataRoot_ + "/" + pluginId + "/settings.json";
-}
-
-nlohmann::json PluginHost::ReadSettings(const std::string& pluginId) const {
-  if (!SafePluginId(pluginId)) return nlohmann::json::object();
-  std::ifstream in(SettingsPath(pluginId), std::ios::binary);
-  if (!in) return nlohmann::json::object();
-  const nlohmann::json parsed =
-      nlohmann::json::parse(in, nullptr, false);
-  if (parsed.is_discarded() || !parsed.is_object()) {
-    return nlohmann::json::object();
-  }
-  return parsed;
-}
-
-bool PluginHost::WriteSettings(const std::string& pluginId,
-                               const nlohmann::json& values,
-                               std::string& error) const {
-  if (!SafePluginId(pluginId)) {
-    error = "invalid plugin id";
-    return false;
-  }
-  const std::filesystem::path directory =
-      std::filesystem::path(SettingsPath(pluginId)).parent_path();
-  std::error_code ec;
-  std::filesystem::create_directories(directory, ec);
-  if (ec) {
-    error = "cannot create " + directory.string() + ": " + ec.message();
-    return false;
-  }
-  // Write next to the target and rename, so a crash never leaves a truncated
-  // settings file behind.
-  const std::filesystem::path target = SettingsPath(pluginId);
-  const std::filesystem::path temporary =
-      target.string() + ".tmp";
-  {
-    std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      error = "cannot write " + temporary.string();
-      return false;
-    }
-    out << values.dump(2) << '\n';
-    if (!out) {
-      error = "cannot write " + temporary.string();
-      return false;
-    }
-  }
-  std::filesystem::rename(temporary, target, ec);
-  if (ec) {
-    std::filesystem::remove(temporary, ec);
-    error = "cannot replace " + target.string();
-    return false;
-  }
-  return true;
-}
-
 nlohmann::json PluginHost::Settings(const std::string& pluginId) const {
-  const nlohmann::json stored = ReadSettings(pluginId);
-  return {{"values", stored}};
+  return {{"values", plugin_store::Load(pluginId)}};
 }
 
 bool PluginHost::SaveSettings(const std::string& pluginId,
@@ -800,13 +845,7 @@ bool PluginHost::SaveSettings(const std::string& pluginId,
     error = "unknown plugin: " + pluginId;
     return false;
   }
-  if (!values.is_object()) {
-    error = "settings must be a JSON object";
-    return false;
-  }
-  nlohmann::json merged = ReadSettings(pluginId);
-  for (const auto& [key, value] : values.items()) merged[key] = value;
-  return WriteSettings(pluginId, merged, error);
+  return plugin_store::Save(pluginId, values, error);
 }
 
 std::vector<PluginNotification> PluginHost::DrainNotifications() {
@@ -843,7 +882,7 @@ nlohmann::json PluginHost::AuthStatus(const std::string& pluginId) const {
             {"user", std::move(user)}};
   }
   if (kind == "custom") {
-    const nlohmann::json values = ReadSettings(pluginId);
+    const nlohmann::json values = plugin_store::Load(pluginId);
     return {{"authenticated", values.value("token", std::string{}) != ""},
             {"service", "custom"}};
   }
@@ -1188,7 +1227,7 @@ std::string PluginHost::ForumRequest(const char* method, const char* path,
 std::string PluginHost::CustomRequest(const Module& module,
                                       const char* method, const char* path,
                                       const nlohmann::json& body) const {
-  const nlohmann::json values = ReadSettings(module.id);
+  const nlohmann::json values = plugin_store::Load(module.id);
   std::string baseUrl =
       values.value("server_url", module.server.value("url", std::string{}));
   if (baseUrl.empty()) {
@@ -1229,9 +1268,11 @@ char* PluginHost::SettingsThunk(void* userdata) {
   PluginHost* self = module->host;
   nlohmann::json settings = SanitizedSettings(*self->config_);
   settings["data_root"] = self->dataRoot_;
+  settings["config_dir"] = ConfigDir();
   settings["plugin"] = module->id;
+  settings["settings_db"] = plugin_store::DatabasePath();
   if (!module->id.empty()) {
-    settings["plugin_data"] = self->dataRoot_ + "/" + module->id;
+    settings["plugin_data"] = plugin_store::DataDir(module->id);
   }
   return Duplicate(settings.dump());
 }

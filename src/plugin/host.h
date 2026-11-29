@@ -89,6 +89,16 @@ struct PluginNotification {
   std::string message;
 };
 
+// A global shortcut declared by a module. The module never picks the key;
+// the user binds one in the settings, which lists "<plugin name> / <desc>".
+struct PluginShortcut {
+  std::string id;        // "shortcut:<plugin>:<entry>"
+  std::string pluginId;
+  std::string entryId;
+  nlohmann::json title;
+  nlohmann::json description;
+};
+
 // One installed module as seen by the extension manager: what it contributed,
 // which server it uses and whether the user switched it off. The module stays
 // loaded while disabled, so the manager can still show its settings and
@@ -142,6 +152,15 @@ class PluginHost {
   // by `order`. Frontends merge them with their own entries; saved user
   // preferences still decide visibility and position.
   std::vector<PluginTopbarEntry> Topbar() const;
+
+  // Global shortcuts from every enabled module.
+  std::vector<PluginShortcut> Shortcuts() const;
+  // Runs a shortcut id ("shortcut:<plugin>:<entry>"). `context` carries
+  // {"page":..,"item":..} for page-scoped shortcuts and is empty for global
+  // ones. Returns false on a module error; `result` still holds the payload.
+  bool RunShortcut(const std::string& shortcutId,
+                   const nlohmann::json& context, nlohmann::json& result,
+                   std::string& error) const;
 
   // Settings forms a module asked the host to render. Frontends show one
   // section per schema and persist through SaveSettings().
@@ -229,11 +248,6 @@ class PluginHost {
   std::string CustomRequest(const Module& module, const char* method,
                             const char* path,
                             const nlohmann::json& body) const;
-
-  std::string SettingsPath(const std::string& pluginId) const;
-  nlohmann::json ReadSettings(const std::string& pluginId) const;
-  bool WriteSettings(const std::string& pluginId,
-                     const nlohmann::json& values, std::string& error) const;
 
   ApiClient* api_ = nullptr;
   Config* config_ = nullptr;

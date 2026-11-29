@@ -18,13 +18,16 @@ Spark ORG 客户端，包含终端前端 `spark-tui`（基于
   - 论坛：主题列表 / 详情、回复、发新帖（`sparkapp-extension-forum`）
 - 管理动作（`sparkapp-plugin-news` / `sparkapp-plugin-forum`）：
   置顶、新闻编辑 / 删除 / 历史回滚、论坛管理；需要 `news.edit` 或论坛权限
-- 扩展管理器：启停已安装模块，写入 `[plugins] disabled`
+- 扩展管理器：启停已安装模块，写入 `[plugins] disabled`；`e` 编辑配置，
+  `c` / `b` / `i` 清空 / 备份 / 导入数据
+- 全局快捷键：扩展声明用途，用户在设置里绑定 Ctrl+字母或 F1–F12
+- 扩展配置工具 `spark-extcfg`（随 `sparkapp-core` 安装）
 - 界面语言：跟随系统 / 中文 / English（设置页持久化；`l` 临时切换不保存）
 - TOML 配置文件；可从旧版 `config.json` 自动迁移
 - 服务源管理：自动从 `services.json` 同步主服务器 / 状态服务器 / 论坛服务器
   地址，支持手动覆盖（`s` 打开设置页）
 - Spark ORG 设备码登录 + 独立的 Flarum 论坛账号登录（用户名 / 密码只用于换取令牌）
-- 令牌保存在 `~/.config/spark-tui/config.toml`（权限 `0600`）
+- 令牌保存在 `~/.config/spark-tui/main.toml`（权限 `0600`）
 - 扩展页面里的链接用系统浏览器打开（`xdg-open`）
 - CPack 生成 `.deb` 包
 
@@ -93,10 +96,10 @@ SPARK_TUI_NO_SYNC=1 \
 
 ## 配置
 
-默认配置文件：`~/.config/spark-tui/config.toml`（可用 `--config` 或
+默认配置文件：`~/.config/spark-tui/main.toml`（可用 `--config` 或
 `SPARK_TUI_CONFIG` 覆盖）。
 
-Windows 下使用 `%APPDATA%\spark-tui\config.toml`；外部编辑器默认
+Windows 下使用 `%APPDATA%\spark-tui\main.toml`；外部编辑器默认
 `notepad`，可用 `EDITOR` / `VISUAL` 覆盖。导入 PGP 公钥需要 `gpg`
 在 `PATH` 中。
 
@@ -140,7 +143,17 @@ display_name = 'Jianyin Li'
 # 扩展管理器里停用的模块；重新启用时从这里删除。
 [plugins]
 disabled = ['manage-forum']
+
+# 全局扩展快捷键（设置 → 快捷键 里绑定）。
+[[shortcuts.bindings]]
+id = 'shortcut:forum:new-topic'
+key = 'ctrl-n'
 ```
+
+扩展配置不在这个文件里：`~/.config/spark-tui/extensions.db` 保存所有扩展
+的设置，`spark-extcfg edit <id>` 可以导出为 TOML 用系统编辑器修改；扩展
+数据在 `~/.local/share/spark-client/plugin-data/<id>/`，只能清空 / 备份 /
+导入，不能直接编辑。
 
 ### 服务源与地址优先级
 
@@ -198,7 +211,7 @@ disabled = ['manage-forum']
 `[ui] language`。`l` 只临时切换当前运行的语言，不会写入配置。
 
 旧版的 `~/.config/spark-tui/config.json` 会在首次启动时自动迁移为
-`config.toml`（`baseUrl` 变成 `instance.main`）。
+`main.toml`（`baseUrl` 变成 `instance.main`）。
 
 令牌只保存在本机，文件权限为 `0600`。登出（`O`）会调用
 `POST /api/v2/me/tokens/{id}/revoke` 并删除本地令牌。
@@ -224,6 +237,7 @@ disabled = ['manage-forum']
 | `spark-client` | `sparkapp-core` | 检测会话，`exec` 到 `spark-gtk` 或 `spark-tui` |
 | `spark-tui` | `sparkapp-tui` | 只运行终端界面，不做任何 GUI 判断 |
 | `spark-gtk` | `sparkapp-gtk` | 只运行 GTK 界面，不做任何终端判断 |
+| `spark-extcfg` | `sparkapp-core` | 扩展配置（TOML + 系统编辑器）与数据（清空 / 备份 / 导入） |
 
 `spark-client` 的判定顺序与 `--ui` / `SPARK_UI` 一致：
 

@@ -63,6 +63,9 @@ class Page {
   // Called when the page becomes visible. Implementations load data here at
   // most once and then keep it cached.
   virtual void OnShown() {}
+  // Opens a specific item (a global shortcut may point at one). Pages that
+  // have no items ignore it.
+  virtual void OpenItemId(const std::string& id) { (void)id; }
   // Explicit user refresh; always reloads.
   virtual void Refresh() { OnShown(); }
 };

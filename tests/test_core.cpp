@@ -7,6 +7,7 @@
 
 #include "api/models.h"
 #include "config.h"
+#include "shortcut.h"
 #include "service_source.h"
 #include "ui/render_detail.h"
 #include "util.h"
@@ -255,6 +256,8 @@ int main() {
                   {"page:news", true, true},
                   {"plugin:manage-news:save-news", false, true}};
     cfg.pluginsDisabled = {"manage-forum", "forum"};
+    cfg.shortcuts = {{"shortcut:forum:new-topic", "ctrl-n"},
+                     {"shortcut:home:refresh", "f5"}};
     cfg.forum.token = "flarum_test";
     cfg.forum.userId = "2";
     cfg.forum.username = "hoewllo";
@@ -302,6 +305,10 @@ int main() {
     CHECK(loaded.pluginsDisabled.size() == 2);
     CHECK(loaded.pluginsDisabled[0] == "manage-forum");
     CHECK(loaded.pluginsDisabled[1] == "forum");
+    CHECK(loaded.shortcuts.size() == 2);
+    CHECK(loaded.shortcuts[0].id == "shortcut:forum:new-topic");
+    CHECK(loaded.shortcuts[0].key == "ctrl-n");
+    CHECK(loaded.shortcuts[1].key == "f5");
     CHECK(text.find("[plugins]") != std::string::npos);
     CHECK(loaded.forum.token == "flarum_test");
     CHECK(loaded.forum.userId == "2");
@@ -515,6 +522,19 @@ int main() {
     std::fprintf(stderr, "%d test(s) failed\n", g_failures);
     return EXIT_FAILURE;
   }
+  CHECK(spark::NormalizeShortcutKey("Ctrl+N") == "ctrl-n");
+  CHECK(spark::NormalizeShortcutKey("ctrl+n") == "ctrl-n");
+  CHECK(spark::NormalizeShortcutKey("F12") == "f12");
+  CHECK(spark::NormalizeShortcutKey("ctrl-1") == std::nullopt);
+  CHECK(spark::NormalizeShortcutKey("f13") == std::nullopt);
+  CHECK(spark::NormalizeShortcutKey("") == std::nullopt);
+  {
+    const std::vector<spark::ShortcutBinding> bindings = {
+        {"shortcut:a:x", "ctrl-n"}};
+    CHECK(spark::ShortcutKeyTaken(bindings, "ctrl-n", "shortcut:b:y"));
+    CHECK(!spark::ShortcutKeyTaken(bindings, "ctrl-n", "shortcut:a:x"));
+  }
+
   std::printf("all tests passed\n");
   return EXIT_SUCCESS;
 }

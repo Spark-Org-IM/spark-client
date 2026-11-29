@@ -1,6 +1,7 @@
 #include "gtk/application.h"
 
 #include <gdk/gdk.h>
+#include <gdk/gdkkeysyms.h>
 
 #include <algorithm>
 #include <string>
@@ -12,6 +13,7 @@
 #include "gtk/pages/plugins_page.h"
 #include "gtk/widgets.h"
 #include "i18n.h"
+#include "shortcut.h"
 #include "util.h"
 
 namespace spark::gtk {
@@ -163,6 +165,10 @@ void Application::BuildWindow() {
   AddCss();
 
   window_ = adw_application_window_new(GTK_APPLICATION(app_));
+  GtkEventController* keys = gtk_event_controller_key_new();
+  g_signal_connect(keys, "key-pressed",
+                   G_CALLBACK(&Application::OnWindowKey), this);
+  gtk_widget_add_controller(window_, keys);
   gtk_window_set_title(GTK_WINDOW(window_), "Spark ORG");
   gtk_window_set_default_size(GTK_WINDOW(window_), 1100, 760);
 
@@ -889,6 +895,52 @@ void Application::ShowSettings() {
   adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
                            ADW_PREFERENCES_GROUP(extensions));
 
+  // Global shortcuts: the module only declares what it does; the key is
+  // typed here and validated by core.
+  const std::vector<PluginShortcut> shortcuts = plugins_.Shortcuts();
+  if (!shortcuts.empty()) {
+    GtkWidget* shortcut_group = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(shortcut_group),
+                                    T(ctx, "快捷键", "Shortcuts").c_str());
+    adw_preferences_group_set_description(
+        ADW_PREFERENCES_GROUP(shortcut_group),
+        T(ctx,
+          "Ctrl+字母 或 F1–F12；清空输入框可取消绑定。",
+          "Ctrl+letter or F1-F12; clear the field to remove the binding.")
+            .c_str());
+    for (const PluginShortcut& shortcut : shortcuts) {
+      std::string pluginName = shortcut.pluginId;
+      for (const PluginInfo& info : plugins_.Plugins()) {
+        if (info.id == shortcut.pluginId) {
+          pluginName = info.name.empty() ? info.id : info.name;
+          break;
+        }
+      }
+      std::string title = LocalizedPluginLabel(shortcut.title, ctx.lang);
+      if (title.empty()) title = shortcut.entryId;
+      std::string description =
+          LocalizedPluginLabel(shortcut.description, ctx.lang);
+
+      GtkWidget* row = adw_entry_row_new();
+      const std::string label =
+          pluginName + " / " + (description.empty() ? title : description);
+      adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), label.c_str());
+      for (const ShortcutBinding& binding : config_.shortcuts) {
+        if (binding.id == shortcut.id) {
+          gtk_editable_set_text(GTK_EDITABLE(row), binding.key.c_str());
+          break;
+        }
+      }
+      g_object_set_data_full(G_OBJECT(row), "shortcut-id",
+                             g_strdup(shortcut.id.c_str()), g_free);
+      g_signal_connect(row, "apply",
+                       G_CALLBACK(&Application::OnShortcutKeyApplied), this);
+      adw_preferences_group_add(ADW_PREFERENCES_GROUP(shortcut_group), row);
+    }
+    adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
+                             ADW_PREFERENCES_GROUP(shortcut_group));
+  }
+
   GtkWidget* accounts = adw_preferences_group_new();
   adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(accounts),
                                   T(ctx, "账号", "Accounts").c_str());
@@ -1195,6 +1247,111 @@ void Application::OnRawToggled(GObject* object, GParamSpec*, gpointer data) {
   auto* self = static_cast<Application*>(data);
   self->config_.showRawDetails = adw_switch_row_get_active(ADW_SWITCH_ROW(object));
   self->config_.Save();
+}
+
+namespace {
+
+// Maps a GTK key event to the canonical shortcut form used by core.
+std::string ShortcutKeyFromGtk(guint keyval, GdkModifierType state) {
+  if ((state & GDK_CONTROL_MASK) != 0) {
+    const guint lower = gdk_keyval_to_lower(keyval);
+    if (lower >= GDK_KEY_a && lower <= GDK_KEY_z) {
+      return "ctrl-" + std::string(1, static_cast<char>('a' + lower - GDK_KEY_a));
+    }
+  }
+  if (keyval >= GDK_KEY_F1 && keyval <= GDK_KEY_F12) {
+    return "f" + std::to_string(keyval - GDK_KEY_F1 + 1);
+  }
+  return {};
+}
+
+}  // namespace
+
+void Application::OnShortcutKeyApplied(GtkEditable* editable, gpointer data) {
+  auto* self = static_cast<Application*>(data);
+  GtkWidget* row = GTK_WIDGET(editable);
+  const char* id =
+      static_cast<const char*>(g_object_get_data(G_OBJECT(row), "shortcut-id"));
+  if (id == nullptr) return;
+  const char* text = gtk_editable_get_text(editable);
+  const std::string value = Trim(text == nullptr ? "" : text);
+  if (value.empty()) {
+    self->config_.shortcuts.erase(
+        std::remove_if(self->config_.shortcuts.begin(),
+                       self->config_.shortcuts.end(),
+                       [&](const ShortcutBinding& binding) {
+                         return binding.id == id;
+                       }),
+        self->config_.shortcuts.end());
+    self->config_.Save();
+    self->Toast(Tr("已清除绑定", "Binding cleared",
+                   UiLanguage(self->config_)));
+    return;
+  }
+  const auto normalized = NormalizeShortcutKey(value);
+  if (!normalized) {
+    self->Toast(Tr("只支持 Ctrl+字母 或 F1–F12",
+                   "Only Ctrl+letter or F1-F12", UiLanguage(self->config_)));
+    return;
+  }
+  if (ShortcutKeyTaken(self->config_.shortcuts, *normalized, id)) {
+    self->Toast(Tr("这个按键已被占用", "That key is already bound",
+                   UiLanguage(self->config_)));
+    return;
+  }
+  bool replaced = false;
+  for (ShortcutBinding& binding : self->config_.shortcuts) {
+    if (binding.id != id) continue;
+    binding.key = *normalized;
+    replaced = true;
+    break;
+  }
+  if (!replaced) {
+    self->config_.shortcuts.push_back(ShortcutBinding{id, *normalized});
+  }
+  self->config_.Save();
+  self->Toast(Tr("已绑定: ", "Bound: ", UiLanguage(self->config_)) +
+              *normalized);
+}
+
+gboolean Application::OnWindowKey(GtkEventControllerKey*, guint keyval,
+                                  guint, GdkModifierType state,
+                                  gpointer data) {
+  auto* self = static_cast<Application*>(data);
+  const std::string key = ShortcutKeyFromGtk(keyval, state);
+  if (key.empty()) return FALSE;
+  for (const ShortcutBinding& binding : self->config_.shortcuts) {
+    if (binding.key != key) continue;
+    self->RunGlobalShortcut(binding.id);
+    return TRUE;
+  }
+  return FALSE;
+}
+
+void Application::RunGlobalShortcut(const std::string& shortcutId) {
+  worker_->Submit([this, shortcutId] {
+    nlohmann::json result;
+    std::string error;
+    const bool ok = plugins_.RunShortcut(shortcutId, nlohmann::json::object(),
+                                         result, error);
+    PostToMainThread([this, ok, result, error] {
+      if (!ok) {
+        Toast(error);
+        return;
+      }
+      const std::string message = result.value("message", std::string{});
+      if (!message.empty()) Toast(message);
+      const std::string page = result.value("page", std::string{});
+      if (page.empty()) return;
+      const std::string item = result.value("item", std::string{});
+      for (const auto& entry : pages_) {
+        if (entry->Id() != page) continue;
+        if (!item.empty()) entry->OpenItemId(item);
+        ShowPage(page);
+        break;
+      }
+    });
+  });
 }
 
 void Application::OnExtensionToggled(GObject* object, GParamSpec*,

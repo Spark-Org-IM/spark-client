@@ -61,3 +61,16 @@
 - 顶栏 / 侧栏框架、扩展管理器；
 - 服务源同步、配置、令牌、HTTP 传输、插件宿主；
 - 论坛登录（`src/forum/auth.*`，令牌不能跨 ABI）。
+
+## 进度
+
+- [x] `open_external`、`import_pgp`、`input` 视图节点
+- [x] `plugins/platform`：列表 / 详情 / 外链
+- [x] `plugins/contact`：列表 / 详情 / PGP 导入
+- [x] `plugins/news`：列表 / 详情 / HTML 转纯文本（编辑仍在 `manage-news`）
+- [x] `plugins/search`：关键词输入 / 跨类别结果 / 详情复用
+- [x] `plugins/home`：站点名 / 置顶 / 最新新闻
+- [ ] 删除 TUI / GTK 的内置内容页，只保留扩展入口（下一步）
+
+扩展全部在 `spark-client-plugins`，客户端不内置任何页面代码；内置页暂时保留
+作为未安装扩展时的回退，删除前先确认扩展包随安装一起装上。

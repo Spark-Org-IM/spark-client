@@ -221,6 +221,7 @@ int main() {
   {
     const TempDir tmp;
     setenv("XDG_CONFIG_HOME", tmp.path.c_str(), 1);
+    setenv("XDG_DATA_HOME", tmp.path.c_str(), 1);
     std::string error;
     if (!spark::plugin_store::Save(
             "demo", {{"page_size", 30}, {"server", "https://example.org"}},

@@ -1,3 +1,21 @@
+spark-client (0.6.2) trixie; urgency=medium
+
+  * Configuration directory renamed from spark-tui to spark-client
+    (~/.config/spark-client, %APPDATA%\spark-client). Old spark-tui configs
+    are not migrated; move the directory manually to keep settings.
+  * Move extensions.db out of the config root: settings now live in
+    <data dir>/spark-client/extensions.db, so ~/.config/spark-client only
+    contains main.toml.
+  * Drop the config.json / config.toml migration code and tests.
+  * Target the trixie codename in debian/changelog, as the Debian
+    Developer's Reference 5.5 requires for suites other than unstable /
+    experimental. The .changes Distribution now matches the repository, so
+    reprepro accepts it without --ignore=wrongdistribution.
+  * packaging/sync-version.sh writes the same distribution for future
+    releases.
+
+ -- Spark ORG <dev@spark.org>  Sat, 29 Nov 2026 13:05:00 +0000
+
 spark-client (0.6.1) unstable; urgency=medium
 
   * Extension settings form: the TUI (Extensions, Enter) and GTK (Settings

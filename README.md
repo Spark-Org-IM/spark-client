@@ -24,11 +24,11 @@ Spark ORG 客户端，包含终端前端 `spark-tui`（基于
 - 全局快捷键：扩展声明用途，用户在设置里绑定 Ctrl+字母或 F1–F12
 - 扩展配置工具 `spark-extcfg`（随 `sparkapp-core` 安装）
 - 界面语言：跟随系统 / 中文 / English（设置页持久化；`l` 临时切换不保存）
-- TOML 配置文件；可从旧版 `config.json` 自动迁移
+- TOML 配置（`~/.config/spark-client/main.toml`）
 - 服务源管理：自动从 `services.json` 同步主服务器 / 状态服务器 / 论坛服务器
   地址，支持手动覆盖（`s` 打开设置页）
 - Spark ORG 设备码登录 + 独立的 Flarum 论坛账号登录（用户名 / 密码只用于换取令牌）
-- 令牌保存在 `~/.config/spark-tui/main.toml`（权限 `0600`）
+- 令牌保存在 `~/.config/spark-client/main.toml`（权限 `0600`）
 - 扩展页面里的链接用系统浏览器打开（`xdg-open`）
 - CPack 生成 `.deb` 包
 
@@ -97,10 +97,10 @@ SPARK_TUI_NO_SYNC=1 \
 
 ## 配置
 
-默认配置文件：`~/.config/spark-tui/main.toml`（可用 `--config` 或
+默认配置文件：`~/.config/spark-client/main.toml`（可用 `--config` 或
 `SPARK_TUI_CONFIG` 覆盖）。
 
-Windows 下使用 `%APPDATA%\spark-tui\main.toml`；外部编辑器默认
+Windows 下使用 `%APPDATA%\spark-client\main.toml`；外部编辑器默认
 `notepad`，可用 `EDITOR` / `VISUAL` 覆盖。导入 PGP 公钥需要 `gpg`
 在 `PATH` 中。
 
@@ -151,7 +151,7 @@ id = 'shortcut:forum:new-topic'
 key = 'ctrl-n'
 ```
 
-扩展配置不在这个文件里：`~/.config/spark-tui/extensions.db` 保存所有扩展
+扩展配置不在这个文件里：`~/.local/share/spark-client/extensions.db` 保存所有扩展
 的设置，`spark-extcfg edit <id>` 可以导出为 TOML 用系统编辑器修改；扩展
 数据在 `~/.local/share/spark-client/plugin-data/<id>/`，只能清空 / 备份 /
 导入，不能直接编辑。
@@ -218,8 +218,14 @@ key = 'ctrl-n'
 - 「通知」：最近 100 条扩展通知，`↑` `↓` 滚动，`c` 清空；
 - 「快捷键」：为扩展声明动作绑定 Ctrl+字母或 F1–F12。
 
-旧版的 `~/.config/spark-tui/config.json` 会在首次启动时自动迁移为
-`main.toml`（`baseUrl` 变成 `instance.main`）。
+0.6.2 起配置目录从 `~/.config/spark-tui` 改为 `~/.config/spark-client`，
+旧目录不会自动迁移。需要保留设置时手动移动：
+
+```sh
+mv ~/.config/spark-tui ~/.config/spark-client
+```
+
+Windows 下把 `%APPDATA%\spark-tui` 改名为 `%APPDATA%\spark-client`。
 
 令牌只保存在本机，文件权限为 `0600`。登出（`O`）会调用
 `POST /api/v2/me/tokens/{id}/revoke` 并删除本地令牌。

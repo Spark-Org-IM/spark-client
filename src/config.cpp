@@ -10,7 +10,6 @@
 #include <string_view>
 #include <utility>
 
-#include <nlohmann/json.hpp>
 #include <toml++/toml.hpp>
 
 #include "util.h"
@@ -40,74 +39,6 @@ bool ReadBool(const toml::table& table, std::string_view key, bool fallback) {
   return fallback;
 }
 
-std::string JsonString(const nlohmann::json& object, const char* key) {
-  if (!object.contains(key) || !object.at(key).is_string()) return {};
-  return object.at(key).get<std::string>();
-}
-
-std::vector<std::string> JsonStringArray(const nlohmann::json& object,
-                                         const char* key) {
-  std::vector<std::string> values;
-  if (!object.contains(key) || !object.at(key).is_array()) return values;
-  for (const auto& item : object.at(key)) {
-    if (item.is_string()) values.push_back(item.get<std::string>());
-  }
-  return values;
-}
-
-std::string JsonId(const nlohmann::json& object, const char* key) {
-  if (!object.contains(key)) return {};
-  const auto& value = object.at(key);
-  if (value.is_string()) return value.get<std::string>();
-  if (value.is_number_integer()) return std::to_string(value.get<long long>());
-  if (value.is_number_unsigned()) {
-    return std::to_string(value.get<unsigned long long>());
-  }
-  return {};
-}
-
-// Old pre-TOML config: ~/.config/spark-tui/config.json.
-Config LoadLegacyJson(const std::string& path) {
-  Config cfg;
-
-  std::ifstream in(path);
-  if (!in) return cfg;
-
-  nlohmann::json json;
-  try {
-    in >> json;
-  } catch (const std::exception&) {
-    return cfg;
-  }
-  if (!json.is_object()) return cfg;
-
-  if (const auto base = NormalizeUrl(JsonString(json, "baseUrl"))) {
-    cfg.instance.mainOverride = *base;
-  }
-  cfg.language = JsonString(json, "language");
-  if (json.contains("insecure") && json.at("insecure").is_boolean()) {
-    cfg.insecure = json.at("insecure").get<bool>();
-  }
-  if (json.contains("token") && json.at("token").is_object()) {
-    const auto& token = json.at("token");
-    cfg.token.plaintext = JsonString(token, "plaintext");
-    cfg.token.id = JsonId(token, "id");
-    cfg.token.label = JsonString(token, "label");
-    cfg.token.username = JsonString(token, "username");
-    cfg.token.scopes = JsonStringArray(token, "scopes");
-  }
-  return cfg;
-}
-
-std::string LegacyJsonPath(const std::string& path) {
-  constexpr std::string_view kToml = ".toml";
-  if (path.size() <= kToml.size() ||
-      path.compare(path.size() - kToml.size(), kToml.size(), kToml) != 0) {
-    return {};
-  }
-  return path.substr(0, path.size() - kToml.size()) + ".json";
-}
-
 }  // namespace
 
 std::string InstanceConfig::EffectiveMain() const {
@@ -133,31 +64,11 @@ Config Config::Load(const std::string& path) {
   cfg.configPath = path;
 
   std::error_code ec;
-  std::string loadPath = path;
-  if (!std::filesystem::exists(loadPath, ec)) {
-    // 0.6.0 renamed config.toml to main.toml. Keep an existing installation
-    // working: load the old file once, then save to the new path.
-    const std::filesystem::path current(path);
-    if (current.filename() == "main.toml") {
-      const std::filesystem::path previous =
-          current.parent_path() / "config.toml";
-      if (std::filesystem::exists(previous, ec)) {
-        loadPath = previous.string();
-      }
-    }
-    if (loadPath == path) {
-      const std::string legacy = LegacyJsonPath(path);
-      if (!legacy.empty() && std::filesystem::exists(legacy, ec)) {
-        cfg = LoadLegacyJson(legacy);
-        cfg.configPath = path;
-      }
-      return cfg;
-    }
-  }
+  if (!std::filesystem::exists(path, ec)) return cfg;
 
   toml::table root;
   try {
-    root = toml::parse_file(loadPath);
+    root = toml::parse_file(path);
   } catch (const std::exception&) {
     return cfg;
   }
@@ -370,7 +281,7 @@ bool Config::Save() const {
   }
 
   std::ostringstream text;
-  text << "# spark-tui configuration\n"
+  text << "# spark-client configuration\n"
        << "#\n"
        << "# [instance] sync_url is the services.json source. `main` / `status`\n"
        << "# / `forum` are manual overrides; omit them to follow the sync source.\n"

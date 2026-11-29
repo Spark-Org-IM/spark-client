@@ -33,8 +33,10 @@ fi
 
 if [ "$current_version" != "$version" ]; then
   tmp="$(mktemp)"
+  # Debian Developer's Reference 5.5: target the suite codename. Only
+  # unstable / experimental use the suite name instead.
   cat >"$tmp" <<CHANGELOG
-${source_name} (${version}) unstable; urgency=medium
+${source_name} (${version}) trixie; urgency=medium
 
   * Release ${version}.
 

@@ -156,8 +156,8 @@ host.AuthLogout();
 ```
 
 - `none`：不需要网络，`request("@self", ...)` 返回 `no_service`；
-- `host`：复用用户已配置的服务器（`api` / `status` / `forum`），地址、
-  证书校验和令牌都由宿主负责；
+- `host`：复用用户已配置的服务器（`api` / `forum`），地址、证书校验和
+  令牌都由宿主负责；
 - `custom`：扩展自带的服务器。默认地址来自描述符，用户可以改
   `server_url`；设置里的 `token` 会作为 `Bearer` 发出去。
 

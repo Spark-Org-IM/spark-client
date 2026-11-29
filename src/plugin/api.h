@@ -186,7 +186,7 @@ typedef struct spark_plugin_api {
   // Which backend the module talks to. Exactly one of these descriptors:
   //   {"kind":"none"}                        no server at all
   //   {"kind":"host","service":"forum"}      reuse a configured server type
-  //                                          ("api", "status", "forum")
+  //                                          ("api" or "forum")
   //   {"kind":"custom","title":{...},
   //    "url":"https://...","auth":"bearer"}  an extension-defined server
   // The host resolves `request("@self", ...)` through this descriptor. A

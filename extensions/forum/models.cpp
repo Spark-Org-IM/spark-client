@@ -5,9 +5,9 @@
 #include <string>
 #include <vector>
 
-#include "util.h"
+#include "forum/text.h"
 
-namespace spark {
+namespace spark::forum_ext {
 namespace {
 
 using Included = std::map<std::string, const nlohmann::json*>;
@@ -324,4 +324,4 @@ std::string FormatForumDate(const std::string& iso) {
   return value;
 }
 
-}  // namespace spark
+}  // namespace spark::forum_ext

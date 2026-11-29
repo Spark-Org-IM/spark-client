@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -24,10 +25,28 @@ class Host {
                 body);
   }
 
+  // Deprecated since ABI 2; prefer Request("forum", ...).
   std::string ForumRequest(const std::string& method, const std::string& path,
                            const std::string& body = {}) const {
     return Call(api_ == nullptr ? nullptr : api_->forum_request, method, path,
                 body);
+  }
+
+  // ABI 2: proxied request to a named service ("api" or "forum"). On an ABI 1
+  // host this falls back to the legacy callbacks for the two known services.
+  std::string Request(const std::string& service, const std::string& method,
+                      const std::string& path,
+                      const std::string& body = {}) const {
+    if (api_ == nullptr) return {};
+    if (HasField(&spark_host_api::request) && api_->request != nullptr) {
+      char* raw = api_->request(api_->userdata, service.c_str(),
+                                method.c_str(), path.c_str(),
+                                body.empty() ? nullptr : body.c_str());
+      return Take(raw);
+    }
+    if (service == "forum") return ForumRequest(method, path, body);
+    if (service == "api") return ApiRequest(method, path, body);
+    return {};
   }
 
   std::string Settings() const {
@@ -42,6 +61,20 @@ class Host {
 
  private:
   using RequestFn = char* (*)(void*, const char*, const char*, const char*);
+
+  // True when the host table is large enough to contain `field`, i.e. when
+  // the host actually implements that ABI revision. Modules compiled against
+  // ABI 2 may still be loaded by an ABI 1 host, so every new callback is
+  // probed instead of assumed.
+  template <typename Field>
+  bool HasField(Field spark_host_api::*field) const {
+    if (api_ == nullptr) return false;
+    [[maybe_unused]] static const spark_host_api kProbe{};
+    const std::size_t offset = static_cast<std::size_t>(
+        reinterpret_cast<const char*>(&(kProbe.*field)) -
+        reinterpret_cast<const char*>(&kProbe));
+    return api_->struct_size >= offset + sizeof(Field);
+  }
 
   std::string Call(RequestFn fn, const std::string& method,
                    const std::string& path, const std::string& body) const {
@@ -108,6 +141,22 @@ class Plugin {
   virtual std::string RunJson(const std::string& action,
                               const std::string& input) = 0;
 
+  // ABI 2. An extension that contributes pages returns descriptors from
+  // PagesJson() and renders them in ViewJson(); `params` is the JSON the
+  // frontend passed to the host. SubmitJson() receives a form document plus
+  // its {"values":{...}} and answers with {"ok":bool,"message":..,"view":..}.
+  // The defaults describe an action-only plugin, which is what ABI 1 plugins
+  // already were.
+  virtual std::string PagesJson() const { return "[]"; }
+  virtual std::string ViewJson(const std::string& params) const {
+    (void)params;
+    return "{\"type\":\"error\",\"message\":\"this plugin has no pages\"}";
+  }
+  virtual std::string SubmitJson(const std::string& form) const {
+    (void)form;
+    return "{\"ok\":false,\"message\":\"this plugin accepts no forms\"}";
+  }
+
   // The host reads metadata through this instead of calling virtual methods
   // across the module boundary.
   std::string InfoJson() const {
@@ -152,16 +201,31 @@ class Plugin {
     return SparkPluginDup(reinterpret_cast<Class*>(plugin)->RunJson(         \
         action == nullptr ? "" : action, input == nullptr ? "{}" : input));  \
   }                                                                          \
+  char* SparkPluginPages(spark_plugin* plugin) {                             \
+    return SparkPluginDup(reinterpret_cast<Class*>(plugin)->PagesJson());    \
+  }                                                                          \
+  char* SparkPluginView(spark_plugin* plugin, const char* params) {          \
+    return SparkPluginDup(reinterpret_cast<Class*>(plugin)->ViewJson(        \
+        params == nullptr ? "{}" : params));                                 \
+  }                                                                          \
+  char* SparkPluginSubmit(spark_plugin* plugin, const char* form) {          \
+    return SparkPluginDup(reinterpret_cast<Class*>(plugin)->SubmitJson(      \
+        form == nullptr ? "{}" : form));                                     \
+  }                                                                          \
   void SparkPluginFree(char* value) { std::free(value); }                    \
   const spark_plugin_api SparkPluginApi = {                                  \
       sizeof(spark_plugin_api), SPARK_PLUGIN_ABI_VERSION,                    \
       &SparkPluginCreate, &SparkPluginDestroy, &SparkPluginInfo,             \
-      &SparkPluginActions, &SparkPluginRun, &SparkPluginFree};               \
+      &SparkPluginActions, &SparkPluginRun, &SparkPluginFree,                \
+      &SparkPluginPages, &SparkPluginView, &SparkPluginSubmit};              \
   }                                                                          \
   extern "C" {                                                               \
   SPARK_PLUGIN_ENTRY const spark_plugin_api* spark_plugin_entry(             \
       uint32_t host_abi) {                                                   \
-    if (host_abi != SPARK_PLUGIN_ABI_VERSION) return nullptr;                \
+    if (host_abi < SPARK_PLUGIN_ABI_MIN_VERSION ||                           \
+        host_abi > SPARK_PLUGIN_ABI_VERSION) {                               \
+      return nullptr;                                                        \
+    }                                                                        \
     return &SparkPluginApi;                                                  \
   }                                                                          \
   }

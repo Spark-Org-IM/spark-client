@@ -1,12 +1,16 @@
 #include "plugin/host.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+#include <regex>
 #include <utility>
+
+#include <httplib.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -61,6 +65,33 @@ std::string TakePluginString(const spark_plugin_api* api, char* value) {
 
 std::string PluginDataRoot() {
   return DataHome() + "/spark-client/plugin-data";
+}
+
+// Smallest usable plugin table: everything up to and including the ABI 1
+// free_string callback. Anything shorter cannot be called safely.
+constexpr std::size_t kPluginApiMinSize =
+    offsetof(spark_plugin_api, free_string) + sizeof(char*);
+
+// A module may be newer than the host, but never older than the oldest
+// supported revision.
+bool PluginApiUsable(const spark_plugin_api* api) {
+  if (api == nullptr) return false;
+  if (api->abi_version < SPARK_PLUGIN_ABI_MIN_VERSION ||
+      api->abi_version > SPARK_PLUGIN_ABI_VERSION) {
+    return false;
+  }
+  if (api->struct_size < kPluginApiMinSize) return false;
+  if (api->create == nullptr || api->destroy == nullptr) return false;
+  return api->info_json != nullptr && api->actions_json != nullptr &&
+         api->run_json != nullptr;
+}
+
+// True when the module covers every ABI 2 field, i.e. it can contribute
+// pages and handle form submissions.
+bool PluginApiHasViews(const spark_plugin_api* api) {
+  return api != nullptr && api->struct_size >= sizeof(spark_plugin_api) &&
+         api->pages_json != nullptr && api->view_json != nullptr &&
+         api->submit_json != nullptr;
 }
 
 bool HasPluginExtension(const std::string& name) {
@@ -134,17 +165,20 @@ struct PluginHost::Loaded {
   spark_plugin* instance = nullptr;
   PluginInfo info;
   std::vector<PluginAction> actions;
+  // Empty for ABI 1 modules, which cannot contribute pages.
+  std::vector<PluginPage> pages;
+  bool hasViews = false;
   std::mutex runMutex;
 };
 
-PluginHost::PluginHost(ApiClient* api, ForumClient* forum,
-                       const Config* config)
-    : api_(api), forum_(forum), config_(config), dataRoot_(PluginDataRoot()) {
+PluginHost::PluginHost(ApiClient* api, const Config* config)
+    : api_(api), config_(config), dataRoot_(PluginDataRoot()) {
   hostApi_.struct_size = sizeof(spark_host_api);
   hostApi_.abi_version = SPARK_PLUGIN_ABI_VERSION;
   hostApi_.userdata = this;
   hostApi_.api_request = &PluginHost::ApiRequestThunk;
   hostApi_.forum_request = &PluginHost::ForumRequestThunk;
+  hostApi_.request = &PluginHost::RequestThunk;
   hostApi_.settings_json = &PluginHost::SettingsThunk;
   hostApi_.log = &PluginHost::LogThunk;
   hostApi_.free_string = &PluginHost::FreeThunk;
@@ -204,9 +238,15 @@ int PluginHost::LoadFile(const std::string& path) {
     return 0;
   }
 
+  // ABI 2 added fields, ABI 1 modules never saw them. Ask for the newest
+  // revision first, then fall back so already-published ABI 1 plugins keep
+  // loading.
   const spark_plugin_api* api = entry(SPARK_PLUGIN_ABI_VERSION);
-  if (api == nullptr || api->struct_size < sizeof(spark_plugin_api) ||
-      api->abi_version != SPARK_PLUGIN_ABI_VERSION) {
+  if (api == nullptr &&
+      SPARK_PLUGIN_ABI_MIN_VERSION < SPARK_PLUGIN_ABI_VERSION) {
+    api = entry(SPARK_PLUGIN_ABI_MIN_VERSION);
+  }
+  if (api == nullptr || !PluginApiUsable(api)) {
     std::fprintf(stderr, "spark-plugin: %s uses an incompatible ABI\n",
                  path.c_str());
     CloseLibrary(handle);
@@ -293,6 +333,30 @@ int PluginHost::LoadFile(const std::string& path) {
     }
   }
 
+  // ABI 2 modules may contribute pages. A module that advertises the fields
+  // but returns garbage simply contributes nothing.
+  loaded->hasViews = PluginApiHasViews(api);
+  if (loaded->hasViews) {
+    const nlohmann::json pages = nlohmann::json::parse(
+        TakePluginString(api, api->pages_json(instance)), nullptr, false);
+    if (pages.is_array()) {
+      for (const auto& page_json : pages) {
+        if (!page_json.is_object()) continue;
+        PluginPage page;
+        page.id = page_json.value("id", std::string{});
+        page.pluginId = plugin.id;
+        page.icon = page_json.value("icon", std::string{});
+        page.order = page_json.value("order", 100);
+        if (page_json.contains("title") && page_json.at("title").is_object()) {
+          page.title = page_json.at("title");
+        } else {
+          page.title = plugin.name;
+        }
+        if (!page.id.empty()) loaded->pages.push_back(std::move(page));
+      }
+    }
+  }
+
   // Only create the private data directory once a plugin actually loads, so
   // an install without plugins leaves the home directory untouched.
   std::error_code ec;
@@ -310,6 +374,103 @@ std::vector<PluginAction> PluginHost::Actions() const {
                    plugin->actions.end());
   }
   return actions;
+}
+
+std::vector<PluginPage> PluginHost::Pages() const {
+  std::vector<PluginPage> pages;
+  for (const auto& plugin : loaded_) {
+    pages.insert(pages.end(), plugin->pages.begin(), plugin->pages.end());
+  }
+  std::stable_sort(pages.begin(), pages.end(),
+                   [](const PluginPage& a, const PluginPage& b) {
+                     return a.order < b.order;
+                   });
+  return pages;
+}
+
+void PluginHost::View(const std::string& pluginId,
+                      const nlohmann::json& params,
+                      nlohmann::json& view) const {
+  view = nlohmann::json::object();
+  const Loaded* target = nullptr;
+  for (const auto& plugin : loaded_) {
+    if (plugin->info.id == pluginId) {
+      target = plugin.get();
+      break;
+    }
+  }
+  if (target == nullptr) {
+    view = {{"type", "error"}, {"message", "unknown plugin: " + pluginId}};
+    return;
+  }
+  if (!target->hasViews) {
+    view = {{"type", "error"},
+            {"message", pluginId + " does not provide pages"}};
+    return;
+  }
+
+  const std::string paramsText = params.is_null() ? "{}" : params.dump();
+  const spark_plugin_api* api = target->api;
+  std::lock_guard<std::mutex> lock(viewMutex_);
+  char* raw = api->view_json(target->instance, paramsText.c_str());
+  if (raw == nullptr) {
+    view = {{"type", "error"}, {"message", "extension returned no view"}};
+    return;
+  }
+  const nlohmann::json parsed =
+      nlohmann::json::parse(TakePluginString(api, raw), nullptr, false);
+  if (parsed.is_discarded() || !parsed.is_object()) {
+    view = {{"type", "error"}, {"message", "extension returned invalid JSON"}};
+    return;
+  }
+  view = parsed;
+}
+
+bool PluginHost::Submit(const std::string& pluginId,
+                        const nlohmann::json& form, nlohmann::json& view,
+                        std::string& message, std::string& error) const {
+  view = nlohmann::json::object();
+  message.clear();
+  const Loaded* target = nullptr;
+  for (const auto& plugin : loaded_) {
+    if (plugin->info.id == pluginId) {
+      target = plugin.get();
+      break;
+    }
+  }
+  if (target == nullptr) {
+    error = "unknown plugin: " + pluginId;
+    return false;
+  }
+  if (!target->hasViews) {
+    error = pluginId + " does not accept form submissions";
+    return false;
+  }
+
+  const std::string formText = form.is_null() ? "{}" : form.dump();
+  const spark_plugin_api* api = target->api;
+  std::lock_guard<std::mutex> lock(viewMutex_);
+  char* raw = api->submit_json(target->instance, formText.c_str());
+  if (raw == nullptr) {
+    error = "extension returned no result";
+    return false;
+  }
+  const nlohmann::json parsed =
+      nlohmann::json::parse(TakePluginString(api, raw), nullptr, false);
+  if (parsed.is_discarded() || !parsed.is_object()) {
+    error = "extension returned invalid JSON";
+    return false;
+  }
+  message = parsed.value("message", std::string{});
+  if (parsed.contains("view") && parsed.at("view").is_object()) {
+    view = parsed.at("view");
+  }
+  if (!parsed.value("ok", false)) {
+    error = message.empty() ? std::string("extension rejected the form")
+                            : message;
+    return false;
+  }
+  return true;
 }
 
 bool PluginHost::Run(const std::string& pluginId, const std::string& action,
@@ -350,7 +511,7 @@ bool PluginHost::Run(const std::string& pluginId, const std::string& action,
   return true;
 }
 
-std::string PluginHost::RequestJson(bool forum, const char* method,
+std::string PluginHost::RequestJson(const char* service, const char* method,
                                     const char* path, const char* body) const {
   if (method == nullptr || path == nullptr) {
     return ErrorPayload("invalid_argument", "missing method or path");
@@ -362,13 +523,12 @@ std::string PluginHost::RequestJson(bool forum, const char* method,
       return ErrorPayload("invalid_json", "request body is not valid JSON");
     }
   }
-  if (forum) {
-    if (forum_ == nullptr) {
-      return ErrorPayload("no_forum", "forum client is not available");
-    }
-    auto result = forum_->RawRequest(method, path, requestBody);
-    return result.ok ? result.value.dump() : ErrorPayload(result.error.code,
-                                                          result.error.message);
+  if (service != nullptr && std::strcmp(service, "forum") == 0) {
+    return ForumRequest(method, path, requestBody);
+  }
+  if (service != nullptr && std::strcmp(service, "api") != 0) {
+    return ErrorPayload("no_service",
+                        std::string("unknown service: ") + service);
   }
   if (api_ == nullptr) {
     return ErrorPayload("no_api", "API client is not available");
@@ -382,14 +542,119 @@ char* PluginHost::ApiRequestThunk(void* userdata, const char* method,
                                   const char* path, const char* body) {
   auto* self = static_cast<PluginHost*>(userdata);
   if (self == nullptr) return nullptr;
-  return Duplicate(self->RequestJson(false, method, path, body));
+  return Duplicate(self->RequestJson("api", method, path, body));
 }
 
 char* PluginHost::ForumRequestThunk(void* userdata, const char* method,
                                     const char* path, const char* body) {
   auto* self = static_cast<PluginHost*>(userdata);
   if (self == nullptr) return nullptr;
-  return Duplicate(self->RequestJson(true, method, path, body));
+  return Duplicate(self->RequestJson("forum", method, path, body));
+}
+
+std::string PluginHost::ForumRequest(const char* method, const char* path,
+                                     const nlohmann::json& body) const {
+  if (config_ == nullptr) {
+    return ErrorPayload("no_forum", "the forum is not configured");
+  }
+  const std::string baseUrl = config_->EffectiveForum();
+  if (baseUrl.empty()) {
+    return ErrorPayload("no_forum", "the forum address is empty");
+  }
+
+  // Same split as the API client: httplib wants an origin, the forum may be
+  // mounted under a path prefix.
+  std::string origin = baseUrl;
+  std::string prefix;
+  static const std::regex kUrl(
+      R"(^(https?)://(\[[0-9A-Fa-f:.]+\]|[^/:]+)(?::([0-9]+))?(/.*)?$)",
+      std::regex::icase);
+  std::smatch match;
+  if (std::regex_match(baseUrl, match, kUrl)) {
+    origin = match[1].str() + "://" + match[2].str();
+    if (match[3].matched) origin += ":" + match[3].str();
+    if (match[4].matched) {
+      prefix = match[4].str();
+      while (!prefix.empty() && prefix.back() == '/') prefix.pop_back();
+    }
+  }
+
+  std::string verb;
+  for (const char* p = method; p != nullptr && *p != '\0'; ++p) {
+    if (*p != ' ' && *p != '\t') {
+      verb.push_back(static_cast<char>(*p >= 'A' && *p <= 'Z'
+                                           ? *p - 'A' + 'a'
+                                           : *p));
+    }
+  }
+
+  httplib::Client cli(origin);
+  cli.set_connection_timeout(5, 0);
+  cli.set_read_timeout(20, 0);
+  cli.set_write_timeout(20, 0);
+  cli.set_follow_location(true);
+  cli.enable_server_certificate_verification(!config_->insecure);
+
+  httplib::Headers headers = {
+      {"Accept", "application/vnd.api+json"},
+      {"User-Agent", "spark-tui/" SPARK_TUI_VERSION},
+  };
+  if (!config_->forum.token.empty()) {
+    headers.emplace("Authorization", "Token " + config_->forum.token);
+  }
+
+  const std::string full = prefix + path;
+  httplib::Result res;
+  if (verb == "post") {
+    res = cli.Post(full.c_str(), headers, body.dump(), "application/json");
+  } else if (verb == "patch") {
+    res = cli.Patch(full.c_str(), headers, body.dump(), "application/json");
+  } else if (verb == "delete") {
+    res = cli.Delete(full.c_str(), headers);
+  } else if (verb == "get") {
+    res = cli.Get(full.c_str(), headers);
+  } else {
+    return ErrorPayload("invalid_method",
+                        "only GET / POST / PATCH / DELETE are proxied");
+  }
+
+  if (!res) {
+    return ErrorPayload("network_error",
+                        "cannot reach the forum (error " +
+                            std::to_string(static_cast<int>(res.error())) +
+                            ")");
+  }
+
+  const nlohmann::json parsed =
+      nlohmann::json::parse(res->body, nullptr, false);
+  if (res->status >= 400) {
+    std::string code = "http_" + std::to_string(res->status);
+    std::string message;
+    if (parsed.is_object() && parsed.contains("errors") &&
+        parsed.at("errors").is_array() && !parsed.at("errors").empty() &&
+        parsed.at("errors").front().is_object()) {
+      const auto& first = parsed.at("errors").front();
+      code = first.value("code", code);
+      message = first.value("detail", first.value("title", std::string{}));
+    }
+    if (message.empty()) message = res->body.substr(0, 300);
+    nlohmann::json error = {
+        {"error",
+         {{"status", res->status}, {"code", code}, {"message", message}}}};
+    return error.dump();
+  }
+  if (parsed.is_discarded()) {
+    return ErrorPayload("invalid_json", "the forum returned invalid JSON");
+  }
+  return parsed.dump();
+}
+
+char* PluginHost::RequestThunk(void* userdata, const char* service,
+                               const char* method, const char* path,
+                               const char* body) {
+  auto* self = static_cast<PluginHost*>(userdata);
+  if (self == nullptr) return nullptr;
+  return Duplicate(self->RequestJson(service, method, path, body));
 }
 
 char* PluginHost::SettingsThunk(void* userdata) {

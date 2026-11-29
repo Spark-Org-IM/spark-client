@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "api/models.h"
-#include "forum/models.h"
 #include "gtk/widgets.h"
 #include "i18n.h"
 #include "util.h"
@@ -345,28 +344,6 @@ void OpenItemDetail(const PageContext& ctx, const ListItem& item) {
   });
 }
 
-void OpenForumThread(const PageContext& ctx, const ForumDiscussion& discussion) {
-  auto handle = std::make_shared<DetailHandle>(ctx.lang);
-  if (ctx.push_detail) {
-    ctx.push_detail(discussion.title.empty()
-                        ? Tr("主题", "Discussion", ctx.lang)
-                        : discussion.title,
-                    handle->Widget());
-  }
-  const std::string id = discussion.id;
-  ctx.worker->Submit([ctx, handle, id] {
-    auto result = ctx.forum->Discussion(id);
-    PostToMainThread([ctx, handle, result] {
-      if (!handle->Alive()) return;
-      if (!result.ok) {
-        handle->SetError(result.error.ToString());
-        return;
-      }
-      handle->SetContent(BuildForumThread(ctx, result.value));
-    });
-  });
-}
-
 GtkWidget* BuildItemDetail(const PageContext& ctx, const std::string& kind,
                            const std::string& title,
                            const nlohmann::json& data) {
@@ -379,59 +356,6 @@ GtkWidget* BuildItemDetail(const PageContext& ctx, const std::string& kind,
   builder.AddTitle(title);
   builder.AddBody(data.dump(2));
   builder.AddRaw(data);
-  return builder.Build();
-}
-
-GtkWidget* BuildForumThread(const PageContext& ctx, const ForumThread& thread) {
-  Builder builder(ctx);
-  builder.AddTitle(thread.discussion.title);
-
-  std::vector<std::string> meta;
-  meta.push_back(thread.discussion.author);
-  meta.push_back(FormatForumDate(thread.discussion.lastPostedAt));
-  if (thread.discussion.commentCount > 0) {
-    meta.push_back(std::to_string(thread.discussion.commentCount) +
-                   Tr(" 条回复", " replies", ctx.lang));
-  }
-  if (thread.discussion.sticky) meta.push_back(Tr("置顶", "Pinned", ctx.lang));
-  if (thread.discussion.locked) meta.push_back(Tr("已锁定", "Locked", ctx.lang));
-  builder.AddMeta(Join(meta, " · "));
-
-  std::vector<std::string> tags;
-  for (const std::string& tag : thread.discussion.tagNames) {
-    if (!tag.empty()) tags.push_back("#" + tag);
-  }
-  builder.AddMeta(Join(tags, "  "));
-  builder.AddLink(Tr("在浏览器打开", "Open in browser", ctx.lang),
-                  thread.discussion.url);
-
-  for (const ForumPost& post : thread.posts) {
-    if (!post.contentType.empty() && post.contentType != "comment") continue;
-    GtkWidget* card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    gtk_widget_add_css_class(card, "card");
-    gtk_widget_set_margin_top(card, 4);
-    gtk_widget_set_margin_bottom(card, 4);
-
-    GtkWidget* inner = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    gtk_widget_set_margin_top(inner, 14);
-    gtk_widget_set_margin_bottom(inner, 14);
-    gtk_widget_set_margin_start(inner, 16);
-    gtk_widget_set_margin_end(inner, 16);
-
-    GtkWidget* header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget* author = MakeLabel(post.author, nullptr, false);
-    gtk_widget_add_css_class(author, "heading");
-    gtk_widget_set_hexpand(author, TRUE);
-    gtk_box_append(GTK_BOX(header), author);
-    gtk_box_append(GTK_BOX(header), MakeDimLabel(FormatForumDate(post.createdAt)));
-    gtk_box_append(GTK_BOX(inner), header);
-
-    const std::string body = StripHtml(post.contentHtml);
-    gtk_box_append(GTK_BOX(inner), MakeBodyLabel(body.empty() ? "…" : body));
-    gtk_box_append(GTK_BOX(card), inner);
-    builder.AddWidget(card);
-  }
-
   return builder.Build();
 }
 

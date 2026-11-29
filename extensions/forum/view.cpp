@@ -1,13 +1,12 @@
-#include "forum/render.h"
+#include "forum/view.h"
 
 #include <algorithm>
 #include <string>
 #include <vector>
 
-#include "i18n.h"
-#include "util.h"
+#include "forum/text.h"
 
-namespace spark {
+namespace spark::forum_ext {
 namespace {
 
 void AddWrapped(std::vector<std::string>& out, const std::string& text,
@@ -93,4 +92,4 @@ std::vector<std::string> RenderForumThreadLines(const ForumThread& thread,
   return out;
 }
 
-}  // namespace spark
+}  // namespace spark::forum_ext

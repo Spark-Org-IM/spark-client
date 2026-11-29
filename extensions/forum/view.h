@@ -5,7 +5,7 @@
 
 #include "forum/models.h"
 
-namespace spark {
+namespace spark::forum_ext {
 
 // Renders a discussion and its comment posts as wrapped, human-readable lines.
 // System event posts (contentType != "comment") are skipped.
@@ -14,4 +14,4 @@ std::vector<std::string> RenderForumThreadLines(const ForumThread& thread,
                                                 const std::string& lang,
                                                 bool include_title = true);
 
-}  // namespace spark
+}  // namespace spark::forum_ext

@@ -16,8 +16,19 @@
 // token access. Requests are proxied by the host, so a plugin never receives
 // account credentials or encrypted data. Plugins are trusted native code and
 // must be installed by the user.
+//
+// ABI history:
+//   1: actions only (info_json / actions_json / run_json).
+//   2: adds generic `request`, extension pages (`pages_json`, `view_json`)
+//      and `submit_json` for form submissions. Every ABI 2 field is appended
+//      to the end of its struct, so an ABI 1 module keeps working as long as
+//      the host only reads fields covered by the module's `struct_size`.
 
-#define SPARK_PLUGIN_ABI_VERSION 1u
+#define SPARK_PLUGIN_ABI_VERSION 2u
+
+// Oldest ABI revision the host still loads. Do not raise it without dropping
+// the matching `spark-plugin-abi-<N>` virtual package from debian/control.
+#define SPARK_PLUGIN_ABI_MIN_VERSION 1u
 
 #if defined(_WIN32)
 #define SPARK_PLUGIN_ENTRY __declspec(dllexport)
@@ -46,6 +57,10 @@ typedef struct spark_host_api {
                        const char* body_json);
 
   // Same for the Flarum API, e.g. "/api/discussions/12".
+  //
+  // Deprecated since ABI 2: prefer `request(host, "forum", ...)`, which uses
+  // the same transport but leaves the service name explicit. Kept so ABI 1
+  // modules keep building and running.
   char* (*forum_request)(void* userdata, const char* method, const char* path,
                          const char* body_json);
 
@@ -55,6 +70,16 @@ typedef struct spark_host_api {
 
   void (*log)(void* userdata, int level, const char* message);
   void (*free_string)(char* value);
+
+  // ---- ABI 2 (append only) ----
+  //
+  // Generic proxied request. `service` is one of:
+  //   "api"   -> the authenticated Spark ORG API
+  //   "forum" -> the forum backend configured in the user's settings
+  // Unknown services return {"error":{"code":"no_service",...}}. `path` is a
+  // path relative to the service origin, `body_json` NULL or a JSON object.
+  char* (*request)(void* userdata, const char* service, const char* method,
+                   const char* path, const char* body_json);
 } spark_host_api;
 
 // Table exported by the plugin. Modules must keep this layout stable: fields
@@ -80,6 +105,23 @@ typedef struct spark_plugin_api {
                     const char* input_json);
 
   void (*free_string)(char* value);
+
+  // ---- ABI 2 (append only) ----
+  //
+  // Pages contributed to every frontend. JSON array of descriptors:
+  // [{"id":"forum","title":{"zh-cn":"论坛","en-us":"Forum"},
+  //   "icon":"forum","order":20}]
+  // The frontend renders the list returned by `view_json` for each page.
+  char* (*pages_json)(spark_plugin* plugin);
+  // Renders one page. `params_json` carries the page id, query parameters and
+  // the id of the item the user opened; NULL means "first page". Returns a
+  // view document, see dev-docs/PLUGINS.md:
+  //   {"type":"list",...} {"type":"detail",...} {"type":"form",...}
+  //   {"type":"text",...} {"type":"error",...}
+  char* (*view_json)(spark_plugin* plugin, const char* params_json);
+  // Submits a form produced by `view_json`. `form_json` is the form document
+  // plus {"values":{...}}. Returns {"ok":bool,"message":"...","view":{...}}.
+  char* (*submit_json)(spark_plugin* plugin, const char* form_json);
 } spark_plugin_api;
 
 typedef const spark_plugin_api* (*spark_plugin_entry_fn)(uint32_t host_abi);

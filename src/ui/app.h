@@ -14,10 +14,10 @@
 #include "api/client.h"
 #include "api/models.h"
 #include "config.h"
-#include "forum/client.h"
-#include "forum/models.h"
+#include "forum/auth.h"
 #include "options.h"
 #include "plugin/host.h"
+#include "ui/extension_view.h"
 #include "worker.h"
 
 namespace spark {
@@ -34,17 +34,14 @@ class App {
     Contact = 2,
     Platform = 3,
     Search = 4,
-    Forum = 5,
+    Extensions = 5,
     Me = 6,
   };
   enum class Mode {
     Browse,
     Detail,
-    ForumDetail,
-    HomeManage,   // home-news picks
-    ForumManage,  // Flarum moderation menu
-    ForumApi,     // raw JSON:API console for extension endpoints
-    NewsMenu,     // news edit / history / delete
+    HomeManage,  // home-news picks
+    NewsMenu,    // news edit / history / delete
     NewsHistory,  // news revision list
     LoginMenu,    // choose Spark ORG or forum sign-in
     Login,        // Spark ORG device-code flow
@@ -55,15 +52,6 @@ class App {
     PluginMenu,        // optional plugin action list
     PluginForm,        // field form for one plugin action
     TopBarSettings,    // visibility / collapsed / order of top bar entries
-  };
-
-  enum class ForumAction {
-    Sticky,
-    Lock,
-    Hide,
-    Tags,
-    Rename,
-    Delete,
   };
 
   struct ListState {
@@ -95,25 +83,6 @@ class App {
     bool busy = false;
   };
 
-  struct ForumState {
-    std::vector<ForumDiscussion> items;
-    int selected = 0;
-    bool loaded = false;
-    bool loading = false;
-    bool hasMore = false;
-    std::string next;
-    std::string error;
-    int generation = 0;
-  };
-
-  struct ForumThreadState {
-    ForumThread thread;
-    bool loading = false;
-    std::string error;
-    int scroll = 0;
-    int generation = 0;
-  };
-
   struct HomePickEntry {
     std::string slug;
     std::string title;
@@ -128,19 +97,6 @@ class App {
     bool busy = false;
     std::string error;
     std::string message;
-    int generation = 0;
-  };
-
-  struct ForumManageState {
-    ForumDiscussion discussion;
-    bool from_detail = false;
-    int selected = 0;
-    bool busy = false;
-    std::string message;
-    bool renaming = false;
-    std::string title;
-    std::size_t title_cursor = 0;
-    int confirm = 0;  // 0 = none, otherwise ForumAction index in the menu
     int generation = 0;
   };
 
@@ -174,13 +130,6 @@ class App {
     int generation = 0;
   };
 
-  struct ForumApiPreset {
-    std::string name;
-    std::string method;
-    std::string path;
-    std::string body;
-  };
-
   struct SourceReviewState {
     Config pending;
     std::vector<std::string> changes;
@@ -192,21 +141,6 @@ class App {
     int generation = 0;
     int base_generation = 0;
     std::string message;
-  };
-
-  struct ForumApiState {
-    int method = 0;  // GET / POST / PATCH / DELETE
-    std::string path = "/api/discussions";
-    std::string body = "{}";
-    std::string response;
-    std::string status;
-    std::size_t cursor = path.size();
-    int scroll = 0;
-    bool busy = false;
-    bool from_detail = false;
-    bool show_presets = false;
-    int preset_selected = 0;
-    int generation = 0;
   };
 
   struct PluginMenuState {
@@ -267,23 +201,10 @@ class App {
   void LoadHome();
   void LoadList(Tab tab, bool append);
   void LoadMe();
-  void LoadForum(bool append);
-  void OpenForumDiscussion();
-  void OpenForumThread(const ForumDiscussion& discussion);
   void OpenHomeManage();
   void LoadHomeManage();
   void ToggleHomePick();
   void ReorderHomePicks(int direction);
-  void OpenForumManage(bool from_detail);
-  void RunForumAction(ForumAction action);
-  void SubmitForumRename();
-  std::vector<ForumAction> ForumActions() const;
-  void StartForumReply();
-  void StartForumCreate();
-  void StartForumTagEdit();
-  void OpenForumApi();
-  void SendForumApiRequest();
-  std::vector<ForumApiPreset> ForumApiPresets() const;
   void StartSourceReview(Config pending, std::vector<std::string> changes);
   void ProbeSourceReview();
   void ApplySourceReview();
@@ -309,7 +230,7 @@ class App {
   void OpenLoginMenu();
   void OpenForumLogin();
   void SubmitForumLogin();
-  void OnForumLoginSuccess(const ForumAuth& auth,
+  void OnForumLoginSuccess(const ForumSession& session,
                            const std::string& submitted_username);
   void CancelForumLogin();
   void Logout();
@@ -367,11 +288,7 @@ class App {
   ftxui::Element ListView(ListState& list, bool showKind);
   ftxui::Element DetailView();
   ftxui::Element SearchView();
-  ftxui::Element ForumView();
-  ftxui::Element ForumDetailView();
   ftxui::Element HomeManageView();
-  ftxui::Element ForumManageView();
-  ftxui::Element ForumApiView();
   ftxui::Element SourceReviewView();
   ftxui::Element NewsMenuView();
   ftxui::Element NewsHistoryView();
@@ -391,8 +308,6 @@ class App {
   bool HandleEvent(ftxui::Event event);
   bool HandleSearchKey(ftxui::Event event);
   bool HandleHomeManageKey(ftxui::Event event);
-  bool HandleForumManageKey(ftxui::Event event);
-  bool HandleForumApiKey(ftxui::Event event);
   bool HandleSourceReviewKey(ftxui::Event event);
   bool HandleNewsMenuKey(ftxui::Event event);
   bool HandleNewsHistoryKey(ftxui::Event event);
@@ -408,11 +323,12 @@ class App {
   Options opts_;
   Config cfg_;
   ApiClient api_;
-  ForumClient forumApi_;
   PluginHost plugins_;
   ftxui::ScreenInteractive screen_ =
       ftxui::ScreenInteractive::Fullscreen();
   Worker worker_;
+  // Pages contributed by ABI 2 extensions (the forum is the first one).
+  ExtensionView extensions_;
 
   SiteInfo site_;
   std::string lang_;
@@ -448,13 +364,9 @@ class App {
   std::atomic<int> loginGeneration_{0};
   std::atomic<int> forumLoginGeneration_{0};
 
-  ForumState forum_;
-  ForumThreadState forumThread_;
   HomeManageState homeManage_;
-  ForumManageState forumManage_;
   NewsManageState newsManage_;
   NewsHistoryState newsHistory_;
-  ForumApiState forumApiTool_;
   SourceReviewState sourceReview_;
   PluginMenuState pluginMenu_;
   PluginFormState pluginForm_;

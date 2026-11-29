@@ -14,18 +14,20 @@ Package: sparkapp-core
 Architecture: any
 Section: libs
 Depends: ${shlibs:Depends}, ${misc:Depends}
-Provides: spark-plugin-abi-1
+Provides: spark-plugin-abi-1, spark-plugin-abi-2
 Description: shared core library and launcher for Spark ORG clients
- Common configuration, Spark ORG API, Flarum API and service-source logic
- used by the Spark ORG terminal and GTK frontends, plus the spark-client
- launcher which starts the frontend that matches the current session.
- It also ships the header-only plugin SDK; plugins are separate packages
- built by their own projects.
+ Common configuration, Spark ORG API, service-source logic and the plugin
+ host used by the Spark ORG terminal and GTK frontends, plus the
+ spark-client launcher which starts the frontend that matches the current
+ session.
+ It also ships the header-only plugin SDK; plugins and the first-party
+ forum extension are separate packages built by their own projects.
 
 Package: sparkapp-tui
 Architecture: any
 Section: utils
 Depends: sparkapp-core (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
+Recommends: sparkapp-extension-forum
 Description: Spark ORG terminal client
  A terminal client for Spark ORG news, contacts, platforms and the
  Flarum forum, built with C++20 and FTXUI.
@@ -38,9 +40,24 @@ Package: sparkapp-gtk
 Architecture: any
 Section: utils
 Depends: sparkapp-core (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
+Recommends: sparkapp-extension-forum
 Replaces: sparkapp-gui (<< 0.5.0)
 Breaks: sparkapp-gui (<< 0.5.0)
 Description: Spark ORG GTK client
  A GTK4 / libadwaita client for Spark ORG news, contacts, platforms and
  the Flarum forum. It follows the system theme, dark mode, accent color
  and high-contrast settings.
+
+# The forum is an extension loaded through the plugin ABI, not part of core.
+# It only depends on the ABI virtual package, so it can be released on its own
+# schedule without pinning the exact core version.
+Package: sparkapp-extension-forum
+Architecture: any
+Section: utils
+Depends: sparkapp-core (>= 0.5.0), ${shlibs:Depends}, ${misc:Depends}
+Description: forum pages for Spark ORG clients
+ A Flarum browser contributed to every Spark ORG frontend through the
+ plugin ABI: discussion lists, threads, replies and new topics.
+ It replaces the forum pages that were compiled into sparkapp-core before
+ 0.5.0. The forum token stays in core and requests are proxied by the
+ host, so the extension never sees the account credentials.

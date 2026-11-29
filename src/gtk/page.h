@@ -7,7 +7,6 @@
 
 #include "api/client.h"
 #include "config.h"
-#include "forum/client.h"
 #include "gtk/async.h"
 #include "i18n.h"
 #include "worker.h"
@@ -23,14 +22,14 @@ using ToastFn = std::function<void(const std::string& message)>;
 // takes ownership of `content`.
 using PushDetailFn =
     std::function<void(const std::string& title, GtkWidget* content)>;
-// Refreshes the pages affected by a plugin action ("news", "forum", "me").
+// Refreshes the pages affected by a plugin action ("news", "me", or the
+// id of the extension page that triggered it).
 using RefreshFn = std::function<void(const std::string& target)>;
 
 // Everything a page needs to talk to the shared core and to the window. The
 // objects pointed to are owned by Application and outlive every page.
 struct PageContext {
   ApiClient* api = nullptr;
-  ForumClient* forum = nullptr;
   Config* config = nullptr;
   Worker* worker = nullptr;
   PluginHost* plugins = nullptr;

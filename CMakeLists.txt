@@ -48,6 +48,7 @@ include(FetchContent)
 
 option(SPARK_TUI_BUILD_TESTS       "Build the unit tests"          ON)
 option(SPARK_TUI_BUILD_GTK         "Build the GTK4/libadwaita frontend" OFF)
+option(SPARK_TUI_BUILD_EXTENSIONS  "Build the first-party extensions" ON)
 option(SPARK_TUI_USE_SYSTEM_FTXUI  "Require a system-installed FTXUI (no fetch)" OFF)
 option(SPARK_TUI_USE_SYSTEM_JSON   "Use system nlohmann_json"      OFF)
 option(SPARK_TUI_USE_SYSTEM_HTTPLIB "Use system cpp-httplib"       OFF)
@@ -149,9 +150,7 @@ set(SPARK_CORE_SOURCES
   src/service_source.cpp
   src/api/client.cpp
   src/api/models.cpp
-  src/forum/client.cpp
-  src/forum/models.cpp
-  src/forum/render.cpp
+  src/forum/auth.cpp
   src/ui/render_detail.cpp
   src/plugin/host.cpp
   src/topbar.cpp
@@ -183,6 +182,7 @@ endif()
 add_executable(spark-tui
   src/main.cpp
   src/ui/app.cpp
+  src/ui/extension_view.cpp
 )
 target_link_libraries(spark-tui PRIVATE
   spark_core ftxui::screen ftxui::dom ftxui::component)
@@ -222,9 +222,9 @@ if(SPARK_TUI_BUILD_GTK)
     src/gtk/application.cpp
     src/gtk/widgets.cpp
     src/gtk/detail.cpp
+    src/gtk/extension_page.cpp
     src/gtk/pages/home_page.cpp
     src/gtk/pages/list_page.cpp
-    src/gtk/pages/forum_page.cpp
     src/gtk/pages/me_page.cpp
     src/gtk/pages/plugins_page.cpp
   )
@@ -281,6 +281,14 @@ install(FILES packaging/spark-tui.svg
         COMPONENT core)
 
 # ---------------------------------------------------------------------------
+# First-party extensions (loaded through the plugin ABI, never linked into
+# spark_core)
+# ---------------------------------------------------------------------------
+if(SPARK_TUI_BUILD_EXTENSIONS)
+  add_subdirectory(extensions/forum)
+endif()
+
+# ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
 if(SPARK_TUI_BUILD_TESTS)
@@ -318,6 +326,9 @@ set(_spark_tui_components core tui)
 if(SPARK_TUI_BUILD_GTK)
   list(APPEND _spark_tui_components gtk)
 endif()
+if(SPARK_TUI_BUILD_EXTENSIONS)
+  list(APPEND _spark_tui_components forum)
+endif()
 set(CPACK_COMPONENT_CORE_DESCRIPTION
     "Shared runtime: API and forum clients, configuration and the plugin loader.")
 set(CPACK_COMPONENT_TUI_DESCRIPTION
@@ -330,20 +341,32 @@ set(CPACK_COMPONENTS_ALL ${_spark_tui_components})
 set(CPACK_DEBIAN_CORE_PACKAGE_NAME "sparkapp-core")
 set(CPACK_DEBIAN_TUI_PACKAGE_NAME  "sparkapp-tui")
 set(CPACK_DEBIAN_GTK_PACKAGE_NAME  "sparkapp-gtk")
+set(CPACK_DEBIAN_FORUM_PACKAGE_NAME "sparkapp-extension-forum")
+set(CPACK_DEBIAN_FORUM_PACKAGE_DESCRIPTION
+    "Forum (Flarum) pages for Spark ORG clients, loaded through the plugin ABI.")
 # All binary packages come from the spark-client source package; reprepro
 # rejects a binary whose Source does not match the .dsc.
 set(CPACK_DEBIAN_CORE_PACKAGE_SOURCE "spark-client")
 set(CPACK_DEBIAN_TUI_PACKAGE_SOURCE  "spark-client")
 set(CPACK_DEBIAN_GTK_PACKAGE_SOURCE  "spark-client")
+set(CPACK_DEBIAN_FORUM_PACKAGE_SOURCE "spark-client")
 # Plugins are separate packages from separate sources. They depend on this
 # virtual package instead of an exact core version, so the ABI version decides
 # compatibility and plugin releases can move independently.
-set(CPACK_DEBIAN_CORE_PACKAGE_PROVIDES "spark-plugin-abi-${SPARK_PLUGIN_ABI_VERSION}")
+# ABI 2 is append-only, so the host still loads ABI 1 modules. Both virtual
+# packages are provided for as long as SPARK_PLUGIN_ABI_MIN_VERSION is 1.
+set(CPACK_DEBIAN_CORE_PACKAGE_PROVIDES
+    "spark-plugin-abi-1, spark-plugin-abi-${SPARK_PLUGIN_ABI_VERSION}")
 
 if(SPARK_TUI_DEB_SHLIBDEPS)
   set(CPACK_DEBIAN_CORE_PACKAGE_SHLIBDEPS ON)
   set(CPACK_DEBIAN_TUI_PACKAGE_SHLIBDEPS OFF)
   set(CPACK_DEBIAN_GTK_PACKAGE_SHLIBDEPS OFF)
+  set(CPACK_DEBIAN_FORUM_PACKAGE_SHLIBDEPS OFF)
+  if(TARGET spark-extension-forum)
+    set(CPACK_DEBIAN_FORUM_PACKAGE_DEPENDS
+        "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libc6, libstdc++6")
+  endif()
   if(SPARK_TUI_BUILD_GTK)
     set(CPACK_DEBIAN_GTK_PACKAGE_DEPENDS
         "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libgtk-4-1, libadwaita-1-0, libc6, libstdc++6")
@@ -359,6 +382,11 @@ else()
   set(CPACK_DEBIAN_CORE_PACKAGE_SHLIBDEPS OFF)
   set(CPACK_DEBIAN_TUI_PACKAGE_SHLIBDEPS OFF)
   set(CPACK_DEBIAN_GTK_PACKAGE_SHLIBDEPS OFF)
+  set(CPACK_DEBIAN_FORUM_PACKAGE_SHLIBDEPS OFF)
+  if(TARGET spark-extension-forum)
+    set(CPACK_DEBIAN_FORUM_PACKAGE_DEPENDS
+        "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libc6, libstdc++6")
+  endif()
   if(SPARK_TUI_BUILD_GTK)
     set(CPACK_DEBIAN_GTK_PACKAGE_DEPENDS
         "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libgtk-4-1, libadwaita-1-0, libc6, libstdc++6")

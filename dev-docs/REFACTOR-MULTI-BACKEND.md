@@ -539,6 +539,20 @@ dpkg-deb -f build/sparkapp-gui_0.5.0_all.deb Depends Recommends
 
 这是本轮最大的一块，拆成 5.1–5.7；0.5.0 做到 5.6。
 
+> **0.5.0 落地状态**
+>
+> - 5.1–5.4、5.6 已完成：`extensions/forum` 是一个独立的
+>   `sparkapp-extension-forum` 包，通过 ABI 2 加载，不链接 `spark_core`。
+> - 5.5 的视图渲染器完成：TUI 的“扩展”标签
+>   （`src/ui/extension_view.*`）和 GTK 的每页一个
+>   `src/gtk/extension_page.*` 都只认 `list / detail / text / error` 加
+>   附带表单。
+> - 论坛**登录**仍留在 core（`src/forum/auth.*`）：令牌不能跨插件 ABI
+>   传递，前端签名流程因此没有搬。管理菜单（置顶 / 锁定 / 隐藏 / 标签）
+>   和 JSON:API 控制台没有迁进扩展，排在 0.5.x / 0.6。
+> - `src/forum` 现在只剩 `auth.h/.cpp`；`ForumClient`、Flarum 模型和
+>   渲染已全部移出，`spark_core` 不再导出这些符号。
+
 #### 5.1 边界
 
 **留在 core**：

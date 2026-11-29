@@ -7,7 +7,7 @@
 #include <utility>
 
 #include "gtk/detail.h"
-#include "gtk/pages/forum_page.h"
+#include "gtk/extension_page.h"
 #include "gtk/pages/home_page.h"
 #include "gtk/pages/list_page.h"
 #include "gtk/pages/me_page.h"
@@ -75,9 +75,7 @@ Application::Application(AdwApplication* app, Config config)
     : app_(app),
       config_(std::move(config)),
       api_(config_.EffectiveMain(), config_.insecure, config_.token.plaintext),
-      forum_(config_.EffectiveForum(), config_.insecure,
-             config_.forum.token),
-      plugins_(&api_, &forum_, &config_) {
+      plugins_(&api_, &config_) {
   plugins_.LoadAll();
   worker_ = std::make_unique<Worker>([this] {
     if (!running_.load()) return;
@@ -100,7 +98,6 @@ void Application::Activate() {
 PageContext Application::MakeContext() {
   PageContext ctx;
   ctx.api = &api_;
-  ctx.forum = &forum_;
   ctx.config = &config_;
   ctx.worker = worker_.get();
   ctx.plugins = &plugins_;
@@ -131,7 +128,11 @@ void Application::BuildPages() {
   pages_.push_back(std::make_unique<ListPage>(
       "platform", "platform", T(ctx, "平台", "Platform"),
       "network-workgroup-symbolic", ctx));
-  pages_.push_back(std::make_unique<ForumPage>(ctx));
+  // One page per extension page; the renderer is generic, so a new extension
+  // shows up here without touching the GTK frontend.
+  for (const PluginPage& page : plugins_.Pages()) {
+    pages_.push_back(std::make_unique<ExtensionPage>(ctx, page));
+  }
   pages_.push_back(std::make_unique<MePage>(ctx));
   if (HasVisiblePluginActions(ctx)) {
     pages_.push_back(std::make_unique<PluginsPage>(ctx));

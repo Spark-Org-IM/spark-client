@@ -1,0 +1,469 @@
+#include "gtk/extension_page.h"
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "gtk/async.h"
+#include "gtk/widgets.h"
+#include "util.h"
+
+namespace spark::gtk {
+namespace {
+
+constexpr int kViewWidth = 96;
+
+const nlohmann::json& ArrayField(const nlohmann::json& doc,
+                                 const char* key) {
+  static const nlohmann::json kEmpty = nlohmann::json::array();
+  if (!doc.is_object() || !doc.contains(key)) return kEmpty;
+  const nlohmann::json& value = doc.at(key);
+  return value.is_array() ? value : kEmpty;
+}
+
+std::string LocalizedLabel(const nlohmann::json& label,
+                           const std::string& lang) {
+  if (label.is_string()) return label.get<std::string>();
+  if (!label.is_object() || label.empty()) return {};
+  const std::string tag = ToLower(Trim(lang));
+  const std::string base = tag.substr(0, tag.find('-'));
+  for (const std::string& key : {tag, base}) {
+    if (!key.empty() && label.contains(key) && label.at(key).is_string()) {
+      return label.at(key).get<std::string>();
+    }
+  }
+  for (const auto& [key, value] : label.items()) {
+    (void)key;
+    if (value.is_string()) return value.get<std::string>();
+  }
+  return {};
+}
+
+void ClearBox(GtkWidget* box) {
+  GtkWidget* child = gtk_widget_get_first_child(box);
+  while (child != nullptr) {
+    GtkWidget* next = gtk_widget_get_next_sibling(child);
+    gtk_box_remove(GTK_BOX(box), child);
+    child = next;
+  }
+}
+
+}  // namespace
+
+ExtensionPage::ExtensionPage(PageContext ctx, PluginPage page)
+    : ctx_(std::move(ctx)),
+      plugin_id_(std::move(page.pluginId)),
+      id_(std::move(page.id)),
+      icon_(page.icon.empty() ? "application-x-addon-symbolic" : page.icon) {
+  title_ = LocalizedLabel(page.title, ctx_.lang);
+  if (title_.empty()) title_ = id_;
+}
+
+GtkWidget* ExtensionPage::Widget() {
+  if (root_ == nullptr) Build();
+  return root_;
+}
+
+void ExtensionPage::Build() {
+  root_ = gtk_stack_new();
+  gtk_stack_set_transition_type(GTK_STACK(root_),
+                                GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+
+  status_ = MakeStatusPage(icon_.c_str(), title_,
+                           T(ctx_, "正在加载…", "Loading…"));
+  gtk_stack_add_named(GTK_STACK(root_), status_, "status");
+
+  content_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  gtk_widget_set_margin_top(content_, 18);
+  gtk_widget_set_margin_bottom(content_, 24);
+  gtk_widget_set_margin_start(content_, 18);
+  gtk_widget_set_margin_end(content_, 18);
+  gtk_stack_add_named(GTK_STACK(root_), MakeScrolled(MakeClamp(content_)),
+                      "content");
+  gtk_stack_set_visible_child_name(GTK_STACK(root_), "status");
+}
+
+void ExtensionPage::OnShown() {
+  if (!loaded_ && !loading_) Load({}, {});
+}
+
+void ExtensionPage::Refresh() { Load(item_, {}); }
+
+void ExtensionPage::Load(const std::string& item, const std::string& next) {
+  if (loading_) return;
+  const int generation = ++generation_;
+  loading_ = true;
+
+  nlohmann::json params = {{"page", id_}, {"width", kViewWidth}};
+  if (!item.empty()) params["item"] = item;
+  if (!next.empty()) params["next"] = next;
+
+  const bool append = !next.empty() && view_.is_object() &&
+                      view_.value("type", std::string{}) == "list";
+  const std::string pluginId = plugin_id_;
+
+  ctx_.worker->Submit([this, generation, params, pluginId, append, item,
+                       next] {
+    nlohmann::json view;
+    ctx_.plugins->View(pluginId, params, view);
+    PostToMainThread([this, generation, view, append, item, next] {
+      if (generation != generation_) return;
+      loading_ = false;
+      loaded_ = true;
+      next_ = next;
+
+      const std::string type =
+          view.is_object() ? view.value("type", std::string{}) : std::string{};
+      if (type == "error") {
+        const std::string message =
+            view.value("message", T(ctx_, "未知错误", "Unknown error"));
+        GtkWidget* retry =
+            MakePillButton(T(ctx_, "重试", "Retry"), "view-refresh-symbolic",
+                           G_CALLBACK(&ExtensionPage::OnRetry), this);
+        ShowStatus("dialog-warning-symbolic",
+                   T(ctx_, "扩展出错", "Extension error"), message, retry);
+        return;
+      }
+
+      if (append && type == "list" && view_.is_object() &&
+          view_["items"].is_array()) {
+        for (const auto& entry : ArrayField(view, "items")) {
+          view_["items"].push_back(entry);
+        }
+        RenderList();
+        return;
+      }
+
+      view_ = view;
+      item_ = item;
+      RenderView();
+    });
+  });
+}
+
+void ExtensionPage::RenderView() {
+  ClearBox(content_);
+  const std::string type =
+      view_.is_object() ? view_.value("type", std::string{}) : std::string{};
+  if (type == "list") {
+    RenderList();
+  } else if (type == "detail") {
+    RenderDetail();
+  } else if (type == "text") {
+    RenderText();
+  } else if (view_.is_object() && view_.contains("form")) {
+    RenderForm();
+  } else {
+    ShowStatus("dialog-warning-symbolic",
+               T(ctx_, "没有可显示的视图", "Nothing to show"),
+               T(ctx_, "扩展没有返回页面内容。",
+                  "The extension returned no content."));
+  }
+}
+
+void ExtensionPage::RenderList() {
+  const auto& items = ArrayField(view_, "items");
+
+  GtkWidget* header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget* heading =
+      MakeLabel(view_.value("title", title_), "title-1", false);
+  gtk_widget_set_hexpand(heading, TRUE);
+  gtk_box_append(GTK_BOX(header), heading);
+  GtkWidget* refresh =
+      MakeToolbarButton("view-refresh-symbolic",
+                        T(ctx_, "刷新", "Refresh").c_str());
+  g_signal_connect(refresh, "clicked", G_CALLBACK(&ExtensionPage::OnRetry),
+                   this);
+  gtk_box_append(GTK_BOX(header), refresh);
+  gtk_box_append(GTK_BOX(content_), header);
+
+  if (items.empty()) {
+    gtk_box_append(GTK_BOX(content_),
+                   MakeDimLabel(T(ctx_, "暂无内容", "Nothing here yet"), false));
+  } else {
+    GtkWidget* list = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
+    gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(list), TRUE);
+    gtk_widget_add_css_class(list, "boxed-list");
+    for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+      const nlohmann::json& entry = items[static_cast<std::size_t>(i)];
+      std::string subtitle = entry.value("subtitle", std::string{});
+      const std::string badge = entry.value("badge", std::string{});
+      if (!badge.empty()) {
+        if (!subtitle.empty()) subtitle += " · ";
+        subtitle += badge;
+      }
+      GtkWidget* row = MakeActionRow(entry.value("title", std::string{}),
+                                     subtitle, icon_.c_str());
+      g_object_set_data(G_OBJECT(row), "index",
+                        GINT_TO_POINTER(static_cast<int>(i)));
+      g_signal_connect(row, "activated",
+                       G_CALLBACK(&ExtensionPage::OnRowActivated), this);
+      gtk_list_box_append(GTK_LIST_BOX(list), row);
+    }
+    gtk_box_append(GTK_BOX(content_), list);
+  }
+
+  if (!view_.value("next", std::string{}).empty()) {
+    GtkWidget* more = MakePillButton(T(ctx_, "加载更多", "Load more"),
+                                     "go-down-symbolic",
+                                     G_CALLBACK(&ExtensionPage::OnLoadMore),
+                                     this);
+    gtk_widget_set_halign(more, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(content_), more);
+  }
+
+  if (view_.is_object() && view_.contains("form")) {
+    GtkWidget* compose =
+        MakePillButton(view_.at("form").value("title", T(ctx_, "新建", "New")),
+                       "list-add-symbolic",
+                       G_CALLBACK(&ExtensionPage::OnReply), this);
+    gtk_widget_set_halign(compose, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(content_), compose);
+  }
+
+  gtk_stack_set_visible_child_name(GTK_STACK(root_), "content");
+}
+
+void ExtensionPage::RenderDetail() {
+  GtkWidget* header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget* back =
+      MakeToolbarButton("go-previous-symbolic",
+                        T(ctx_, "返回", "Back").c_str());
+  g_signal_connect(back, "clicked", G_CALLBACK(&ExtensionPage::OnBack), this);
+  gtk_box_append(GTK_BOX(header), back);
+  GtkWidget* heading =
+      MakeLabel(view_.value("title", title_), "title-1", true);
+  gtk_widget_set_hexpand(heading, TRUE);
+  gtk_box_append(GTK_BOX(header), heading);
+  GtkWidget* refresh =
+      MakeToolbarButton("view-refresh-symbolic",
+                        T(ctx_, "刷新", "Refresh").c_str());
+  g_signal_connect(refresh, "clicked", G_CALLBACK(&ExtensionPage::OnRetry),
+                   this);
+  gtk_box_append(GTK_BOX(header), refresh);
+  gtk_box_append(GTK_BOX(content_), header);
+
+  const auto& meta = ArrayField(view_, "meta");
+  if (!meta.empty()) {
+    GtkWidget* fields = MakeFieldList();
+    for (const auto& entry : meta) {
+      if (!entry.is_object()) continue;
+      const std::string value = entry.value("value", std::string{});
+      if (value.empty()) continue;
+      AddField(fields, entry.value("label", std::string{}), value);
+    }
+    gtk_box_append(GTK_BOX(content_), fields);
+  }
+
+  const auto& tags = ArrayField(view_, "tags");
+  if (!tags.empty()) {
+    std::string line;
+    for (const auto& tag : tags) {
+      if (!tag.is_string()) continue;
+      if (!line.empty()) line += "  ";
+      line += "#" + tag.get<std::string>();
+    }
+    gtk_box_append(GTK_BOX(content_), MakeDimLabel(line, true));
+  }
+
+  for (const auto& block : ArrayField(view_, "body")) {
+    if (!block.is_object()) continue;
+    const std::string kind = block.value("kind", std::string("text"));
+    const std::string text =
+        block.value("text", block.value("body", std::string{}));
+    if (text.empty()) continue;
+    gtk_box_append(GTK_BOX(content_),
+                   kind == "heading" ? MakeHeading(text) : MakeBodyLabel(text));
+  }
+
+  if (view_.is_object() && view_.contains("form")) {
+    GtkWidget* reply =
+        MakePillButton(view_.at("form").value("title", T(ctx_, "回复", "Reply")),
+                       "mail-reply-sender-symbolic",
+                       G_CALLBACK(&ExtensionPage::OnReply), this);
+    gtk_widget_set_halign(reply, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(content_), reply);
+  }
+
+  gtk_stack_set_visible_child_name(GTK_STACK(root_), "content");
+}
+
+void ExtensionPage::RenderText() {
+  GtkWidget* heading =
+      MakeLabel(view_.value("title", title_), "title-1", true);
+  gtk_box_append(GTK_BOX(content_), heading);
+  const std::string body =
+      view_.value("text", view_.value("body", std::string{}));
+  gtk_box_append(GTK_BOX(content_), MakeBodyLabel(body));
+  gtk_stack_set_visible_child_name(GTK_STACK(root_), "content");
+}
+
+void ExtensionPage::RenderForm() {
+  form_ = view_.at("form");
+  entries_.clear();
+
+  const std::string title =
+      form_.value("title", T(ctx_, "填写表单", "Form"));
+  gtk_box_append(GTK_BOX(content_), MakeLabel(title, "title-2", false));
+
+  for (const auto& field : ArrayField(form_, "fields")) {
+    if (!field.is_object()) continue;
+    const std::string label = field.value(
+        "label", field.value("key", std::string{}));
+    const bool required = field.value("required", false);
+    gtk_box_append(GTK_BOX(content_),
+                   MakeLabel(label + (required ? " *" : ""), "heading", false));
+
+    GtkWidget* input = nullptr;
+    if (field.value("type", std::string("text")) == "multiline") {
+      GtkWidget* text_view = gtk_text_view_new();
+      gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(text_view), GTK_WRAP_WORD_CHAR);
+      gtk_widget_set_size_request(text_view, -1, 140);
+      GtkWidget* scrolled = MakeScrolled(text_view);
+      gtk_widget_add_css_class(scrolled, "card");
+      input = text_view;
+      gtk_box_append(GTK_BOX(content_), scrolled);
+    } else {
+      GtkWidget* entry = gtk_entry_new();
+      const std::string initial = field.value("initial", std::string{});
+      if (!initial.empty()) gtk_editable_set_text(GTK_EDITABLE(entry),
+                                                  initial.c_str());
+      input = entry;
+      gtk_box_append(GTK_BOX(content_), entry);
+    }
+    entries_.push_back(input);
+  }
+
+  GtkWidget* actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget* submit =
+      MakePillButton(T(ctx_, "提交", "Submit"), "object-select-symbolic",
+                     G_CALLBACK(&ExtensionPage::OnSubmit), this);
+  gtk_box_append(GTK_BOX(actions), submit);
+  GtkWidget* cancel =
+      MakePillButton(T(ctx_, "取消", "Cancel"), "process-stop-symbolic",
+                     G_CALLBACK(&ExtensionPage::OnBack), this);
+  gtk_box_append(GTK_BOX(actions), cancel);
+  gtk_box_append(GTK_BOX(content_), actions);
+
+  gtk_stack_set_visible_child_name(GTK_STACK(root_), "content");
+}
+
+void ExtensionPage::SubmitForm() {
+  const auto& fields = ArrayField(form_, "fields");
+  nlohmann::json values = nlohmann::json::object();
+  for (std::size_t i = 0; i < fields.size() && i < entries_.size(); ++i) {
+    const std::string key = fields[i].value("key", std::string{});
+    if (key.empty()) continue;
+    std::string value;
+    if (GTK_IS_ENTRY(entries_[i])) {
+      const char* text = gtk_editable_get_text(GTK_EDITABLE(entries_[i]));
+      value = text == nullptr ? std::string{} : std::string(text);
+    } else {
+      GtkTextBuffer* buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(
+          entries_[i]));
+      GtkTextIter start{};
+      GtkTextIter end{};
+      gtk_text_buffer_get_bounds(buffer, &start, &end);
+      char* text = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
+      value = text == nullptr ? std::string{} : std::string(text);
+      g_free(text);
+    }
+    if (fields[i].value("required", false) && Trim(value).empty()) {
+      if (ctx_.toast) {
+        ctx_.toast(T(ctx_, "请填写: ", "Required: ") + key);
+      }
+      return;
+    }
+    values[key] = value;
+  }
+
+  nlohmann::json document = form_;
+  document["values"] = std::move(values);
+
+  const std::string pluginId = plugin_id_;
+  const int generation = ++generation_;
+  ctx_.worker->Submit([this, generation, pluginId, document] {
+    nlohmann::json view;
+    std::string message;
+    std::string error;
+    const bool ok = ctx_.plugins->Submit(pluginId, document, view, message,
+                                         error);
+    PostToMainThread([this, generation, ok, view, message, error] {
+      if (generation != generation_) return;
+      if (!ok) {
+        if (ctx_.toast) ctx_.toast(error);
+        return;
+      }
+      if (!message.empty() && ctx_.toast) ctx_.toast(message);
+      const std::string type =
+          view.is_object() ? view.value("type", std::string{}) : std::string{};
+      if (!type.empty() && type != "error") {
+        view_ = view;
+        item_ = view.value("item", item_);
+        RenderView();
+      } else {
+        Load(item_, {});
+      }
+    });
+  });
+}
+
+void ExtensionPage::ShowStatus(const std::string& icon,
+                               const std::string& title,
+                               const std::string& description,
+                               GtkWidget* child) {
+  adw_status_page_set_icon_name(ADW_STATUS_PAGE(status_), icon.c_str());
+  adw_status_page_set_title(ADW_STATUS_PAGE(status_), title.c_str());
+  adw_status_page_set_description(ADW_STATUS_PAGE(status_),
+                                  description.c_str());
+  adw_status_page_set_child(ADW_STATUS_PAGE(status_), child);
+  gtk_stack_set_visible_child_name(GTK_STACK(root_), "status");
+}
+
+void ExtensionPage::OnRowActivated(AdwActionRow* row, gpointer data) {
+  auto* self = static_cast<ExtensionPage*>(data);
+  const int index = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "index"));
+  const auto& items = ArrayField(self->view_, "items");
+  if (index < 0 || index >= static_cast<int>(items.size())) return;
+  const std::string id = items[static_cast<std::size_t>(index)].value(
+      "id", std::string{});
+  if (id.empty()) return;
+  self->Load(id, {});
+}
+
+void ExtensionPage::OnBack(GtkButton*, gpointer data) {
+  auto* self = static_cast<ExtensionPage*>(data);
+  self->form_ = nlohmann::json();
+  self->entries_.clear();
+  if (!self->item_.empty()) {
+    self->item_.clear();
+    self->Load({}, {});
+    return;
+  }
+  self->RenderView();
+}
+
+void ExtensionPage::OnReply(GtkButton*, gpointer data) {
+  auto* self = static_cast<ExtensionPage*>(data);
+  if (!self->view_.is_object() || !self->view_.contains("form")) return;
+  ClearBox(self->content_);
+  self->RenderForm();
+}
+
+void ExtensionPage::OnSubmit(GtkButton*, gpointer data) {
+  static_cast<ExtensionPage*>(data)->SubmitForm();
+}
+
+void ExtensionPage::OnRetry(GtkButton*, gpointer data) {
+  auto* self = static_cast<ExtensionPage*>(data);
+  self->Load(self->item_, {});
+}
+
+void ExtensionPage::OnLoadMore(GtkButton*, gpointer data) {
+  auto* self = static_cast<ExtensionPage*>(data);
+  const std::string next = self->view_.value("next", std::string{});
+  if (!next.empty()) self->Load({}, next);
+}
+
+}  // namespace spark::gtk

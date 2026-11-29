@@ -7,7 +7,6 @@
 
 #include "api/client.h"
 #include "config.h"
-#include "forum/client.h"
 #include "plugin/host.h"
 
 namespace {
@@ -44,8 +43,7 @@ int main() {
   config.forum.token = "secret-forum-token";
 
   spark::ApiClient api(config.EffectiveMain(), false, config.token.plaintext);
-  spark::ForumClient forum(config.EffectiveForum(), false, config.forum.token);
-  spark::PluginHost host(&api, &forum, &config);
+  spark::PluginHost host(&api, &config);
 
   // A missing or empty directory is a normal installation without plugins.
   if (host.LoadDirectory("/nonexistent/spark-plugin-directory") != 0) {

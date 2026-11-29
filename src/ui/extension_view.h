@@ -1,0 +1,108 @@
+#pragma once
+
+#include <algorithm>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <ftxui/component/event.hpp>
+#include <ftxui/dom/elements.hpp>
+#include <nlohmann/json.hpp>
+
+#include "plugin/host.h"
+#include "worker.h"
+
+namespace spark {
+
+// Renders the pages contributed by ABI 2 extensions.
+//
+// The frontend knows nothing about individual features (forum, news, ...): it
+// asks the host for the pages, calls View() for a page and renders the view
+// document the extension returns. The document format is documented in
+// dev-docs/PLUGINS.md and only ever grows new node types.
+class ExtensionView {
+ public:
+  using StatusFn = std::function<void(std::string)>;
+  using EditorFn = std::function<std::optional<std::string>(
+      const std::string& initial, const std::string& prefix,
+      std::string& error)>;
+
+  ExtensionView(PluginHost& plugins, Worker& worker, StatusFn status,
+                EditorFn editor);
+
+  void SetLanguage(const std::string& lang) { lang_ = lang; }
+  // Terminal size, used to wrap text in the extension so every frontend shows
+  // the same layout. Kept from the last render.
+  void SetSize(int columns, int rows) {
+    width_ = std::max(20, columns - 6);
+    rows_ = std::max(8, rows);
+  }
+
+  // Called when the tab becomes visible. Loads the page list and the first
+  // page on demand.
+  void Activate();
+  // Re-fetches the current page (r / F5).
+  void Reload();
+
+  bool HandleEvent(const ftxui::Event& event);
+  ftxui::Element Render();
+
+ private:
+  struct FormState {
+    bool active = false;
+    bool busy = false;
+    nlohmann::json doc;
+    std::vector<std::string> values;
+    std::vector<std::size_t> cursors;
+    int field = 0;
+    std::string pluginId;
+    std::string message;
+  };
+
+  void LoadPages();
+  void LoadView(const std::string& item, const std::string& next);
+  void OpenItem(int index);
+  void OpenForm();
+  void SubmitForm();
+  void Back();
+  bool HandleFormKey(const ftxui::Event& event);
+  bool HandleListKey(const ftxui::Event& event);
+  bool HandleDetailKey(const ftxui::Event& event);
+
+  const PluginPage* CurrentPage() const;
+  std::string Tr(const std::string& zh, const std::string& en) const;
+  std::string ViewType() const;
+  ftxui::Element RenderPicker();
+  ftxui::Element RenderList();
+  ftxui::Element RenderDetail();
+  ftxui::Element RenderForm();
+  ftxui::Element RenderText();
+  ftxui::Element RenderError();
+
+  PluginHost& plugins_;
+  Worker& worker_;
+  StatusFn status_;
+  EditorFn editor_;
+  std::string lang_ = "zh-cn";
+
+  std::vector<PluginPage> pages_;
+  int page_ = -1;  // index into pages_, -1 = page picker
+  int pageSelected_ = 0;
+
+  nlohmann::json view_;
+  std::string item_;   // opened item id, empty on a list page
+  std::string next_;   // cursor for the next page of a list
+  std::vector<std::string> trail_;  // item ids for Back()
+  int selected_ = 0;
+  int scroll_ = 0;
+  bool loading_ = false;
+  std::string error_;
+  int generation_ = 0;
+  int width_ = 80;
+  int rows_ = 24;
+
+  FormState form_;
+};
+
+}  // namespace spark

@@ -35,14 +35,10 @@ class DetailHandle {
 
 // Fetches a news/contact/platform item and fills a newly pushed detail page.
 void OpenItemDetail(const PageContext& ctx, const ListItem& item);
-// Fetches a Flarum discussion and fills a newly pushed detail page.
-void OpenForumThread(const PageContext& ctx, const ForumDiscussion& discussion);
-
 // Builders used once the data is available. They return a scrolled widget.
 GtkWidget* BuildItemDetail(const PageContext& ctx, const std::string& kind,
                            const std::string& title,
                            const nlohmann::json& data);
-GtkWidget* BuildForumThread(const PageContext& ctx, const ForumThread& thread);
 GtkWidget* BuildMeDetail(const PageContext& ctx, const nlohmann::json& data);
 
 }  // namespace spark::gtk

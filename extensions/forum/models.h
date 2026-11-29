@@ -5,9 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "api/models.h"
-
-namespace spark {
+namespace spark::forum_ext {
 
 struct ForumTag {
   std::string id;
@@ -92,4 +90,4 @@ std::string ForumDisplayName(const ForumUser& user);
 // Turns Flarum's ISO 8601 timestamps into a compact "YYYY-MM-DD HH:MM" string.
 std::string FormatForumDate(const std::string& iso);
 
-}  // namespace spark
+}  // namespace spark::forum_ext

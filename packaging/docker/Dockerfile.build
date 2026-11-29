@@ -1,0 +1,33 @@
+# Reproducible build/test container for spark-client on Debian trixie.
+#
+# Build it once, then run packaging/docker/build.sh:
+#
+#   docker build -t spark-client-build packaging/docker
+#
+# The image only carries the toolchain. The repository is mounted at /src so
+# the sources never get copied into the image.
+FROM debian:trixie
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential \
+      cmake \
+      ninja-build \
+      pkg-config \
+      libssl-dev \
+      libftxui-dev \
+      libgtk-4-dev \
+      libadwaita-1-dev \
+      nlohmann-json3-dev \
+      libcpp-httplib-dev \
+      dpkg-dev \
+      file \
+      patch \
+      git \
+      ca-certificates \
+      python3 \
+      binutils \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src

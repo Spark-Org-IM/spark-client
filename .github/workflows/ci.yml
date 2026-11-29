@@ -59,12 +59,26 @@ jobs:
             echo "tag ${GITHUB_REF_NAME} does not match VERSION v${version}" >&2
             exit 1
           fi
-          # Only tag builds package sparkapp-gui, so the GUI is compiled
+          # Only tag builds package sparkapp-gtk, so the GTK frontend is compiled
           # into this build tree exclusively for releases.
           gtk=OFF
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then gtk=ON; fi
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DSPARK_TUI_BUILD_GTK=$gtk
+
+      # spark_core is linked by every frontend, so it must stay free of UI
+      # toolkits. FTXUI is a TUI-only dependency; a stray include in core
+      # would drag it into the GTK/Qt/Windows builds.
+      - name: Guard core against UI toolkits
+        run: |
+          set -eu
+          leaked="$(grep -RIl 'ftxui' src --include='*.cpp' --include='*.h' \
+            | grep -vE '^src/(ui|tui)/' || true)"
+          if [ -n "$leaked" ]; then
+            echo "ftxui leaked outside the TUI frontend:" >&2
+            echo "$leaked" >&2
+            exit 1
+          fi
 
       - name: Build
         run: cmake --build build --parallel 4
@@ -242,7 +256,7 @@ jobs:
 
       - name: Build GTK frontend
         if: steps.detect.outputs.present == 'true'
-        run: cmake --build build-gtk --target spark-gui --parallel 4
+        run: cmake --build build-gtk --target spark-gtk --parallel 4
 
   source:
     name: debian-source

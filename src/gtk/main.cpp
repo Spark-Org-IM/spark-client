@@ -64,7 +64,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (opts.showVersion) {
-    std::cout << "spark-gui " SPARK_TUI_VERSION << "\n";
+    std::cout << "spark-gtk " SPARK_TUI_VERSION << "\n";
     return 0;
   }
 

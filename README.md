@@ -2,7 +2,7 @@
 
 Spark ORG 客户端，包含终端前端 `spark-tui`（基于
 [FTXUI](https://github.com/ArthurSonzogni/FTXUI)）和 GTK4 / libadwaita 前端
-`spark-gui`，共享同一套 `spark_core`，使用 C++20。
+`spark-gtk`，共享同一套 `spark_core`，使用 C++20。
 
 ## 功能
 
@@ -213,9 +213,9 @@ display_name = 'Jianyin Li'
 
 | 命令 | 所属包 | 行为 |
 | --- | --- | --- |
-| `spark-client` | `sparkapp-core` | 检测会话，`exec` 到 `spark-gui` 或 `spark-tui` |
+| `spark-client` | `sparkapp-core` | 检测会话，`exec` 到 `spark-gtk` 或 `spark-tui` |
 | `spark-tui` | `sparkapp-tui` | 只运行终端界面，不做任何 GUI 判断 |
-| `spark-gui` | `sparkapp-gui` | 只运行 GTK 界面，不做任何终端判断 |
+| `spark-gtk` | `sparkapp-gtk` | 只运行 GTK 界面，不做任何终端判断 |
 
 `spark-client` 的判定顺序与 `--ui` / `SPARK_UI` 一致：
 
@@ -320,13 +320,13 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    ```
 3. `.github/workflows/ci.yml` 在 push / PR 时只做**构建和单元测试**，方便合并前
    快速检查；打包和上传产物只在 `v*` tag 上执行：
-   - Linux amd64 / arm64：`sparkapp-core`、`sparkapp-tui`、`sparkapp-gui`
+   - Linux amd64 / arm64：`sparkapp-core`、`sparkapp-tui`、`sparkapp-gtk`
      三个 `.deb`；
    - Windows amd64 / arm64：`.zip`（静态链接 OpenSSL，单 exe）；
    - Debian 源码包（native）：`.dsc` + `.tar.xz` + `.changes` + `.buildinfo`；
-   - GTK 前端 `spark-gui` 在独立的 `gtk-framework` 任务里做分支 / PR 的快速
+   - GTK 前端 `spark-gtk` 在独立的 `gtk-framework` 任务里做分支 / PR 的快速
      构建检查（仅当 `src/gtk/` 存在）；tag 构建时由 Linux 任务一并编译并生成
-     `sparkapp-gui` 的 `.deb`。
+     `sparkapp-gtk` 的 `.deb`。
 
    Release 页面按下面方式发布：
 
@@ -352,7 +352,7 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    # Debian / Ubuntu：解压对应架构的 tar，按需安装
    #   - core：共享库 + spark-client，不依赖 GTK
    #   - tui ：终端前端，不依赖 GTK
-   #   - gui ：GTK 前端，依赖 core + libgtk-4-1 + libadwaita-1-0
+   #   - gtk ：GTK 前端，依赖 core + libgtk-4-1 + libadwaita-1-0
    tar -xzf spark-client_0.4.2_linux-amd64.tar.gz
    cd spark-client-0.4.2-linux-amd64
    sha256sum -c SHA256SUMS
@@ -361,7 +361,7 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    sudo apt install ./sparkapp-core_0.4.2_amd64.deb \
                     ./sparkapp-gui_0.4.2_amd64.deb
 
-   # 统一入口：按会话自动启动 spark-gui 或 spark-tui
+   # 统一入口：按会话自动启动 spark-gtk 或 spark-tui
    spark-client
    ```
    Windows 解压 `spark-client_0.4.2_windows-amd64.zip` 或
@@ -375,13 +375,13 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    - `sparkapp-core`：共享 `libsparkapp-core.so`、配置、API 逻辑、统一入口
      `spark-client`，以及两个前端共用的桌面图标；不依赖 GTK / FTXUI；
    - `sparkapp-tui`：`spark-tui` 可执行文件，依赖 `sparkapp-core`，不依赖 GTK；
-   - `sparkapp-gui`：`spark-gui` 可执行文件和桌面项，依赖 `sparkapp-core`、
+   - `sparkapp-gtk`：`spark-gtk` 可执行文件和桌面项，依赖 `sparkapp-core`、
      `libgtk-4-1`、`libadwaita-1-0`，不依赖 FTXUI。
 
    三个包共用同一个配置目录，可以只装 TUI、只装 GUI，或两个前端都装。
    默认 `.desktop` 也可以写 `spark-client`，由统一入口按会话选择前端。
 
-   `spark-client` 只负责选择前端，不做界面：图形会话启动 `spark-gui`，
+   `spark-client` 只负责选择前端，不做界面：图形会话启动 `spark-gtk`，
    终端 / SSH 启动 `spark-tui`；如果只装了 `sparkapp-core`，它会直接提示
    缺少哪个前端（图形会话下用 zenity/kdialog 弹窗），不会静默失败。
 
@@ -493,7 +493,7 @@ sudo apt install ./sparkapp-core_*.deb ./sparkapp-gui_*.deb
 依赖计算：
 
 - `sparkapp-core` 用 `dpkg-shlibdeps` 自动计算；
-- `sparkapp-tui` / `sparkapp-gui` 使用显式依赖（core + 各自的 UI 库），
+- `sparkapp-tui` / `sparkapp-gtk` 使用显式依赖（core + 各自的 UI 库），
   这样 TUI 不会带进 GTK、GUI 不会带进 FTXUI；
 - 需要完全手写依赖时可以加 `-DSPARK_TUI_DEB_SHLIBDEPS=OFF`。
 
@@ -521,7 +521,7 @@ sudo apt install ./sparkapp-core_*.deb ./sparkapp-gui_*.deb
 
 `spark_core`（`api/`、`forum/`、`config.*`、`service_source.*`、`util.*`、
 `worker.*`、`ui/render_detail.*`）不依赖 FTXUI，是可以被其它前端复用的
-业务层。TUI 只是其中一种前端；GTK 前端 `spark-gui` 同样直接链接
+业务层。TUI 只是其中一种前端；GTK 前端 `spark-gtk` 同样直接链接
 `spark_core`，不要把 API / 配置 / 服务源逻辑复制到界面层。
 
 GTK / GNOME 前端设计、GUI/TUI 启动检测、libadwaita 主题和打包方式见

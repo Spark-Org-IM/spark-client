@@ -1,3 +1,9 @@
+spark-client (0.5.0) unstable; urgency=medium
+
+  * Release 0.5.0.
+
+ -- Jianyin Li <jianyin@sparkorg.dpdns.org>  Sun, 29 Nov 2026 14:07:02 +0800
+
 spark-client (0.4.2) unstable; urgency=medium
 
   * Release 0.4.2.

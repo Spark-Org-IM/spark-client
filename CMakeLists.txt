@@ -194,7 +194,7 @@ target_compile_definitions(spark-tui PRIVATE
 target_compile_options(spark-tui PRIVATE ${SPARK_TUI_WARNING_FLAGS})
 
 # ---------------------------------------------------------------------------
-# Dispatcher (ships with sparkapp-core, picks spark-gui or spark-tui)
+# Dispatcher (ships with sparkapp-core, picks spark-gtk or spark-tui)
 # ---------------------------------------------------------------------------
 if(UNIX AND NOT APPLE)
   add_executable(spark-client src/entry/main.cpp)
@@ -217,7 +217,7 @@ if(SPARK_TUI_BUILD_GTK)
   pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4)
   pkg_check_modules(ADWAITA REQUIRED IMPORTED_TARGET libadwaita-1)
 
-  add_executable(spark-gui
+  add_executable(spark-gtk
     src/gtk/main.cpp
     src/gtk/application.cpp
     src/gtk/widgets.cpp
@@ -228,20 +228,20 @@ if(SPARK_TUI_BUILD_GTK)
     src/gtk/pages/me_page.cpp
     src/gtk/pages/plugins_page.cpp
   )
-  target_link_libraries(spark-gui PRIVATE
+  target_link_libraries(spark-gtk PRIVATE
     spark_core
     PkgConfig::GTK4
     PkgConfig::ADWAITA
   )
-  target_compile_definitions(spark-gui PRIVATE
+  target_compile_definitions(spark-gtk PRIVATE
     SPARK_TUI_VERSION="${PROJECT_VERSION}")
-  target_compile_options(spark-gui PRIVATE ${SPARK_TUI_WARNING_FLAGS})
+  target_compile_options(spark-gtk PRIVATE ${SPARK_TUI_WARNING_FLAGS})
 
-  install(TARGETS spark-gui
-          RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT gui)
-  install(FILES packaging/spark-gui.desktop
+  install(TARGETS spark-gtk
+          RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT gtk)
+  install(FILES packaging/spark-gtk.desktop
           DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
-          COMPONENT gui)
+          COMPONENT gtk)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -316,25 +316,25 @@ option(SPARK_TUI_DEB_SHLIBDEPS
 set(CPACK_DEB_COMPONENT_INSTALL ON)
 set(_spark_tui_components core tui)
 if(SPARK_TUI_BUILD_GTK)
-  list(APPEND _spark_tui_components gui)
+  list(APPEND _spark_tui_components gtk)
 endif()
 set(CPACK_COMPONENT_CORE_DESCRIPTION
     "Shared runtime: API and forum clients, configuration and the plugin loader.")
 set(CPACK_COMPONENT_TUI_DESCRIPTION
     "Terminal frontend for Spark ORG news, contacts, platforms and the Flarum forum.")
 if(SPARK_TUI_BUILD_GTK)
-  set(CPACK_COMPONENT_GUI_DESCRIPTION
+  set(CPACK_COMPONENT_GTK_DESCRIPTION
       "GTK4 / libadwaita frontend for Spark ORG news, contacts, platforms and the Flarum forum.")
 endif()
 set(CPACK_COMPONENTS_ALL ${_spark_tui_components})
 set(CPACK_DEBIAN_CORE_PACKAGE_NAME "sparkapp-core")
 set(CPACK_DEBIAN_TUI_PACKAGE_NAME  "sparkapp-tui")
-set(CPACK_DEBIAN_GUI_PACKAGE_NAME  "sparkapp-gui")
+set(CPACK_DEBIAN_GTK_PACKAGE_NAME  "sparkapp-gtk")
 # All binary packages come from the spark-client source package; reprepro
 # rejects a binary whose Source does not match the .dsc.
 set(CPACK_DEBIAN_CORE_PACKAGE_SOURCE "spark-client")
 set(CPACK_DEBIAN_TUI_PACKAGE_SOURCE  "spark-client")
-set(CPACK_DEBIAN_GUI_PACKAGE_SOURCE  "spark-client")
+set(CPACK_DEBIAN_GTK_PACKAGE_SOURCE  "spark-client")
 # Plugins are separate packages from separate sources. They depend on this
 # virtual package instead of an exact core version, so the ABI version decides
 # compatibility and plugin releases can move independently.
@@ -343,9 +343,9 @@ set(CPACK_DEBIAN_CORE_PACKAGE_PROVIDES "spark-plugin-abi-${SPARK_PLUGIN_ABI_VERS
 if(SPARK_TUI_DEB_SHLIBDEPS)
   set(CPACK_DEBIAN_CORE_PACKAGE_SHLIBDEPS ON)
   set(CPACK_DEBIAN_TUI_PACKAGE_SHLIBDEPS OFF)
-  set(CPACK_DEBIAN_GUI_PACKAGE_SHLIBDEPS OFF)
+  set(CPACK_DEBIAN_GTK_PACKAGE_SHLIBDEPS OFF)
   if(SPARK_TUI_BUILD_GTK)
-    set(CPACK_DEBIAN_GUI_PACKAGE_DEPENDS
+    set(CPACK_DEBIAN_GTK_PACKAGE_DEPENDS
         "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libgtk-4-1, libadwaita-1-0, libc6, libstdc++6")
   endif()
   set(_spark_tui_depends "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libc6, libstdc++6")
@@ -358,9 +358,9 @@ if(SPARK_TUI_DEB_SHLIBDEPS)
 else()
   set(CPACK_DEBIAN_CORE_PACKAGE_SHLIBDEPS OFF)
   set(CPACK_DEBIAN_TUI_PACKAGE_SHLIBDEPS OFF)
-  set(CPACK_DEBIAN_GUI_PACKAGE_SHLIBDEPS OFF)
+  set(CPACK_DEBIAN_GTK_PACKAGE_SHLIBDEPS OFF)
   if(SPARK_TUI_BUILD_GTK)
-    set(CPACK_DEBIAN_GUI_PACKAGE_DEPENDS
+    set(CPACK_DEBIAN_GTK_PACKAGE_DEPENDS
         "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libgtk-4-1, libadwaita-1-0, libc6, libstdc++6")
   endif()
   set(CPACK_DEBIAN_CORE_PACKAGE_DEPENDS

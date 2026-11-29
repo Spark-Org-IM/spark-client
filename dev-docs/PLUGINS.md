@@ -141,7 +141,7 @@ ctest --test-dir build --output-on-failure
   `sparkapp-core` 上提供 `spark-plugin-abi-<N>` 虚拟包（`N` 即
   `SPARK_PLUGIN_ABI_VERSION`）；
 - 插件包自己声明依赖 `spark-plugin-abi-<N>`，ABI 变化后旧插件不会被错误安装；
-- `sparkapp-tui` / `sparkapp-gui` **不依赖**任何插件；
+- `sparkapp-tui` / `sparkapp-gtk` **不依赖**任何插件；
 - 插件安装到 `<libdir>/spark-client/plugins/`。
 
 官方插件：

@@ -9,13 +9,13 @@
 - `spark_core`：配置、服务源、Spark API、Flarum API、渲染无关的模型，**不依赖 FTXUI**；
 - `spark-client`：随 `sparkapp-core` 安装的入口，检测会话后 `exec` 前端；
 - `spark-tui`：FTXUI 终端前端，永远是 TUI；
-- `spark-gui`：GTK4 + libadwaita 前端，永远是 GUI，当前处于只读框架阶段。
+- `spark-gtk`：GTK4 + libadwaita 前端，永远是 GUI，当前处于只读框架阶段。
 
 ```text
 spark_core
    ├── spark-client  (会话检测 / 分发)
    ├── spark-tui     (FTXUI)
-   └── spark-gui     (GTK4 / libadwaita)
+   └── spark-gtk     (GTK4 / libadwaita)
 ```
 
 不要在 GTK 代码里直接调用 `src/ui/app.cpp` 的 `App` 类。管理新闻、论坛、
@@ -73,7 +73,7 @@ src/
 
 - `spark-client`：只做 `auto` 判断并 `exec` 下面两个之一，随 core 包发布；
 - `spark-tui`：终端前端，行为不变；
-- `spark-gui`：GTK 前端。
+- `spark-gtk`：GTK 前端。
 
 分开二进制比“一个 exe 同时塞 FTXUI 和 GTK”更容易打包、测试和排查问题。
 
@@ -89,7 +89,7 @@ if(SPARK_TUI_BUILD_GTK)
   pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4)
   pkg_check_modules(ADWAITA REQUIRED IMPORTED_TARGET libadwaita-1)
 
-  add_executable(spark-gui
+  add_executable(spark-gtk
     src/gtk/main.cpp
     src/gtk/application.cpp
     src/gtk/widgets.cpp
@@ -99,17 +99,17 @@ if(SPARK_TUI_BUILD_GTK)
     src/gtk/pages/forum_page.cpp
     src/gtk/pages/me_page.cpp
   )
-  target_link_libraries(spark-gui PRIVATE
+  target_link_libraries(spark-gtk PRIVATE
     spark_core
     PkgConfig::GTK4
     PkgConfig::ADWAITA
   )
-  target_compile_options(spark-gui PRIVATE ${SPARK_TUI_WARNING_FLAGS})
+  target_compile_options(spark-gtk PRIVATE ${SPARK_TUI_WARNING_FLAGS})
 
-  install(TARGETS spark-gui RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
-  install(FILES packaging/spark-gui.desktop
+  install(TARGETS spark-gtk RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+  install(FILES packaging/spark-gtk.desktop
           DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
-  install(FILES packaging/spark-gui.metainfo.xml
+  install(FILES packaging/spark-gtk.metainfo.xml
           DESTINATION "${CMAKE_INSTALL_DATADIR}/metainfo")
 endif()
 ```
@@ -185,7 +185,7 @@ libadwaita 1.4+；`AdwSwitchRow` 需要 1.4+；关于页在 1.5+ 使用
 
 判断逻辑只放在 `sparkapp-core` 的入口 `spark-client` 里：
 
-- `spark-gui` 永远是 GUI，不做任何会话检测；
+- `spark-gtk` 永远是 GUI，不做任何会话检测；
 - `spark-tui` 永远是 TUI，不做任何 GUI 判断；
 - `spark-client` 检测会话后 `exec` 对应前端，交给内核替换进程，不额外
   派生常驻进程。
@@ -265,7 +265,7 @@ UiMode DetectUiMode(UiMode requested) {
 }
 ```
 
-`spark-gui` 固定 `Gtk`，`spark-tui` 固定 `Tui`；只有 `spark-client`
+`spark-gtk` 固定 `Gtk`，`spark-tui` 固定 `Tui`；只有 `spark-client`
 需要跑上面的 `Auto` 逻辑，代码在 `src/entry/main.cpp`。
 
 前端查找顺序：先找 `spark-client` 同目录（Debian 下都在 `/usr/bin`，
@@ -274,7 +274,7 @@ UiMode DetectUiMode(UiMode requested) {
 只安装 `sparkapp-core` 时，`spark-client` 必须给出明确错误而不是静默退出：
 
 ```text
-未找到 spark-gui：请安装 sparkapp-gui 软件包（GTK 前端），
+未找到 spark-gtk：请安装 sparkapp-gtk 软件包（GTK 前端），
 或在终端安装 sparkapp-tui。
 ```
 
@@ -283,11 +283,11 @@ stderr。`spark-client` 不链接 GTK，所以 core 包不会因此新增 GTK �
 
 ### 5.3 从 TUI 启动 GUI
 
-不要在 TUI 里 `system("spark-gui")`。推荐用 GIO 或 DBus 激活：
+不要在 TUI 里 `system("spark-gtk")`。推荐用 GIO 或 DBus 激活：
 
-- 首选：给 `spark-gui.desktop` 加 `DBusActivatable=true`，通过
+- 首选：给 `spark-gtk.desktop` 加 `DBusActivatable=true`，通过
   `org.freedesktop.Application.Activate` 让已运行的 GUI 抬起窗口；
-- 没有运行实例时，用 `g_app_info_launch()` 启动 `spark-gui.desktop`；
+- 没有运行实例时，用 `g_app_info_launch()` 启动 `spark-gtk.desktop`；
 - 必须脱离终端时，用 `g_subprocess_new()` 并设置
   `G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE`，
   不要把 GUI 的 stdout 留在 TUI 的终端里。
@@ -308,7 +308,7 @@ spark-tui
 
 ## 6. .desktop 与打包
 
-GUI 桌面项（`packaging/spark-gui.desktop`）：
+GUI 桌面项（`packaging/spark-gtk.desktop`）：
 
 ```ini
 [Desktop Entry]
@@ -316,7 +316,7 @@ Type=Application
 Name=Spark ORG
 GenericName=Spark ORG Client
 Comment=Browse Spark ORG news, contacts, platforms and the forum
-Exec=spark-gui %U
+Exec=spark-gtk %U
 Icon=spark-tui
 Terminal=false
 Categories=Network;News;InstantMessaging;
@@ -340,7 +340,7 @@ Type=Application
 Categories=Network;
 ```
 
-GUI 还需要 AppStream 元数据 `packaging/spark-gui.metainfo.xml`，包含
+GUI 还需要 AppStream 元数据 `packaging/spark-gtk.metainfo.xml`，包含
 `id`、`name`、`summary`、`description`、`launchable`、`provides` 和截图。
 `launchable` 必须和 desktop 文件名/应用 ID 对应。
 
@@ -348,7 +348,7 @@ Debian 打包拆成三个二进制包（CMake 组件 `core` / `tui` / `gui`）�
 
 - `sparkapp-core`：共享库、`spark-client` 入口、桌面图标，不依赖 GTK / FTXUI；
 - `sparkapp-tui`：TUI，依赖 `sparkapp-core`，不依赖 GTK；
-- `sparkapp-gui`：GTK 前端，依赖 `sparkapp-core`、`libgtk-4-1`、
+- `sparkapp-gtk`：GTK 前端，依赖 `sparkapp-core`、`libgtk-4-1`、
   `libadwaita-1-0`，不依赖 FTXUI；
 - 三者共享同一个 `spark_core` 源码和配置目录，可以只装 TUI、只装 GUI，
   或两个前端都装。
@@ -361,8 +361,8 @@ sparkapp-core: usr/bin/spark-client
                usr/share/icons/hicolor/scalable/apps/spark-tui.svg
 sparkapp-tui:  usr/bin/spark-tui
                usr/share/applications/spark-tui.desktop
-sparkapp-gui:  usr/bin/spark-gui
-               usr/share/applications/spark-gui.desktop
+sparkapp-gtk:  usr/bin/spark-gtk
+               usr/share/applications/spark-gtk.desktop
 ```
 
 `SPARK_TUI_BUILD_GTK=ON` 时 CMake 才会把 `gui` 组件加进
@@ -372,14 +372,14 @@ sparkapp-gui:  usr/bin/spark-gui
 
 CI 的行为：
 
-- 分支 / PR：单独的 `gtk-framework` 任务只编译 `spark-gui`，用于快速检查；
-- `v*` tag：Linux 打包任务打开 GTK 构建，生成 `sparkapp-gui` 的 `.deb`；
+- 分支 / PR：单独的 `gtk-framework` 任务只编译 `spark-gtk`，用于快速检查；
+- `v*` tag：Linux 打包任务打开 GTK 构建，生成 `sparkapp-gtk` 的 `.deb`；
   “解压即用”的 Linux tar 仍然只带 core + TUI，因为 GUI 需要系统的 GTK
   运行库和桌面环境。
 
 `.desktop` 的 `Exec` 也可以直接写 `spark-client`，这样同一个条目在终端、
 SSH、桌面启动器下都能落到正确的前端；只有需要强制某个前端时才写
-`spark-tui` / `spark-gui`。
+`spark-tui` / `spark-gtk`。
 
 ## 7. 后台任务与线程模型
 
@@ -538,12 +538,12 @@ cmake --build build
 无头环境：
 
 ```bash
-xvfb-run -a ./build/spark-gui
+xvfb-run -a ./build/spark-gtk
 ```
 
 手工检查：
 
-- 从终端运行 `spark-gui`：应打开 GTK 窗口；
+- 从终端运行 `spark-gtk`：应打开 GTK 窗口；
 - 从 `.desktop` 启动：应打开 GTK 窗口，且已有窗口时抬起而不是开第二个；
 - 在终端运行 `spark-tui`：仍然是 TUI，不受 `DISPLAY` 影响；
 - SSH 会话运行 `spark`：选择 TUI；
@@ -565,7 +565,7 @@ xvfb-run -a ./build/spark-gui
 4. **登录**（下一步）：设备码登录、论坛账号登录、令牌刷新，写操作前的
    权限检查；
 5. **管理功能**：新闻管理、论坛管理、回复、发主题、API 工具；
-6. **打包**：拆 `sparkapp-core` / `sparkapp-tui` / `sparkapp-gui` 二进制包，补
+6. **打包**：拆 `sparkapp-core` / `sparkapp-tui` / `sparkapp-gtk` 二进制包，补
    desktop、metainfo、图标和 CI；
 7. **搜索与偏好**：搜索页，语言 / 服务源设置从设置窗口下沉到页面。
 

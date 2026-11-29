@@ -37,6 +37,7 @@ jobs:
 
       - name: Install build dependencies
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build libssl-dev libsqlite3-dev dpkg-dev patchelf file
@@ -44,6 +45,7 @@ jobs:
       - name: Install GTK packaging dependencies
         if: github.ref_type == 'tag'
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
           sudo apt-get install -y --no-install-recommends \
             libgtk-4-dev libadwaita-1-dev pkg-config
 
@@ -55,6 +57,7 @@ jobs:
 
       - name: Configure
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
           version=$(head -n 1 VERSION | tr -d '[:space:]')
           if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
             echo "tag ${GITHUB_REF_NAME} does not match VERSION v${version}" >&2
@@ -72,6 +75,7 @@ jobs:
       # would drag it into the GTK/Qt/Windows builds.
       - name: Guard core against UI toolkits
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
           set -eu
           leaked="$(grep -RIl 'ftxui' src --include='*.cpp' --include='*.h' \
             | grep -vE '^src/(ui|tui)/' || true)"
@@ -82,15 +86,20 @@ jobs:
           fi
 
       - name: Build
-        run: cmake --build build --parallel 4
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
+          cmake --build build --parallel 4
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
+          ctest --test-dir build --output-on-failure
 
       # Plugins are never built here. This only proves that the installed
       # plugin SDK is self-contained and usable by an out-of-tree project.
       - name: Plugin SDK smoke test
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
           cat > /tmp/spark_sdk_smoke.cpp <<'EOF'
           #include <string>
 
@@ -119,6 +128,7 @@ jobs:
       - name: Package .deb
         if: github.ref_type == 'tag'
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
           cd build
           cpack -G DEB
           ls -l ./*.deb
@@ -130,6 +140,15 @@ jobs:
           name: spark-client-linux-${{ matrix.arch }}
           path: build/*.deb
           if-no-files-found: error
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ github.job }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/job.log
+          if-no-files-found: warn
+          retention-days: 14
 
   windows:
     name: windows-${{ matrix.arch }}
@@ -184,13 +203,18 @@ jobs:
             '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded',
             '-DCMAKE_BUILD_TYPE=Release'
           )
-          cmake @args
+          cmake @args 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'job.log') -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build
-        run: cmake --build build --config Release --parallel 4
+        run: |
+          cmake --build build --config Release --parallel 4 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'job.log') -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: |
+          ctest --test-dir build -C Release --output-on-failure 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'job.log') -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package Windows executable
         if: github.ref_type == 'tag'
@@ -219,6 +243,15 @@ jobs:
             build/SHA256SUMS-windows-${{ matrix.arch }}
           if-no-files-found: error
 
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ github.job }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/job.log
+          if-no-files-found: warn
+          retention-days: 14
+
   gtk:
     name: gtk-framework
     # Tag builds compile the GUI inside the linux packaging jobs; this job is
@@ -243,6 +276,7 @@ jobs:
       - name: Install GTK build dependencies
         if: steps.detect.outputs.present == 'true'
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build libssl-dev libsqlite3-dev \
@@ -251,13 +285,25 @@ jobs:
       - name: Configure GTK frontend
         if: steps.detect.outputs.present == 'true'
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
           cmake -S . -B build-gtk -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DSPARK_TUI_BUILD_GTK=ON
 
       - name: Build GTK frontend
         if: steps.detect.outputs.present == 'true'
-        run: cmake --build build-gtk --target spark-gtk --parallel 4
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
+          cmake --build build-gtk --target spark-gtk --parallel 4
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ github.job }}
+          path: ${{ runner.temp }}/job.log
+          if-no-files-found: warn
+          retention-days: 14
 
   source:
     name: debian-source
@@ -269,15 +315,19 @@ jobs:
 
       - name: Install source packaging tools
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends dpkg-dev
 
       - name: Check version sync
-        run: packaging/sync-version.sh --check
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
+          packaging/sync-version.sh --check
 
       - name: Build Debian source package
         if: github.ref_type == 'tag'
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
           version=$(head -n 1 VERSION | tr -d '[:space:]')
           if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
             echo "tag ${GITHUB_REF_NAME} does not match VERSION v${version}" >&2
@@ -288,6 +338,7 @@ jobs:
       - name: Checksums
         if: github.ref_type == 'tag'
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
           cd build/source
           sha256sum ./*.dsc ./*.tar.xz ./*.changes ./*.buildinfo > SHA256SUMS-source
 
@@ -298,6 +349,15 @@ jobs:
           name: spark-client-source
           path: build/source/*
           if-no-files-found: error
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ github.job }}
+          path: ${{ runner.temp }}/job.log
+          if-no-files-found: warn
+          retention-days: 14
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

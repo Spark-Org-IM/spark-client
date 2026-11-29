@@ -1,6 +1,16 @@
 spark-client (0.5.0) unstable; urgency=medium
 
   * Release 0.5.0.
+  * Rename spark-gui to spark-gtk: the package is sparkapp-gtk now and
+    replaces sparkapp-gui from earlier releases.
+  * Move the forum out of spark-core into sparkapp-extension-forum, loaded
+    through plugin ABI 2. The plugin SDK gains the extension surface: pages,
+    top bar entries, settings, notifications, sign-in and the server
+    descriptor (reuse a configured server, a custom one, or none).
+  * Add an extension manager to core: [plugins] disabled in the config and
+    Settings -> Extensions in both frontends.
+  * Keep spark_core free of UI toolkits; CI fails if FTXUI leaks outside the
+    TUI frontend.
 
  -- Jianyin Li <jianyin@sparkorg.dpdns.org>  Sun, 29 Nov 2026 14:07:02 +0800
 

@@ -76,6 +76,7 @@ class ExtensionView {
   void SubmitForm();
   void Back();
   bool HandleFormKey(const ftxui::Event& event);
+  bool HandleQueryKey(const ftxui::Event& event);
   bool HandleListKey(const ftxui::Event& event);
   bool HandleDetailKey(const ftxui::Event& event);
 
@@ -106,6 +107,11 @@ class ExtensionView {
   nlohmann::json view_;
   std::string item_;   // opened item id, empty on a list page
   std::string next_;   // cursor for the next page of a list
+  // Optional list input (search): the value is sent back as params.q.
+  std::string query_;
+  bool editing_query_ = false;
+  std::string input_;
+  std::size_t input_cursor_ = 0;
   std::vector<std::string> trail_;  // item ids for Back()
   int selected_ = 0;
   int scroll_ = 0;

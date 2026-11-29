@@ -277,6 +277,18 @@ char* (*submit_json)(spark_plugin* plugin, const char* form_json);
 `ok=false` 时 `message` 会原样显示给用户；`view` 可省略，此时前端重新请求
 当前页。节点类型只增不改，前端遇到不认识的 `type` 应当显示错误而不是崩溃。
 
+列表视图还可以带一个输入框，用来表达搜索：
+
+```json
+{"type": "list", "title": "搜索",
+ "input": {"key": "q", "label": {"zh-cn": "搜索", "en-us": "Search"},
+           "value": "spark"},
+ "items": [...]}
+```
+
+前端把用户输入的值放在 `view_json` 的 `params.q` 里回传；`value` 是当前值
+（首次为空）。TUI 按 `/` 编辑、Enter 重新请求，GTK 在列表上方显示搜索框。
+
 视图可以带两个可选字段，交给前端处理，插件自己不执行任何命令：
 
 - `url`：平台、联系等页面的链接。TUI 按 `o`、GTK 点“打开链接”，相对地址

@@ -46,6 +46,7 @@ class ExtensionPage : public Page {
   static void OnRowActivated(AdwActionRow* row, gpointer data);
   static void OnBack(GtkButton* button, gpointer data);
   static void OnOpenLink(GtkButton* button, gpointer data);
+  static void OnSearch(GtkSearchEntry* entry, gpointer data);
   static void OnImportPgp(GtkButton* button, gpointer data);
   static void OnReply(GtkButton* button, gpointer data);
   static void OnSubmit(GtkButton* button, gpointer data);
@@ -67,6 +68,7 @@ class ExtensionPage : public Page {
   std::vector<GtkWidget*> entries_;  // GtkEntry or GtkTextView, per form field
   std::string item_;
   std::string next_;
+  std::string query_;  // value of the optional list input (search)
   int generation_ = 0;
   bool loading_ = false;
   bool loaded_ = false;

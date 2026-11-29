@@ -97,6 +97,7 @@ void ExtensionPage::Load(const std::string& item, const std::string& next) {
   nlohmann::json params = {{"page", id_}, {"width", kViewWidth}};
   if (!item.empty()) params["item"] = item;
   if (!next.empty()) params["next"] = next;
+  if (!query_.empty()) params["q"] = query_;
 
   const bool append = !next.empty() && view_.is_object() &&
                       view_.value("type", std::string{}) == "list";
@@ -176,6 +177,23 @@ void ExtensionPage::RenderList() {
                    this);
   gtk_box_append(GTK_BOX(header), refresh);
   gtk_box_append(GTK_BOX(content_), header);
+
+  if (view_.is_object() && view_.contains("input") &&
+      view_.at("input").is_object()) {
+    const nlohmann::json& input = view_.at("input");
+    std::string label = T(ctx_, "搜索", "Search");
+    if (input.contains("label")) {
+      const std::string localized = LocalizedLabel(input.at("label"), ctx_.lang);
+      if (!localized.empty()) label = localized;
+    }
+    GtkWidget* entry = gtk_search_entry_new();
+    gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(entry),
+                                          label.c_str());
+    gtk_editable_set_text(GTK_EDITABLE(entry), query_.c_str());
+    g_signal_connect(entry, "activate", G_CALLBACK(&ExtensionPage::OnSearch),
+                     this);
+    gtk_box_append(GTK_BOX(content_), entry);
+  }
 
   if (items.empty()) {
     gtk_box_append(GTK_BOX(content_),
@@ -476,6 +494,15 @@ void ExtensionPage::OnOpenLink(GtkButton*, gpointer data) {
   if (!OpenUrl(url)) {
     self->ctx_.toast(T(self->ctx_, "无法打开链接", "Could not open the link"));
   }
+}
+
+void ExtensionPage::OnSearch(GtkSearchEntry* entry, gpointer data) {
+  auto* self = static_cast<ExtensionPage*>(data);
+  const char* text = gtk_editable_get_text(GTK_EDITABLE(entry));
+  self->query_ = text == nullptr ? "" : text;
+  self->item_.clear();
+  self->next_.clear();
+  self->Load({}, {});
 }
 
 void ExtensionPage::OnImportPgp(GtkButton*, gpointer data) {

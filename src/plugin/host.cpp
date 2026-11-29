@@ -418,6 +418,7 @@ int PluginHost::LoadFile(const std::string& path) {
   module->api.auth_logout = &PluginHost::AuthLogoutThunk;
   module->api.plugin_settings = &PluginHost::PluginSettingsThunk;
   module->api.plugin_settings_save = &PluginHost::PluginSettingsSaveThunk;
+  module->api.open_external = &PluginHost::OpenExternalThunk;
 
   spark_plugin* instance = api->create(&module->api);
   if (instance == nullptr) {
@@ -1321,6 +1322,14 @@ char* PluginHost::PluginSettingsSaveThunk(void* userdata,
                          .dump());
   }
   return Duplicate(module->host->Settings(module->id).dump());
+}
+
+int PluginHost::OpenExternalThunk(void* userdata, const char* url) {
+  (void)userdata;
+  if (url == nullptr || *url == '\0') return 0;
+  // Only URLs, never a shell command: OpenUrl hands the string to the
+  // platform opener without a shell.
+  return OpenUrl(url) ? 1 : 0;
 }
 
 void PluginHost::LogThunk(void* userdata, int level, const char* message) {

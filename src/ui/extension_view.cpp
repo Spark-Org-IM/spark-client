@@ -67,11 +67,12 @@ const nlohmann::json& ArrayField(const nlohmann::json& doc, const char* key) {
 }  // namespace
 
 ExtensionView::ExtensionView(PluginHost& plugins, Worker& worker,
-                             StatusFn status, EditorFn editor)
+                             StatusFn status, EditorFn editor, OpenFn open)
     : plugins_(plugins),
       worker_(worker),
       status_(std::move(status)),
-      editor_(std::move(editor)) {}
+      editor_(std::move(editor)),
+      open_(std::move(open)) {}
 
 std::string ExtensionView::Tr(const std::string& zh,
                               const std::string& en) const {
@@ -86,6 +87,21 @@ const PluginPage* ExtensionView::CurrentPage() const {
 std::string ExtensionView::ViewType() const {
   if (!view_.is_object()) return {};
   return view_.value("type", std::string{});
+}
+
+std::string ExtensionView::CurrentLink() const {
+  if (!view_.is_object()) return {};
+  if (ViewType() == "list") {
+    const nlohmann::json& items = ArrayField(view_, "items");
+    if (selected_ >= 0 &&
+        selected_ < static_cast<int>(items.size()) &&
+        items[static_cast<std::size_t>(selected_)].is_object()) {
+      return items[static_cast<std::size_t>(selected_)]
+          .value("url", std::string{});
+    }
+    return {};
+  }
+  return view_.value("url", std::string{});
 }
 
 void ExtensionView::LoadPages() {
@@ -324,6 +340,18 @@ bool ExtensionView::HandleEvent(const ftxui::Event& event) {
       return true;
     }
     return false;
+  }
+
+  // A view may carry a URL (platform links, contacts, ...). Opening it is
+  // the frontend's job, so the extension never launches anything itself.
+  if (event == ftxui::Event::Character('o')) {
+    const std::string link = CurrentLink();
+    if (link.empty()) {
+      status_(Tr("没有可打开的链接", "No link to open"));
+    } else {
+      open_(link);
+    }
+    return true;
   }
 
   const std::string type = ViewType();

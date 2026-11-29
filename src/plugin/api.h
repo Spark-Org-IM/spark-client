@@ -118,6 +118,11 @@ typedef struct spark_host_api {
   // {"values":{...}}; plugin_settings_save() merges the given object.
   char* (*plugin_settings)(void* userdata);
   char* (*plugin_settings_save)(void* userdata, const char* settings_json);
+
+  // Opens `url` with the user's browser (xdg-open on Linux, ShellExecute on
+  // Windows). Returns 1 when a handler was started, 0 otherwise. Extensions
+  // use it for view links; the host never accepts a command, only a URL.
+  int (*open_external)(void* userdata, const char* url);
 } spark_host_api;
 
 // Table exported by the plugin. Modules must keep this layout stable: fields

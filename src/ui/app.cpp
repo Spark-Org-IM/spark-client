@@ -88,6 +88,14 @@ App::App(Options opts, Config cfg)
           [this](const std::string& initial, const std::string& prefix,
                  std::string& error) {
             return EditTextDocument(initial, prefix, error);
+          },
+          [this](const std::string& url) {
+            std::string target = url;
+            if (target.rfind("http", 0) != 0) target = api_.Origin() + target;
+            SetStatus(OpenUrl(target)
+                          ? T("已在浏览器打开: ", "Opened in browser: ") + target
+                          : T("无法启动 xdg-open",
+                              "Could not start xdg-open"));
           }) {}
 
 int App::Run() {

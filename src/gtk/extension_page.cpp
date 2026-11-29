@@ -277,6 +277,17 @@ void ExtensionPage::RenderDetail() {
                    kind == "heading" ? MakeHeading(text) : MakeBodyLabel(text));
   }
 
+  const std::string link =
+      view_.is_object() ? view_.value("url", std::string{}) : std::string{};
+  if (!link.empty()) {
+    GtkWidget* open =
+        MakePillButton(T(ctx_, "打开链接", "Open link"),
+                       "web-browser-symbolic",
+                       G_CALLBACK(&ExtensionPage::OnOpenLink), this);
+    gtk_widget_set_halign(open, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(content_), open);
+  }
+
   if (view_.is_object() && view_.contains("form")) {
     GtkWidget* reply =
         MakePillButton(view_.at("form").value("title", T(ctx_, "回复", "Reply")),
@@ -430,6 +441,17 @@ void ExtensionPage::OnRowActivated(AdwActionRow* row, gpointer data) {
       "id", std::string{});
   if (id.empty()) return;
   self->Load(id, {});
+}
+
+void ExtensionPage::OnOpenLink(GtkButton*, gpointer data) {
+  auto* self = static_cast<ExtensionPage*>(data);
+  const std::string url =
+      self->view_.is_object() ? self->view_.value("url", std::string{})
+                              : std::string{};
+  if (url.empty()) return;
+  if (!OpenUrl(url)) {
+    self->ctx_.toast(T(self->ctx_, "无法打开链接", "Could not open the link"));
+  }
 }
 
 void ExtensionPage::OnBack(GtkButton*, gpointer data) {

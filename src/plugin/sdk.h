@@ -94,6 +94,16 @@ class Host {
     return CallString(&spark_host_api::plugin_settings);
   }
 
+  // Opens a URL in the user's browser. False on an old host or when the
+  // platform has no URL handler.
+  bool OpenExternal(const std::string& url) const {
+    if (api_ == nullptr || !HasField(&spark_host_api::open_external) ||
+        api_->open_external == nullptr) {
+      return false;
+    }
+    return api_->open_external(api_->userdata, url.c_str()) != 0;
+  }
+
   // Merges {"values":{...}} (or a bare object) and returns the new values, or
   // {"ok":false,"error":{...}}.
   std::string SavePluginSettings(const std::string& settings_json) const {

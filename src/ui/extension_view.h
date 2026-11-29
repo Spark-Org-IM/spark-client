@@ -27,9 +27,10 @@ class ExtensionView {
   using EditorFn = std::function<std::optional<std::string>(
       const std::string& initial, const std::string& prefix,
       std::string& error)>;
+  using OpenFn = std::function<void(const std::string& url)>;
 
   ExtensionView(PluginHost& plugins, Worker& worker, StatusFn status,
-                EditorFn editor);
+                EditorFn editor, OpenFn open);
 
   void SetLanguage(const std::string& lang) { lang_ = lang; }
   // Terminal size, used to wrap text in the extension so every frontend shows
@@ -78,6 +79,8 @@ class ExtensionView {
   bool HandleDetailKey(const ftxui::Event& event);
 
   const PluginPage* CurrentPage() const;
+  // URL of the selected list item or the open detail, if the view has one.
+  std::string CurrentLink() const;
   std::string Tr(const std::string& zh, const std::string& en) const;
   std::string ViewType() const;
   ftxui::Element RenderPicker();
@@ -91,6 +94,7 @@ class ExtensionView {
   Worker& worker_;
   StatusFn status_;
   EditorFn editor_;
+  OpenFn open_;
   std::string lang_ = "zh-cn";
 
   std::vector<PluginPage> pages_;

@@ -45,7 +45,10 @@ class App {
     PluginMenu,        // optional plugin action list
     PluginForm,        // field form for one plugin action
     PluginManager,     // enable / disable installed plugins and extensions
+    ExtensionSettings, // settings form from settings_schema_json
+    ExtensionLogin,    // username / password for an extension's server
     ShortcutSettings,  // global extension shortcuts (user-bound keys)
+    Notifications,     // notification history
     TopBarSettings,    // visibility / collapsed / order of top bar entries
   };
 
@@ -92,6 +95,28 @@ class App {
     std::string prompt;      // "backup" / "import" while typing a path
     std::string buffer;
     std::size_t cursor = 0;
+  };
+
+  struct ExtensionSettingsState {
+    std::string pluginId;
+    std::vector<PluginSettingField> fields;
+    std::vector<std::string> values;
+    std::vector<std::size_t> cursors;
+    int field = 0;
+    bool busy = false;
+    std::string message;
+    int generation = 0;
+  };
+
+  struct ExtensionLoginState {
+    std::string pluginId;
+    int field = 0;  // 0 username, 1 password
+    std::string username;
+    std::string password;
+    std::size_t cursor = 0;
+    bool busy = false;
+    std::string message;
+    int generation = 0;
   };
 
   struct ShortcutSettingsState {
@@ -174,7 +199,12 @@ class App {
   void OpenInstanceSettings();
   void OpenPlugins();
   void OpenPluginManager();
+  void OpenExtensionSettings(const std::string& pluginId);
+  void SaveExtensionSettings();
+  void OpenExtensionLogin(const std::string& pluginId);
+  void SubmitExtensionLogin();
   void OpenShortcutSettings();
+  void OpenNotifications();
   void RunGlobalShortcut(const std::string& shortcutId);
   void OpenPluginAction(int index);
   void OpenPluginActionFromTopBar(int index);
@@ -221,7 +251,10 @@ class App {
   ftxui::Element PluginMenuView();
   ftxui::Element PluginFormView();
   ftxui::Element PluginManagerView();
+  ftxui::Element ExtensionSettingsView();
+  ftxui::Element ExtensionLoginView();
   ftxui::Element ShortcutSettingsView();
+  ftxui::Element NotificationsView();
   ftxui::Element TopBarStrip();
   ftxui::Element TopBarSettingsView();
   ftxui::Element HelpView();
@@ -236,7 +269,10 @@ class App {
   bool HandlePluginMenuKey(ftxui::Event event);
   bool HandlePluginFormKey(ftxui::Event event);
   bool HandlePluginManagerKey(ftxui::Event event);
+  bool HandleExtensionSettingsKey(ftxui::Event event);
+  bool HandleExtensionLoginKey(ftxui::Event event);
   bool HandleShortcutSettingsKey(ftxui::Event event);
+  bool HandleNotificationsKey(ftxui::Event event);
   bool HandleTopBarSettingsKey(ftxui::Event event);
   std::string& SettingsField();
 
@@ -273,7 +309,10 @@ class App {
   PluginMenuState pluginMenu_;
   PluginFormState pluginForm_;
   PluginManagerState pluginManager_;
+  ExtensionSettingsState extensionSettings_;
+  ExtensionLoginState extensionLogin_;
   ShortcutSettingsState shortcutSettings_;
+  int notificationScroll_ = 0;
   std::vector<PluginAction> pluginActions_;
   std::vector<TopBarEntry> topBar_;
   int topBarSelected_ = 0;  // index into topBar_, or -1 for the collapsed item

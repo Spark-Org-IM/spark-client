@@ -95,6 +95,10 @@ class Application {
   static void OnRawToggled(GObject* object, GParamSpec* spec, gpointer data);
   static void OnExtensionToggled(GObject* object, GParamSpec* spec,
                                  gpointer data);
+  void ShowExtensionSettings(const std::string& pluginId);
+  void ShowExtensionLogin(const std::string& pluginId);
+  static void OnExtensionSettingsSave(GtkButton* button, gpointer data);
+  static void OnExtensionLoginSubmit(GtkButton* button, gpointer data);
   static void OnShortcutKeyApplied(GtkEditable* editable, gpointer data);
   static gboolean OnWindowKey(GtkEventControllerKey* controller, guint keyval,
                               guint keycode, GdkModifierType state,

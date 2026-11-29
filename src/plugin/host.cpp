@@ -848,6 +848,16 @@ bool PluginHost::SaveSettings(const std::string& pluginId,
   return plugin_store::Save(pluginId, values, error);
 }
 
+std::vector<PluginNotification> PluginHost::Notifications() const {
+  std::lock_guard<std::mutex> lock(notifyMutex_);
+  return notificationHistory_;
+}
+
+void PluginHost::ClearNotifications() {
+  std::lock_guard<std::mutex> lock(notifyMutex_);
+  notificationHistory_.clear();
+}
+
 std::vector<PluginNotification> PluginHost::DrainNotifications() {
   std::vector<PluginNotification> drained;
   std::lock_guard<std::mutex> lock(notifyMutex_);
@@ -1292,6 +1302,10 @@ void PluginHost::NotifyThunk(void* userdata, int level, const char* message) {
   // queue without bound.
   if (self->notifications_.size() >= 64) {
     self->notifications_.erase(self->notifications_.begin());
+  }
+  self->notificationHistory_.push_back(notification);
+  if (self->notificationHistory_.size() > 100) {
+    self->notificationHistory_.erase(self->notificationHistory_.begin());
   }
   self->notifications_.push_back(std::move(notification));
 }

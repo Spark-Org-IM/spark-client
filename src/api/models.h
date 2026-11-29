@@ -15,32 +15,6 @@ struct SiteInfo {
   std::vector<std::string> languages;
 };
 
-struct ListItem {
-  std::string kind;  // news / contact / platform
-  std::string slug;
-  std::string title;
-  std::string subtitle;
-  std::string url;
-  int priority = 999;
-  bool active = true;
-  nlohmann::json raw;
-};
-
-struct ListPage {
-  int count = 0;
-  int total = 0;
-  int limit = 20;
-  int offset = 0;
-  bool hasMore = false;
-  std::vector<ListItem> items;
-};
-
-struct SearchResult {
-  int total = 0;
-  bool hasMore = false;
-  std::vector<ListItem> items;
-};
-
 // Formats the `date` field of a news item using its declared accuracy, e.g.
 // {"start": "2026-09-25 00:00:00", "accuracy": "day"} -> "2026-09-25".
 std::string FormatDateField(const nlohmann::json& object);
@@ -101,12 +75,7 @@ struct Result {
 // Parsers (throw nlohmann::json exceptions only on structurally invalid input;
 // callers wrap them).
 SiteInfo ParseSite(const nlohmann::json& j);
-ListItem ParseListItem(const nlohmann::json& j, const std::string& kind);
-ListPage ParseList(const nlohmann::json& j, const std::string& kind);
-SearchResult ParseSearch(const nlohmann::json& j);
 DeviceCode ParseDeviceCode(const nlohmann::json& j);
 DeviceToken ParseDeviceToken(const nlohmann::json& j);
-
-std::string KindLabel(const std::string& kind);
 
 }  // namespace spark

@@ -6,25 +6,30 @@ Spark ORG 客户端，包含终端前端 `spark-tui`（基于
 
 ## 功能
 
-- 启动主页：站点名称与最近新闻预览；服务地址等技术信息收进设置
-- 浏览新闻 / 联系 / 平台（分页、详情、搜索）
-- 论坛（`sparkapp-extension-forum` 扩展）：主题列表、主题详情、回复、发新帖、
-  标签与分页；论坛不再编进 `spark_core`，两个前端共用同一份扩展
-- 管理工具：
-  - 主页置顶：候选新闻、置顶 / 取消、顺序调整（需要 `news.edit`）
-  - 新闻：新建 / 编辑底层 JSON / 删除 / 历史回滚（需要 `news.edit`）
-  - 需要管理权限；富文本 / JSON 编辑通过 `$VISUAL` / `$EDITOR` 完成
-- 详情默认渲染为可读内容；按 `x` 临时切换底层 JSON
-- 新闻日期按接口声明的精度显示（年 / 月 / 日 / 时 / 分 / 秒）
+`spark_core` 现在是一个“壳”：配置、登录、传输、服务源、插件宿主和窗口
+框架。网页内容页由官方扩展提供，两个前端共用同一份视图模型。
+
+- 内容页（官方扩展，装在 `spark-client-plugins`）：
+  - 主页：站点名称、置顶新闻、最新新闻（`sparkapp-extension-home`）
+  - 新闻：列表、详情、分页（`sparkapp-extension-news`）
+  - 联系：列表、详情、PGP 公钥导入（`sparkapp-extension-contact`）
+  - 平台：列表、详情、外链（`sparkapp-extension-platform`）
+  - 搜索：关键词输入、跨类别结果（`sparkapp-extension-search`）
+  - 论坛：主题列表 / 详情、回复、发新帖（`sparkapp-extension-forum`）
+- 管理动作（`sparkapp-plugin-news` / `sparkapp-plugin-forum`）：
+  置顶、新闻编辑 / 删除 / 历史回滚、论坛管理；需要 `news.edit` 或论坛权限
+- 扩展管理器：启停已安装模块，写入 `[plugins] disabled`
 - 界面语言：跟随系统 / 中文 / English（设置页持久化；`l` 临时切换不保存）
-- 联系人详情按 `i` 导入联系人的 PGP 公钥（`gpg --import`）
 - TOML 配置文件；可从旧版 `config.json` 自动迁移
 - 服务源管理：自动从 `services.json` 同步主服务器 / 状态服务器 / 论坛服务器
   地址，支持手动覆盖（`s` 打开设置页）
 - Spark ORG 设备码登录 + 独立的 Flarum 论坛账号登录（用户名 / 密码只用于换取令牌）
 - 令牌保存在 `~/.config/spark-tui/config.toml`（权限 `0600`）
-- 可选在浏览器中打开当前条目（`xdg-open`）
+- 扩展页面里的链接用系统浏览器打开（`xdg-open`）
 - CPack 生成 `.deb` 包
+
+> 只装 `sparkapp-core` / `sparkapp-tui` 而不装扩展时，内容页是空的；这是
+> 0.6.0 的已知取舍，见 [`dev-docs/HANDOVER.md`](dev-docs/HANDOVER.md)。
 
 ## 依赖
 

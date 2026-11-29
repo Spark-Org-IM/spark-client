@@ -28,21 +28,14 @@ class App {
   int Run();
 
  private:
+  // Web content lives in extensions now; the shell keeps the extension hub
+  // and the account page.
   enum class Tab {
-    Home = 0,
-    News = 1,
-    Contact = 2,
-    Platform = 3,
-    Search = 4,
-    Extensions = 5,
-    Me = 6,
+    Extensions = 0,
+    Me = 1,
   };
   enum class Mode {
     Browse,
-    Detail,
-    HomeManage,  // home-news picks
-    NewsMenu,    // news edit / history / delete
-    NewsHistory,  // news revision list
     LoginMenu,    // choose Spark ORG or forum sign-in
     Login,        // Spark ORG device-code flow
     ForumLogin,   // Flarum username / password form
@@ -53,16 +46,6 @@ class App {
     PluginForm,        // field form for one plugin action
     PluginManager,     // enable / disable installed plugins and extensions
     TopBarSettings,    // visibility / collapsed / order of top bar entries
-  };
-
-  struct ListState {
-    std::vector<ListItem> items;
-    int selected = 0;
-    int total = 0;
-    bool hasMore = false;
-    bool loaded = false;
-    bool loading = false;
-    int generation = 0;
   };
 
   struct LoginState {
@@ -82,53 +65,6 @@ class App {
     std::string password;
     std::string status;
     bool busy = false;
-  };
-
-  struct HomePickEntry {
-    std::string slug;
-    std::string title;
-    bool picked = false;
-  };
-
-  struct HomeManageState {
-    std::vector<HomePickEntry> items;
-    int selected = 0;
-    int max = 5;
-    bool loading = false;
-    bool busy = false;
-    std::string error;
-    std::string message;
-    int generation = 0;
-  };
-
-  struct NewsManageState {
-    ListItem item;
-    int selected = 0;
-    bool busy = false;
-    std::string message;
-    int confirm = 0;  // 1 = delete confirmation
-    int generation = 0;
-  };
-
-  struct HistoryEntry {
-    std::string id;
-    std::string op;
-    std::string actor;
-    std::string note;
-    std::string createdAt;
-    nlohmann::json payload;
-  };
-
-  struct NewsHistoryState {
-    std::string slug;
-    std::string title;
-    std::vector<HistoryEntry> entries;
-    int selected = 0;
-    bool loading = false;
-    std::string error;
-    std::string message;
-    int confirm = 0;
-    int generation = 0;
   };
 
   struct SourceReviewState {
@@ -170,7 +106,7 @@ class App {
     std::string title;
     std::string subtitle;
     Kind kind = Kind::Page;
-    Tab page = Tab::Home;
+    Tab page = Tab::Extensions;
     int action = -1;  // index into pluginActions_
     // Set for Kind::PluginPage: the extension page opened by this entry.
     std::string extensionPlugin;
@@ -196,42 +132,16 @@ class App {
     bool syncing = false;
   };
 
-  struct HomeState {
-    std::vector<ListItem> news;
-    int total = 0;
-    bool loaded = false;
-    bool loading = false;
-    int generation = 0;
-    std::string error;
-  };
-
   // Data loading ------------------------------------------------------------
   void LoadSiteSync();
-  void LoadHome();
-  void LoadList(Tab tab, bool append);
   void LoadMe();
-  void OpenHomeManage();
-  void LoadHomeManage();
-  void ToggleHomePick();
-  void ReorderHomePicks(int direction);
   void StartSourceReview(Config pending, std::vector<std::string> changes);
   void ProbeSourceReview();
   void ApplySourceReview();
   bool SourceReviewBlocked() const;
-  void OpenNewsMenu();
-  void StartNewsEdit(bool is_new);
-  void DeleteSelectedNews();
-  void StartNewsHistory();
-  void RevertSelectedHistory();
-  void OpenNewsEditor(const nlohmann::json& body, bool is_new);
-  std::optional<nlohmann::json> EditJsonDocument(
-      const nlohmann::json& initial, const std::string& prefix,
-      std::string& error);
   std::optional<std::string> EditTextDocument(
       const std::string& initial, const std::string& prefix,
       std::string& error);
-  void RunSearch();
-  void OpenDetail();
   void StartLogin();
   void PollLogin(DeviceCode code, int generation);
   void OnLoginSuccess(const DeviceToken& token);
@@ -248,8 +158,6 @@ class App {
   void CycleLanguage();
   void CycleUiLanguage();
   void RefreshCurrent();
-  void OpenCurrent();
-  void ImportContactPgp();
   void StartStartupSync();
   void OpenSettings();
   void OpenInstanceSettings();
@@ -269,14 +177,12 @@ class App {
   void RefreshVisiblePluginActions();
   bool PluginActionAllowed(const PluginAction& action) const;
   void EnsureVisibleTab();
-  bool SaveSettings();
   void SyncNow();
   void ApplyInstanceChange();
+  bool SaveSettings();
   void ResetContent();
 
   // Helpers -----------------------------------------------------------------
-  ListState& ListFor(Tab tab);
-  ListState& CurrentList();
   bool LoggedIn() const;
   bool ForumLoggedIn() const { return !cfg_.forum.token.empty(); }
   std::string ForumAccountLabel() const;
@@ -286,22 +192,13 @@ class App {
   void SaveConfig();
   void SetStatus(std::string status);
   std::string Hints() const;
-  std::string ItemUrl(const ListItem& item) const;
-  void MoveSelection(int delta);
 
   // Rendering ---------------------------------------------------------------
   ftxui::Element Render();
   ftxui::Element Header();
   ftxui::Element TabBar();
   ftxui::Element Content();
-  ftxui::Element HomeView();
-  ftxui::Element ListView(ListState& list, bool showKind);
-  ftxui::Element DetailView();
-  ftxui::Element SearchView();
-  ftxui::Element HomeManageView();
   ftxui::Element SourceReviewView();
-  ftxui::Element NewsMenuView();
-  ftxui::Element NewsHistoryView();
   ftxui::Element MeView();
   ftxui::Element LoginMenuView();
   ftxui::Element LoginView();
@@ -317,11 +214,7 @@ class App {
 
   // Events ------------------------------------------------------------------
   bool HandleEvent(ftxui::Event event);
-  bool HandleSearchKey(ftxui::Event event);
-  bool HandleHomeManageKey(ftxui::Event event);
   bool HandleSourceReviewKey(ftxui::Event event);
-  bool HandleNewsMenuKey(ftxui::Event event);
-  bool HandleNewsHistoryKey(ftxui::Event event);
   bool HandleLoginMenuKey(ftxui::Event event);
   bool HandleForumLoginKey(ftxui::Event event);
   bool HandleSettingsMenuKey(ftxui::Event event);
@@ -344,26 +237,11 @@ class App {
 
   SiteInfo site_;
   std::string lang_;
-  Tab tab_ = Tab::News;
+  Tab tab_ = Tab::Extensions;
   Mode mode_ = Mode::Browse;
   bool help_ = false;
   int helpScroll_ = 0;
   bool quitConfirm_ = false;
-
-  std::array<ListState, 3> lists_;  // news / contact / platform
-  ListState search_;
-  std::string searchQuery_;
-  std::size_t searchCursor_ = 0;
-  bool searched_ = false;
-
-  HomeState home_;
-
-  nlohmann::json detail_;
-  std::string detailTitle_;
-  std::string detailKind_;
-  bool detailRaw_ = false;
-  bool detailLoading_ = false;
-  int detailScroll_ = 0;
 
   nlohmann::json me_;
   bool meRaw_ = false;
@@ -376,9 +254,6 @@ class App {
   std::atomic<int> loginGeneration_{0};
   std::atomic<int> forumLoginGeneration_{0};
 
-  HomeManageState homeManage_;
-  NewsManageState newsManage_;
-  NewsHistoryState newsHistory_;
   SourceReviewState sourceReview_;
   PluginMenuState pluginMenu_;
   PluginFormState pluginForm_;

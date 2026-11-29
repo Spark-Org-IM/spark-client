@@ -222,8 +222,6 @@ if(SPARK_TUI_BUILD_GTK)
     src/gtk/widgets.cpp
     src/gtk/detail.cpp
     src/gtk/extension_page.cpp
-    src/gtk/pages/home_page.cpp
-    src/gtk/pages/list_page.cpp
     src/gtk/pages/me_page.cpp
     src/gtk/pages/plugins_page.cpp
   )

@@ -28,7 +28,7 @@ Package: sparkapp-tui
 Architecture: any
 Section: utils
 Depends: sparkapp-core (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
-Recommends: sparkapp-extension-forum
+Recommends: sparkapp-extension-forum, sparkapp-extension-home, sparkapp-extension-news, sparkapp-extension-contact, sparkapp-extension-platform, sparkapp-extension-search
 Description: Spark ORG terminal client
  A terminal client for Spark ORG news, contacts and platforms, built with
  C++20 and FTXUI. Pages contributed by installed extensions (for example the
@@ -42,7 +42,7 @@ Package: sparkapp-gtk
 Architecture: any
 Section: utils
 Depends: sparkapp-core (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
-Recommends: sparkapp-extension-forum
+Recommends: sparkapp-extension-forum, sparkapp-extension-home, sparkapp-extension-news, sparkapp-extension-contact, sparkapp-extension-platform, sparkapp-extension-search
 Replaces: sparkapp-gui (<< 0.5.0)
 Breaks: sparkapp-gui (<< 0.5.0)
 Description: Spark ORG GTK client

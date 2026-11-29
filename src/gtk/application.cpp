@@ -8,8 +8,6 @@
 
 #include "gtk/detail.h"
 #include "gtk/extension_page.h"
-#include "gtk/pages/home_page.h"
-#include "gtk/pages/list_page.h"
 #include "gtk/pages/me_page.h"
 #include "gtk/pages/plugins_page.h"
 #include "gtk/widgets.h"
@@ -129,10 +127,7 @@ PageContext Application::MakeContext() {
   };
   ctx.refresh = [this](const std::string& target) {
     for (const auto& page : pages_) {
-      const std::string id = page->Id();
-      if (id == target || (target == "news" && id == "home")) {
-        page->Refresh();
-      }
+      if (page->Id() == target) page->Refresh();
     }
   };
   return ctx;
@@ -140,15 +135,8 @@ PageContext Application::MakeContext() {
 
 void Application::BuildPages() {
   const PageContext ctx = MakeContext();
-  pages_.push_back(std::make_unique<HomePage>(ctx));
-  pages_.push_back(std::make_unique<ListPage>(
-      "news", "news", T(ctx, "新闻", "News"), "x-office-document-symbolic", ctx));
-  pages_.push_back(std::make_unique<ListPage>(
-      "contact", "contact", T(ctx, "联系", "Contact"),
-      "system-users-symbolic", ctx));
-  pages_.push_back(std::make_unique<ListPage>(
-      "platform", "platform", T(ctx, "平台", "Platform"),
-      "network-workgroup-symbolic", ctx));
+  // Web content is contributed by extensions now; the window only owns the
+  // extension pages, the account page and the optional action page.
   // One page per extension page; the renderer is generic, so a new extension
   // shows up here without touching the GTK frontend.
   for (const PluginPage& page : plugins_.Pages()) {

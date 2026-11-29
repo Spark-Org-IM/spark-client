@@ -555,6 +555,10 @@ dpkg-deb -f build/sparkapp-gui_0.5.0_all.deb Depends Recommends
 > - core 提供扩展管理器（`PluginHost::Entries()` / `SetEnabled()`）：启停
 >   写入 `[plugins] disabled`，停用的模块不再贡献页面 / 动作 / 顶栏，但
 >   设置和登录状态保留。TUI 立即生效，GTK 重启后生效。
+> - 0.6.0 删除内置内容页：主页 / 新闻 / 联系 / 平台 / 搜索全部由
+>   `spark-client-plugins` 的官方扩展提供，客户端只保留“扩展 / 我的”。
+>   没装扩展时内容页为空的取舍记录在
+>   [`HANDOVER.md`](HANDOVER.md)。
 > - 论坛**登录**仍留在 core（`src/forum/auth.*`）：令牌不能跨插件 ABI
 >   传递，前端签名流程因此没有搬。管理菜单（置顶 / 锁定 / 隐藏 / 标签）
 >   和 JSON:API 控制台没有迁进扩展，排在 0.5.x / 0.6。

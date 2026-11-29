@@ -12,6 +12,8 @@
 #include <ftxui/component/component.hpp>
 
 #include "service_source.h"
+#include "plugin/store.h"
+#include "shortcut.h"
 #include "i18n.h"
 #include "ui/render_detail.h"
 #include "util.h"
@@ -74,6 +76,31 @@ Element ScrollLines(const std::vector<std::string>& lines, int& scroll,
   return vbox(std::move(view));
 }
 
+// Global shortcuts are limited to Ctrl+letter and F1-F12: unambiguous and
+// safe to match without stealing ordinary typing.
+std::optional<std::string> ShortcutKeyFromEvent(const Event& event) {
+  if (event == Event::F1) return "f1";
+  if (event == Event::F2) return "f2";
+  if (event == Event::F3) return "f3";
+  if (event == Event::F4) return "f4";
+  if (event == Event::F5) return "f5";
+  if (event == Event::F6) return "f6";
+  if (event == Event::F7) return "f7";
+  if (event == Event::F8) return "f8";
+  if (event == Event::F9) return "f9";
+  if (event == Event::F10) return "f10";
+  if (event == Event::F11) return "f11";
+  if (event == Event::F12) return "f12";
+  const std::string& input = event.input();
+  if (input.size() == 1) {
+    const unsigned char c = static_cast<unsigned char>(input[0]);
+    if (c >= 1 && c <= 26) {
+      return "ctrl-" + std::string(1, static_cast<char>('a' + c - 1));
+    }
+  }
+  return std::nullopt;
+}
+
 }  // namespace
 
 App::App(Options opts, Config cfg)
@@ -88,7 +115,16 @@ App::App(Options opts, Config cfg)
           [this](const std::string& initial, const std::string& prefix,
                  std::string& error) {
             return EditTextDocument(initial, prefix, error);
-          }) {}
+          },
+          [this](const std::string& url) {
+            std::string target = url;
+            if (target.rfind("http", 0) != 0) target = api_.Origin() + target;
+            SetStatus(OpenUrl(target)
+                          ? T("已在浏览器打开: ", "Opened in browser: ") + target
+                          : T("无法启动 xdg-open",
+                              "Could not start xdg-open"));
+          },
+          [](const std::string& key) { return ImportPgpKey(key); }) {}
 
 int App::Run() {
   LoadSiteSync();
@@ -107,12 +143,12 @@ int App::Run() {
   pluginActions_ = plugins_.Actions();
   RefreshVisiblePluginActions();
 
-  // Start on the home dashboard; news loads only when the user opens it.
-  // Rebuild the top bar after tab_ is set so its initial selection is Home.
-  tab_ = Tab::Home;
+  // Content pages are extensions now; the shell starts on their hub.
+  tab_ = Tab::Extensions;
   RebuildTopBar();
   EnsureVisibleTab();
-  if (tab_ == Tab::Home) LoadHome();
+  extensions_.SetLanguage(lang_);
+  extensions_.Activate();
 
   auto renderer = Renderer([this] { return Render(); });
   auto root = CatchEvent(renderer, [this](Event event) {
@@ -144,301 +180,6 @@ void App::LoadSiteSync() {
   }
   site_ = result.value;
   if (site_.languages.empty()) site_.languages.push_back(site_.defaultLanguage);
-}
-
-void App::LoadHome() {
-  ++home_.generation;
-  const int generation = home_.generation;
-  const std::string lang = lang_;
-
-  home_.loading = true;
-  worker_.Submit([this, generation, lang] {
-    auto result = api_.HomeNews();
-    std::vector<ListItem> items;
-    std::string error;
-
-    if (!result.ok) {
-      error = result.error.ToString();
-    } else if (result.value.is_object()) {
-      std::vector<std::string> picks;
-      if (result.value.contains("picks") && result.value.at("picks").is_array()) {
-        for (const auto& pick : result.value.at("picks")) {
-          if (pick.is_string()) picks.push_back(pick.get<std::string>());
-        }
-      }
-
-      // Anonymous titles are not localized; remember them as a fallback for
-      // picks whose detail request fails.
-      std::map<std::string, std::string> fallback;
-      if (result.value.contains("items") &&
-          result.value.at("items").is_array()) {
-        for (const auto& entry : result.value.at("items")) {
-          if (entry.is_object() && entry.contains("slug") &&
-              entry.at("slug").is_string()) {
-            fallback[entry.at("slug").get<std::string>()] =
-                entry.value("title", std::string{});
-          }
-        }
-      }
-
-      for (const std::string& slug : picks) {
-        auto detail = api_.Item("news", lang, slug);
-        if (detail.ok && detail.value.is_object()) {
-          items.push_back(ParseListItem(detail.value, "news"));
-        } else {
-          ListItem item;
-          item.kind = "news";
-          item.slug = slug;
-          const auto found = fallback.find(slug);
-          item.title = found == fallback.end() ? slug : found->second;
-          item.raw = nlohmann::json::object();
-          item.raw["slug"] = slug;
-          item.raw["title"] = item.title;
-          items.push_back(item);
-        }
-      }
-    }
-
-    worker_.Post([this, generation, lang, items, error] {
-      if (generation != home_.generation) return;
-      home_.loading = false;
-      if (lang != lang_) return;
-
-      home_.loaded = true;
-      home_.error = error;
-      home_.news = items;
-      home_.total = static_cast<int>(items.size());
-    });
-  });
-}
-
-void App::OpenHomeManage() {
-  if (!LoggedIn()) {
-    SetStatus(T("管理主页需要先登录（按 L）",
-                "Sign in first to manage the home page (press L)"));
-    return;
-  }
-  homeManage_ = HomeManageState{};
-  mode_ = Mode::HomeManage;
-  LoadHomeManage();
-}
-
-void App::LoadHomeManage() {
-  ++homeManage_.generation;
-  const int generation = homeManage_.generation;
-  homeManage_.loading = true;
-  homeManage_.error.clear();
-
-  worker_.Submit([this, generation] {
-    auto result = api_.HomeNews();
-    worker_.Post([this, generation, result] {
-      if (generation != homeManage_.generation) return;
-      homeManage_.loading = false;
-      if (!result.ok) {
-        homeManage_.error = result.error.ToString();
-        if (result.error.status == 403) {
-          homeManage_.error = T("当前账号没有主页管理权限",
-                                "This account cannot manage the home page");
-        }
-        return;
-      }
-
-      const auto& data = result.value;
-      homeManage_.max = data.value("max", 5);
-      std::map<std::string, std::string> titles;
-      if (data.contains("items") && data.at("items").is_array()) {
-        for (const auto& item : data.at("items")) {
-          if (!item.is_object()) continue;
-          const std::string slug = item.value("slug", std::string{});
-          if (!slug.empty()) {
-            titles[slug] = item.value("title", slug);
-          }
-        }
-      }
-      if (data.contains("candidates") && data.at("candidates").is_array()) {
-        for (const auto& item : data.at("candidates")) {
-          if (!item.is_object()) continue;
-          const std::string slug = item.value("slug", std::string{});
-          if (slug.empty()) continue;
-          titles[slug] = item.value("title", slug);
-        }
-      } else {
-        homeManage_.error =
-            T("当前账号没有主页管理权限", "This account cannot manage the home page");
-        homeManage_.items.clear();
-        return;
-      }
-
-      std::vector<HomePickEntry> entries;
-      std::map<std::string, bool> picked;
-      if (data.contains("picks") && data.at("picks").is_array()) {
-        for (const auto& pick : data.at("picks")) {
-          if (!pick.is_string()) continue;
-          const std::string slug = pick.get<std::string>();
-          picked[slug] = true;
-          entries.push_back({slug, titles.count(slug) ? titles[slug] : slug, true});
-        }
-      }
-      if (data.contains("candidates") && data.at("candidates").is_array()) {
-        for (const auto& item : data.at("candidates")) {
-          if (!item.is_object()) continue;
-          const std::string slug = item.value("slug", std::string{});
-          if (slug.empty() || picked.count(slug)) continue;
-          entries.push_back({slug, item.value("title", slug), false});
-        }
-      }
-
-      homeManage_.items = std::move(entries);
-      if (homeManage_.selected >=
-          static_cast<int>(homeManage_.items.size())) {
-        homeManage_.selected =
-            std::max(0, static_cast<int>(homeManage_.items.size()) - 1);
-      }
-    });
-  });
-}
-
-void App::ToggleHomePick() {
-  if (homeManage_.busy || homeManage_.loading) return;
-  if (homeManage_.items.empty() || homeManage_.selected < 0 ||
-      homeManage_.selected >=
-          static_cast<int>(homeManage_.items.size())) {
-    return;
-  }
-
-  const HomePickEntry entry =
-      homeManage_.items[static_cast<std::size_t>(homeManage_.selected)];
-  int picked_count = 0;
-  for (const auto& item : homeManage_.items) {
-    if (item.picked) ++picked_count;
-  }
-  if (!entry.picked && picked_count >= homeManage_.max) {
-    homeManage_.message =
-        T("最多只能置顶 ", "At most ") + std::to_string(homeManage_.max) +
-        T(" 条新闻", " stories can be pinned");
-    return;
-  }
-
-  homeManage_.busy = true;
-  homeManage_.message = entry.picked
-                            ? T("正在取消置顶…", "Removing the pin…")
-                            : T("正在置顶…", "Pinning the story…");
-  const int generation = homeManage_.generation;
-  worker_.Submit([this, entry, generation] {
-    auto result = entry.picked ? api_.HomeNewsRemove(entry.slug)
-                               : api_.HomeNewsAdd(entry.slug);
-    worker_.Post([this, generation, result, entry] {
-      if (generation != homeManage_.generation) return;
-      homeManage_.busy = false;
-      if (!result.ok) {
-        homeManage_.message =
-            T("操作失败: ", "Operation failed: ") + result.error.ToString();
-        return;
-      }
-      homeManage_.message = entry.picked
-                                ? T("已取消置顶", "Pin removed")
-                                : T("已置顶", "Story pinned");
-      home_ = HomeState{};
-      LoadHomeManage();
-    });
-  });
-}
-
-void App::ReorderHomePicks(int direction) {
-  if (homeManage_.busy || homeManage_.loading) return;
-  const int selected = homeManage_.selected;
-  if (selected < 0 || selected >= static_cast<int>(homeManage_.items.size())) {
-    return;
-  }
-  if (!homeManage_.items[static_cast<std::size_t>(selected)].picked) {
-    homeManage_.message =
-        T("只有置顶新闻可以调整顺序", "Only pinned stories can be reordered");
-    return;
-  }
-
-  int picked_count = 0;
-  for (const auto& item : homeManage_.items) {
-    if (item.picked) ++picked_count;
-  }
-  const int target = selected + direction;
-  if (target < 0 || target >= picked_count) return;
-
-  std::swap(homeManage_.items[static_cast<std::size_t>(selected)],
-            homeManage_.items[static_cast<std::size_t>(target)]);
-  homeManage_.selected = target;
-
-  std::vector<std::string> picks;
-  for (int i = 0; i < picked_count; ++i) {
-    picks.push_back(homeManage_.items[static_cast<std::size_t>(i)].slug);
-  }
-
-  homeManage_.busy = true;
-  homeManage_.message = T("正在调整置顶顺序…", "Reordering pins…");
-  const int generation = homeManage_.generation;
-  worker_.Submit([this, picks, generation] {
-    auto result = api_.HomeNewsReorder(picks);
-    worker_.Post([this, generation, result] {
-      if (generation != homeManage_.generation) return;
-      homeManage_.busy = false;
-      if (!result.ok) {
-        homeManage_.message =
-            T("调整失败: ", "Reorder failed: ") + result.error.ToString();
-        LoadHomeManage();
-        return;
-      }
-      homeManage_.message = T("置顶顺序已更新", "Pin order updated");
-      home_ = HomeState{};
-      LoadHomeManage();
-    });
-  });
-}
-
-void App::LoadList(Tab tab, bool append) {
-  if (tab == Tab::Search || tab == Tab::Me || tab == Tab::Home ||
-      tab == Tab::Extensions) {
-    return;
-  }
-
-  ListState& list = ListFor(tab);
-  if (list.loading) return;
-
-  const std::string kind = tab == Tab::News       ? "news"
-                           : tab == Tab::Contact  ? "contact"
-                                                  : "platform";
-  const std::string lang = lang_;
-  const int offset = append ? static_cast<int>(list.items.size()) : 0;
-
-  ++list.generation;
-  const int generation = list.generation;
-  list.loading = true;
-  if (!append) {
-    list.items.clear();
-    list.selected = 0;
-    list.hasMore = false;
-  }
-
-  worker_.Submit([this, tab, kind, lang, offset, generation, append] {
-    auto result = api_.List(kind, lang, kPageSize, offset);
-    worker_.Post([this, tab, lang, generation, result, append] {
-      ListState& current = ListFor(tab);
-      if (generation != current.generation) return;
-      current.loading = false;
-      if (lang != lang_) return;
-      if (!result.ok) {
-        SetStatus(T("加载失败: ", "Load failed: ") + result.error.ToString());
-        return;
-      }
-      if (!append) current.items.clear();
-      for (const auto& item : result.value.items) current.items.push_back(item);
-      current.total = result.value.total;
-      current.hasMore = result.value.hasMore;
-      current.loaded = true;
-      if (current.selected >= static_cast<int>(current.items.size())) {
-        current.selected =
-            std::max(0, static_cast<int>(current.items.size()) - 1);
-      }
-    });
-  });
 }
 
 void App::LoadMe() {
@@ -476,35 +217,6 @@ void App::LoadMe() {
   });
 }
 
-std::optional<nlohmann::json> App::EditJsonDocument(
-    const nlohmann::json& initial, const std::string& prefix,
-    std::string& error) {
-  error.clear();
-  const auto path =
-      WriteTempFile(prefix, initial.dump(2) + "\n");
-  if (!path) {
-    error = T("无法创建临时文件", "Could not create a temporary file");
-    return std::nullopt;
-  }
-
-  bool edited = false;
-  screen_.WithRestoredIO([&] { edited = EditFile(*path); })();
-  const std::string content = ReadTextFile(*path);
-  std::remove(path->c_str());
-  if (!edited) return std::nullopt;
-  if (Trim(content).empty()) {
-    error = T("内容为空，已取消", "Empty content; cancelled");
-    return std::nullopt;
-  }
-
-  nlohmann::json parsed = nlohmann::json::parse(content, nullptr, false);
-  if (parsed.is_discarded()) {
-    error = T("JSON 解析失败", "Invalid JSON");
-    return std::nullopt;
-  }
-  return parsed;
-}
-
 std::optional<std::string> App::EditTextDocument(
     const std::string& initial, const std::string& prefix,
     std::string& error) {
@@ -526,350 +238,6 @@ std::optional<std::string> App::EditTextDocument(
     return std::nullopt;
   }
   return content;
-}
-
-void App::OpenNewsMenu() {
-  if (!LoggedIn()) {
-    SetStatus(T("管理新闻需要先登录（按 L）",
-                "Sign in first to manage news (press L)"));
-    return;
-  }
-  ListState& list = ListFor(Tab::News);
-  if (list.items.empty() || list.selected < 0 ||
-      list.selected >= static_cast<int>(list.items.size())) {
-    SetStatus(T("没有选中的新闻", "No story selected"));
-    return;
-  }
-  newsManage_ = NewsManageState{};
-  newsManage_.item = list.items[static_cast<std::size_t>(list.selected)];
-  mode_ = Mode::NewsMenu;
-  status_.clear();
-}
-
-void App::StartNewsEdit(bool is_new) {
-  if (!LoggedIn()) {
-    SetStatus(T("管理新闻需要先登录（按 L）",
-                "Sign in first to manage news (press L)"));
-    return;
-  }
-
-  std::vector<std::string> languages = site_.languages;
-  if (languages.empty()) languages.push_back(lang_.empty() ? "zh-cn" : lang_);
-
-  if (is_new) {
-    nlohmann::json titles = nlohmann::json::object();
-    nlohmann::json descs = nlohmann::json::object();
-    for (const auto& language : languages) {
-      titles[language] = "";
-      descs[language] = "";
-    }
-
-    char date[32] = "2026-01-01";
-    const std::time_t now = std::time(nullptr);
-    std::tm local{};
-#ifdef _WIN32
-    if (localtime_s(&local, &now) == 0) {
-      std::strftime(date, sizeof(date), "%Y-%m-%d", &local);
-    }
-#else
-    if (localtime_r(&now, &local) != nullptr) {
-      std::strftime(date, sizeof(date), "%Y-%m-%d", &local);
-    }
-#endif
-
-    nlohmann::json data = {
-        {"title", titles},
-        {"desc", descs},
-        {"date", {{"accuracy", "day"}, {"start", std::string(date) + " 00:00:00"}}},
-        {"priority", 999},
-        {"active", false},
-        {"place", nullptr},
-        {"images", nlohmann::json::array()},
-    };
-    nlohmann::json body = {{"slug", "new-news-slug"}, {"data", data}};
-    OpenNewsEditor(body, true);
-    return;
-  }
-
-  if (newsManage_.item.slug.empty()) return;
-  const std::string slug = newsManage_.item.slug;
-  newsManage_.busy = true;
-  newsManage_.message = T("正在读取新闻…", "Loading the story…");
-
-  worker_.Submit([this, slug, languages] {
-    nlohmann::json data = nlohmann::json::object();
-    nlohmann::json titles = nlohmann::json::object();
-    nlohmann::json descs = nlohmann::json::object();
-    bool any = false;
-    for (const auto& language : languages) {
-      auto result = api_.Item("news", language, slug);
-      if (!result.ok || !result.value.is_object()) continue;
-      if (!any) {
-        data = result.value;
-        data.erase("slug");
-        data.erase("url");
-        data.erase("title");
-        data.erase("desc");
-        any = true;
-      }
-      titles[language] = result.value.value("title", "");
-      descs[language] = result.value.value("desc", "");
-    }
-    worker_.Post([this, any, data, titles, descs, slug] {
-      newsManage_.busy = false;
-      if (!any) {
-        newsManage_.message =
-            T("读取新闻失败，请稍后重试", "Could not load the story, please retry");
-        SetStatus(newsManage_.message);
-        return;
-      }
-      nlohmann::json full = data;
-      full["title"] = titles;
-      full["desc"] = descs;
-      nlohmann::json body = {{"slug", slug}, {"data", full}};
-      OpenNewsEditor(body, false);
-    });
-  });
-}
-
-void App::OpenNewsEditor(const nlohmann::json& body, bool is_new) {
-  std::string error;
-  auto edited = EditJsonDocument(body, "spark-tui-news", error);
-  newsManage_.busy = false;
-  if (!edited) {
-    if (!error.empty()) {
-      newsManage_.message = error;
-      SetStatus(error);
-    }
-    return;
-  }
-  if (!edited->is_object() || !edited->contains("slug") ||
-      !edited->at("slug").is_string() || !edited->contains("data") ||
-      !edited->at("data").is_object()) {
-    newsManage_.message =
-        T("需要一个包含 slug 和 data 的 JSON 对象",
-          "Expected a JSON object with slug and data");
-    SetStatus(newsManage_.message);
-    return;
-  }
-
-  const std::string slug = Trim(edited->at("slug").get<std::string>());
-  const nlohmann::json data = edited->at("data");
-  if (slug.empty()) {
-    newsManage_.message = T("slug 不能为空", "slug must not be empty");
-    SetStatus(newsManage_.message);
-    return;
-  }
-
-  newsManage_.busy = true;
-  newsManage_.message = T("正在保存新闻…", "Saving the story…");
-  const int generation = ++newsManage_.generation;
-  worker_.Submit([this, slug, data, generation, is_new] {
-    auto result = api_.SaveNews(slug, data);
-    worker_.Post([this, generation, result, is_new] {
-      if (generation != newsManage_.generation) return;
-      newsManage_.busy = false;
-      if (!result.ok) {
-        newsManage_.message =
-            T("保存失败: ", "Save failed: ") + result.error.ToString();
-        SetStatus(newsManage_.message);
-        return;
-      }
-      lists_[0] = ListState{};
-      home_ = HomeState{};
-      mode_ = Mode::Browse;
-      if (tab_ == Tab::News) LoadList(Tab::News, false);
-      SetStatus(is_new ? T("新闻已创建", "Story created")
-                       : T("新闻已保存", "Story saved"));
-    });
-  });
-}
-
-void App::DeleteSelectedNews() {
-  if (newsManage_.item.slug.empty()) return;
-  newsManage_.confirm = 0;
-  newsManage_.busy = true;
-  newsManage_.message = T("正在删除新闻…", "Deleting the story…");
-  const std::string slug = newsManage_.item.slug;
-  const int generation = ++newsManage_.generation;
-  worker_.Submit([this, slug, generation] {
-    auto result = api_.DeleteNews(slug);
-    worker_.Post([this, generation, result, slug] {
-      if (generation != newsManage_.generation) return;
-      newsManage_.busy = false;
-      if (!result.ok) {
-        newsManage_.message =
-            T("删除失败: ", "Delete failed: ") + result.error.ToString();
-        SetStatus(newsManage_.message);
-        return;
-      }
-      ListState& list = lists_[0];
-      auto it = std::find_if(list.items.begin(), list.items.end(),
-                             [&](const ListItem& item) {
-                               return item.slug == slug;
-                             });
-      if (it != list.items.end()) {
-        list.items.erase(it);
-        list.total = std::max(0, list.total - 1);
-        if (list.selected >= static_cast<int>(list.items.size())) {
-          list.selected =
-              std::max(0, static_cast<int>(list.items.size()) - 1);
-        }
-      }
-      search_ = ListState{};
-      home_ = HomeState{};
-      mode_ = Mode::Browse;
-      SetStatus(T("新闻已删除", "Story deleted"));
-    });
-  });
-}
-
-void App::StartNewsHistory() {
-  if (newsManage_.item.slug.empty()) return;
-  newsHistory_ = NewsHistoryState{};
-  newsHistory_.slug = newsManage_.item.slug;
-  newsHistory_.title = newsManage_.item.title;
-  newsHistory_.loading = true;
-  mode_ = Mode::NewsHistory;
-  const int generation = ++newsHistory_.generation;
-  const std::string slug = newsHistory_.slug;
-
-  worker_.Submit([this, slug, generation] {
-    auto result = api_.History("news", slug);
-    worker_.Post([this, generation, result] {
-      if (generation != newsHistory_.generation) return;
-      newsHistory_.loading = false;
-      if (!result.ok) {
-        newsHistory_.error = result.error.ToString();
-        return;
-      }
-      newsHistory_.entries.clear();
-      if (result.value.is_object() && result.value.contains("ops") &&
-          result.value.at("ops").is_array()) {
-        for (const auto& op : result.value.at("ops")) {
-          if (!op.is_object()) continue;
-          HistoryEntry entry;
-          if (op.contains("id")) {
-            entry.id = op.at("id").is_string()
-                           ? op.at("id").get<std::string>()
-                           : op.at("id").dump();
-          }
-          auto read_string = [&](const char* key) {
-            if (!op.contains(key) || !op.at(key).is_string()) return std::string{};
-            return op.at(key).get<std::string>();
-          };
-          entry.op = read_string("op");
-          entry.actor = read_string("actor");
-          entry.note = read_string("note");
-          entry.createdAt = read_string("createdAt");
-          if (op.contains("payload")) entry.payload = op.at("payload");
-          newsHistory_.entries.push_back(std::move(entry));
-        }
-      }
-      if (newsHistory_.selected >=
-          static_cast<int>(newsHistory_.entries.size())) {
-        newsHistory_.selected =
-            std::max(0, static_cast<int>(newsHistory_.entries.size()) - 1);
-      }
-    });
-  });
-}
-
-void App::RevertSelectedHistory() {
-  if (newsHistory_.entries.empty() || newsHistory_.selected < 0 ||
-      newsHistory_.selected >=
-          static_cast<int>(newsHistory_.entries.size())) {
-    return;
-  }
-  newsHistory_.confirm = 0;
-  const std::string id =
-      newsHistory_.entries[static_cast<std::size_t>(newsHistory_.selected)].id;
-  if (id.empty()) return;
-  newsHistory_.message = T("正在回滚…", "Reverting…");
-  const int generation = ++newsHistory_.generation;
-  worker_.Submit([this, id, generation] {
-    auto result = api_.RevertHistory(id);
-    worker_.Post([this, generation, result] {
-      if (generation != newsHistory_.generation) return;
-      if (!result.ok) {
-        newsHistory_.message =
-            T("回滚失败: ", "Revert failed: ") + result.error.ToString();
-        return;
-      }
-      lists_[0] = ListState{};
-      home_ = HomeState{};
-      StartNewsHistory();
-      newsHistory_.message = T("已回滚", "Reverted");
-    });
-  });
-}
-
-void App::RunSearch() {
-  if (searchQuery_.empty()) return;
-
-  ListState& list = search_;
-  ++list.generation;
-  const int generation = list.generation;
-  list.loading = true;
-  list.items.clear();
-  list.selected = 0;
-  list.loaded = true;
-
-  const std::string lang = lang_;
-  const std::string query = searchQuery_;
-  worker_.Submit([this, generation, lang, query] {
-    auto result = api_.Search(lang, query, 100, 0);
-    worker_.Post([this, generation, lang, result] {
-      if (generation != search_.generation) return;
-      search_.loading = false;
-      if (lang != lang_) return;
-      if (!result.ok) {
-        SetStatus(T("搜索失败: ", "Search failed: ") + result.error.ToString());
-        return;
-      }
-      search_.items = result.value.items;
-      search_.total = result.value.total;
-      search_.hasMore = result.value.hasMore;
-      searched_ = true;
-    });
-  });
-}
-
-void App::OpenDetail() {
-  ListState& list = CurrentList();
-  if (list.items.empty()) return;
-  if (list.selected < 0 ||
-      list.selected >= static_cast<int>(list.items.size())) {
-    return;
-  }
-
-  const ListItem item = list.items[static_cast<std::size_t>(list.selected)];
-  const std::string lang = lang_;
-
-  mode_ = Mode::Detail;
-  detail_ = item.raw;
-  detailTitle_ = item.title;
-  detailKind_ = item.kind;
-  detailRaw_ = cfg_.showRawDetails;
-  detailLoading_ = true;
-  detailScroll_ = 0;
-  status_.clear();
-
-  worker_.Submit([this, item, lang] {
-    auto result = api_.Item(item.kind, lang, item.slug);
-    worker_.Post([this, lang, result] {
-      if (lang != lang_) return;
-      detailLoading_ = false;
-      if (result.ok) {
-        detail_ = result.value;
-      } else {
-        detail_ = nlohmann::json::object();
-        detail_["error"] = result.error.ToString();
-        SetStatus(T("详情加载失败: ", "Could not load details: ") +
-                  result.error.ToString());
-      }
-    });
-  });
 }
 
 void App::StartLogin() {
@@ -1142,33 +510,18 @@ void App::SwitchTab(Tab tab) {
       break;
     }
   }
-  detail_ = nlohmann::json::object();
-  detailKind_.clear();
-  detailRaw_ = false;
-  detailScroll_ = 0;
   status_.clear();
 
-  if (tab == Tab::Home) {
-    if (!home_.loaded && !home_.loading) LoadHome();
-    return;
-  }
   if (tab == Tab::Me) {
     meRaw_ = cfg_.showRawDetails;
     meScroll_ = 0;
     if (LoggedIn() && me_.empty()) LoadMe();
     return;
   }
-  if (tab == Tab::Search) {
-    searchCursor_ = searchQuery_.size();
-    return;
-  }
   if (tab == Tab::Extensions) {
     extensions_.SetLanguage(lang_);
     extensions_.Activate();
-    return;
   }
-  ListState& list = ListFor(tab);
-  if (!list.loaded && !list.loading) LoadList(tab, false);
 }
 
 void App::CycleLanguage() {
@@ -1183,19 +536,9 @@ void App::CycleLanguage() {
   }
   lang_ = *it;
 
-  for (auto& list : lists_) list = ListState{};
-  search_ = ListState{};
-  searched_ = false;
-  home_ = HomeState{};
+  extensions_.SetLanguage(lang_);
+  extensions_.ResetPages();
   SetStatus(T("语言: ", "Language: ") + lang_);
-
-  if (tab_ == Tab::Search) {
-    if (!searchQuery_.empty()) RunSearch();
-  } else if (tab_ == Tab::Home) {
-    LoadHome();
-  } else if (tab_ != Tab::Me) {
-    LoadList(tab_, false);
-  }
 }
 
 void App::CycleUiLanguage() {
@@ -1224,19 +567,10 @@ void App::CycleUiLanguage() {
                              site_.defaultLanguage);
   if (lang_.empty()) lang_ = "zh-cn";
 
-  for (auto& list : lists_) list = ListState{};
-  search_ = ListState{};
-  searched_ = false;
-  home_ = HomeState{};
-  settings_.message = T("界面语言: ", "Interface language: ") + UiLanguageDisplay();
-
-  if (tab_ == Tab::Search) {
-    if (!searchQuery_.empty()) RunSearch();
-  } else if (tab_ == Tab::Home) {
-    LoadHome();
-  } else if (tab_ != Tab::Me) {
-    LoadList(tab_, false);
-  }
+  extensions_.SetLanguage(lang_);
+  extensions_.ResetPages();
+  settings_.message =
+      T("界面语言: ", "Interface language: ") + UiLanguageDisplay();
 }
 
 void App::RefreshCurrent() {
@@ -1246,10 +580,6 @@ void App::RefreshCurrent() {
                                site_.defaultLanguage);
     if (lang_.empty()) lang_ = "zh-cn";
   }
-  if (tab_ == Tab::Home) {
-    LoadHome();
-    return;
-  }
   if (tab_ == Tab::Me) {
     LoadMe();
     return;
@@ -1257,61 +587,7 @@ void App::RefreshCurrent() {
   if (tab_ == Tab::Extensions) {
     extensions_.SetLanguage(lang_);
     extensions_.Reload();
-    return;
   }
-  if (tab_ == Tab::Search) {
-    RunSearch();
-    return;
-  }
-  LoadList(tab_, false);
-}
-
-void App::OpenCurrent() {
-  std::string url;
-  if (mode_ == Mode::Detail) {
-    if (detail_.is_object() && detail_.contains("url") &&
-        detail_["url"].is_string()) {
-      url = detail_["url"].get<std::string>();
-    }
-  } else {
-    ListState& list = CurrentList();
-    if (!list.items.empty() && list.selected >= 0 &&
-        list.selected < static_cast<int>(list.items.size())) {
-      url = list.items[static_cast<std::size_t>(list.selected)].url;
-    }
-  }
-
-  if (url.empty()) {
-    SetStatus(T("没有可打开的链接", "No link to open"));
-    return;
-  }
-  if (url.rfind("http", 0) != 0) url = api_.Origin() + url;
-  if (OpenUrl(url)) {
-    SetStatus(T("已在浏览器打开: ", "Opened in browser: ") + url);
-  } else {
-    SetStatus(T("无法启动 xdg-open", "Could not start xdg-open"));
-  }
-}
-
-void App::ImportContactPgp() {
-  std::string key;
-  if (detail_.is_object() && detail_.contains("pgpKey") &&
-      detail_.at("pgpKey").is_string()) {
-    key = detail_.at("pgpKey").get<std::string>();
-  }
-  if (Trim(key).empty()) {
-    SetStatus(T("该联系人没有 PGP 公钥", "This contact has no PGP key"));
-    return;
-  }
-
-  SetStatus(T("正在导入 PGP 公钥…", "Importing PGP key…"));
-  worker_.Submit([this, key] {
-    const bool ok = ImportPgpKey(key);
-    worker_.Post([this, ok] {
-      SetStatus(ok ? T("PGP 公钥已导入", "PGP key imported")
-                   : T("PGP 公钥导入失败", "Failed to import PGP key"));
-    });
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1658,7 +934,6 @@ void App::SyncNow() {
 
 void App::ApplyInstanceChange() {
   if (mode_ == Mode::Login) CancelLogin();
-  if (mode_ == Mode::Detail) mode_ = Mode::Browse;
 
   api_.SetBaseUrl(cfg_.EffectiveMain());
   ResetContent();
@@ -1668,32 +943,16 @@ void App::ApplyInstanceChange() {
                              site_.defaultLanguage);
   if (lang_.empty()) lang_ = "zh-cn";
 
-  if (tab_ == Tab::Home) {
-    LoadHome();
-  } else if (tab_ == Tab::Me) {
+  if (tab_ == Tab::Me) {
     if (LoggedIn()) LoadMe();
   } else if (tab_ == Tab::Extensions) {
-    extensions_.Reload();
-  } else if (tab_ == Tab::Search) {
-    if (!searchQuery_.empty()) RunSearch();
-  } else {
-    LoadList(tab_, false);
+    extensions_.SetLanguage(lang_);
+    extensions_.Activate();
   }
 }
 
 void App::ResetContent() {
-  for (auto& list : lists_) list = ListState{};
-  search_ = ListState{};
-  searched_ = false;
-  home_ = HomeState{};
-
-  detail_ = nlohmann::json::object();
-  detailTitle_.clear();
-  detailKind_.clear();
-  detailRaw_ = false;
-  detailLoading_ = false;
-  detailScroll_ = 0;
-
+  extensions_.ResetPages();
   me_ = nlohmann::json::object();
   meRaw_ = false;
   meLoading_ = false;
@@ -1703,23 +962,6 @@ void App::ResetContent() {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-App::ListState& App::ListFor(Tab tab) {
-  switch (tab) {
-    case Tab::Contact:
-      return lists_[1];
-    case Tab::Platform:
-      return lists_[2];
-    case Tab::News:
-    default:
-      return lists_[0];
-  }
-}
-
-App::ListState& App::CurrentList() {
-  if (tab_ == Tab::Search) return search_;
-  return ListFor(tab_);
-}
 
 bool App::LoggedIn() const { return !api_.Token().empty(); }
 
@@ -1754,19 +996,6 @@ void App::SaveConfig() {
 }
 
 void App::SetStatus(std::string status) { status_ = std::move(status); }
-
-void App::MoveSelection(int delta) {
-  ListState& list = CurrentList();
-  if (list.items.empty()) return;
-  list.selected = std::clamp(list.selected + delta, 0,
-                             static_cast<int>(list.items.size()) - 1);
-}
-
-std::string App::ItemUrl(const ListItem& item) const {
-  if (item.url.empty()) return {};
-  if (item.url.rfind("http", 0) == 0) return item.url;
-  return api_.Origin() + item.url;
-}
 
 std::string App::Hints() const { return T("? 帮助", "? Help"); }
 
@@ -1824,32 +1053,6 @@ Element App::Render() {
             separator(),
             text(T("y 退出    n / Esc 取消    Enter 确认",
                    "y quit    n / Esc cancel    Enter confirm")) | dim,
-        }) |
-        border | bgcolor(Color::Black) | clear_under;
-    layout = dbox({layout, dialog | center});
-  }
-
-  if (mode_ == Mode::NewsMenu && newsManage_.confirm == 1) {
-    Element dialog =
-        vbox({
-            text(T("删除这条新闻？此操作不可撤销",
-                   "Delete this story? This cannot be undone")) |
-                bold,
-            separator(),
-            text(T("y 确认    n / Esc 取消", "y confirm    n / Esc cancel")) |
-                dim,
-        }) |
-        border | bgcolor(Color::Black) | clear_under;
-    layout = dbox({layout, dialog | center});
-  }
-
-  if (mode_ == Mode::NewsHistory && newsHistory_.confirm == 1) {
-    Element dialog =
-        vbox({
-            text(T("回滚到这个版本？", "Revert to this revision?")) | bold,
-            separator(),
-            text(T("y 确认    n / Esc 取消", "y confirm    n / Esc cancel")) |
-                dim,
         }) |
         border | bgcolor(Color::Black) | clear_under;
     layout = dbox({layout, dialog | center});
@@ -1946,145 +1149,11 @@ Element App::Content() {
   if (mode_ == Mode::PluginMenu) return PluginMenuView();
   if (mode_ == Mode::PluginForm) return PluginFormView();
   if (mode_ == Mode::PluginManager) return PluginManagerView();
+  if (mode_ == Mode::ShortcutSettings) return ShortcutSettingsView();
   if (mode_ == Mode::TopBarSettings) return TopBarSettingsView();
-  if (mode_ == Mode::HomeManage) return HomeManageView();
   if (mode_ == Mode::SourceReview) return SourceReviewView();
-  if (mode_ == Mode::NewsMenu) return NewsMenuView();
-  if (mode_ == Mode::NewsHistory) return NewsHistoryView();
-  if (mode_ == Mode::Detail) return DetailView();
-  if (tab_ == Tab::Home) return HomeView();
-  if (tab_ == Tab::Search) return SearchView();
-  if (tab_ == Tab::Extensions) return extensions_.Render();
   if (tab_ == Tab::Me) return MeView();
-  return ListView(ListFor(tab_), false);
-}
-
-Element App::HomeView() {
-  const std::string title = site_.name.empty() ? "Spark ORG" : site_.name;
-
-  Elements lines;
-  lines.push_back(text(title) | bold | color(Color::Cyan));
-  lines.push_back(text(T("资讯、联系人与平台入口",
-                         "News, contacts and platform links")) |
-                  dim);
-  lines.push_back(separator());
-
-  Element right;
-  if (home_.loading) {
-    right = text(T("加载中…", "Loading…")) | dim;
-  } else if (home_.loaded) {
-    right = text(T("共 ", "") + std::to_string(home_.total) +
-                 T(" 条", " items")) |
-            dim;
-  } else {
-    right = text("");
-  }
-  lines.push_back(hbox({
-      text(T("最新新闻", "Latest news")) | bold,
-      filler(),
-      right,
-  }));
-
-  if (home_.loading && home_.news.empty()) {
-    lines.push_back(text(T("加载中…", "Loading…")) | dim);
-  } else if (!home_.error.empty()) {
-    lines.push_back(text(T("暂时无法获取新闻，请稍后重试",
-                           "News is temporarily unavailable, please retry later")) |
-                    color(Color::Red));
-    lines.push_back(text(T("按 r 重试", "Press r to retry")) | dim);
-  } else if (home_.news.empty()) {
-    lines.push_back(text(home_.loaded ? T("暂无新闻", "No news yet")
-                                      : T("按 r 加载", "Press r to load")) |
-                    dim);
-  } else {
-    for (const ListItem& item : home_.news) {
-      const std::string date = FormatDateField(item.raw);
-      const int title_width = std::max(8, screen_.dimx() - 20);
-      lines.push_back(hbox({
-          text("  "),
-          text(date.empty() ? "          " : date) | dim,
-          text("  "),
-          text(Ellipsize(item.title, title_width)),
-          filler(),
-      }));
-    }
-  }
-
-  lines.push_back(filler());
-
-  return vbox(std::move(lines)) | border;
-}
-
-Element App::HomeManageView() {
-  int picked_count = 0;
-  for (const auto& item : homeManage_.items) {
-    if (item.picked) ++picked_count;
-  }
-
-  Elements lines;
-  lines.push_back(hbox({
-      text(T("主页置顶管理", "Home page picks")) | bold,
-      filler(),
-      text(std::to_string(picked_count) + "/" +
-           std::to_string(homeManage_.max)) |
-          dim,
-  }));
-  lines.push_back(separator());
-
-  if (homeManage_.loading && homeManage_.items.empty()) {
-    lines.push_back(text(T("加载中…", "Loading…")) | dim);
-  } else if (!homeManage_.error.empty()) {
-    lines.push_back(text(homeManage_.error) | color(Color::Red));
-    lines.push_back(text(T("按 r 重试   Esc 返回", "Press r to retry   Esc to go back")) |
-                    dim);
-  } else if (homeManage_.items.empty()) {
-    lines.push_back(text(T("没有可管理的新闻", "No stories to manage")) | dim);
-  } else {
-    Elements rows;
-    const int list_width = std::max(20, screen_.dimx() - 4);
-    int pick_index = 0;
-    for (std::size_t i = 0; i < homeManage_.items.size(); ++i) {
-      const HomePickEntry& item = homeManage_.items[i];
-      const bool selected = static_cast<int>(i) == homeManage_.selected;
-      std::string marker = "    ";
-      if (item.picked) {
-        ++pick_index;
-        marker = "[" + std::to_string(pick_index) + "]";
-        marker = marker + std::string(4 - marker.size(), ' ');
-      }
-
-      Elements row;
-      row.push_back(text(selected ? "▶ " : "  ") |
-                    color(selected ? Color::Cyan : Color::GrayDark));
-      row.push_back(text(marker) |
-                    color(item.picked ? Color::Yellow : Color::GrayDark));
-      row.push_back(text("  "));
-      const int title_width = std::max(8, list_width - 10);
-      row.push_back(text(Ellipsize(item.title, title_width)) |
-                    (selected ? Decorator(bold) : Decorator(nothing)) |
-                    xflex_shrink);
-      row.push_back(filler());
-
-      Element line = hbox(std::move(row));
-      if (selected) {
-        line = line | inverted;
-        line = focus(line);
-      }
-      rows.push_back(line);
-    }
-    lines.push_back(vbox(std::move(rows)) | yframe | flex);
-  }
-
-  if (homeManage_.busy || homeManage_.loading) {
-    lines.push_back(text(T("处理中…", "Working…")) | color(Color::Yellow));
-  }
-  if (!homeManage_.message.empty()) {
-    lines.push_back(text(homeManage_.message) | color(Color::Yellow));
-  }
-  lines.push_back(text(T("Enter 置顶 / 取消   J/K 调整顺序   r 刷新   Esc 返回",
-                         "Enter pin / unpin   J/K reorder   r refresh   Esc back")) |
-                  dim);
-  return vbox(std::move(lines)) | border;
+  return extensions_.Render();
 }
 
 Element App::SourceReviewView() {
@@ -2152,223 +1221,6 @@ Element App::SourceReviewView() {
                          "Enter apply   O sign out invalid session   r retry   Esc cancel")) |
                   dim);
   return vbox(std::move(lines)) | border;
-}
-
-Element App::NewsMenuView() {
-  Elements lines;
-  lines.push_back(text(T("新闻管理", "News management")) | bold);
-  lines.push_back(text(newsManage_.item.title) | dim);
-  lines.push_back(separator());
-
-  const std::array<std::string, 4> labels = {
-      T("编辑底层数据", "Edit raw data"),
-      T("历史与回滚", "History & revert"),
-      T("删除新闻", "Delete story"),
-      T("返回", "Back"),
-  };
-  for (int i = 0; i < 4; ++i) {
-    const bool selected = newsManage_.selected == i;
-    Element line = hbox({
-        text(selected ? "▶ " : "  ") |
-            color(selected ? Color::Cyan : Color::GrayDark),
-        text(labels[static_cast<std::size_t>(i)]) |
-            (selected ? Decorator(bold) : Decorator(nothing)),
-        filler(),
-    });
-    if (selected) line = line | inverted;
-    lines.push_back(line);
-  }
-  lines.push_back(separator());
-  if (newsManage_.busy) {
-    lines.push_back(text(T("处理中…", "Working…")) | color(Color::Yellow));
-  }
-  if (!newsManage_.message.empty()) {
-    lines.push_back(text(newsManage_.message) | color(Color::Yellow));
-  }
-  lines.push_back(text(T("↑↓ 选择   Enter 执行   Esc 返回",
-                         "↑↓ select   Enter run   Esc back")) |
-                  dim);
-  return vbox(std::move(lines)) | border;
-}
-
-Element App::NewsHistoryView() {
-  Elements lines;
-  lines.push_back(hbox({
-      text(T("新闻历史", "News history")) | bold,
-      filler(),
-      text(newsHistory_.title) | dim,
-  }));
-  lines.push_back(separator());
-
-  if (newsHistory_.loading && newsHistory_.entries.empty()) {
-    lines.push_back(text(T("加载中…", "Loading…")) | dim);
-  } else if (!newsHistory_.error.empty()) {
-    lines.push_back(text(newsHistory_.error) | color(Color::Red));
-  } else if (newsHistory_.entries.empty()) {
-    lines.push_back(text(T("没有历史记录", "No revisions")) | dim);
-  } else {
-    Elements rows;
-    const int width = std::max(20, screen_.dimx() - 4);
-    for (std::size_t i = 0; i < newsHistory_.entries.size(); ++i) {
-      const HistoryEntry& entry = newsHistory_.entries[i];
-      const bool selected = static_cast<int>(i) == newsHistory_.selected;
-      std::string line_text = entry.createdAt;
-      if (!entry.op.empty()) line_text += "  " + entry.op;
-      if (!entry.actor.empty()) line_text += "  " + entry.actor;
-      if (!entry.note.empty()) line_text += "  " + entry.note;
-      Elements row;
-      row.push_back(text(selected ? "▶ " : "  ") |
-                    color(selected ? Color::Cyan : Color::GrayDark));
-      row.push_back(text(Ellipsize(line_text, width - 4)) |
-                    (selected ? Decorator(bold) : Decorator(nothing)) |
-                    xflex_shrink);
-      row.push_back(filler());
-      Element line = hbox(std::move(row));
-      if (selected) {
-        line = line | inverted;
-        line = focus(line);
-      }
-      rows.push_back(line);
-    }
-    lines.push_back(vbox(std::move(rows)) | yframe | flex);
-  }
-
-  if (!newsHistory_.message.empty()) {
-    lines.push_back(text(newsHistory_.message) | color(Color::Yellow));
-  }
-  lines.push_back(text(T("↑↓ 选择   Enter 回滚到此版本   Esc 返回",
-                         "↑↓ select   Enter revert   Esc back")) |
-                  dim);
-  return vbox(std::move(lines)) | border;
-}
-
-Element App::ListView(ListState& list, bool show_kind) {
-  if (list.loading && list.items.empty()) {
-    return text(T("加载中…", "Loading…")) | center;
-  }
-  if (list.items.empty()) {
-    return text(list.loaded ? T("没有内容", "Nothing here")
-                            : T("按 r 加载", "Press r to load")) |
-           center;
-  }
-
-  auto kind_text = [&](const std::string& kind) {
-    if (kind == "news") return T("新闻", "News");
-    if (kind == "contact") return T("联系", "Contact");
-    if (kind == "platform") return T("平台", "Platform");
-    return KindLabel(kind);
-  };
-
-  Elements rows;
-  const int list_width = std::max(20, screen_.dimx() - 4);
-  for (std::size_t i = 0; i < list.items.size(); ++i) {
-    const ListItem& item = list.items[i];
-    const bool selected = static_cast<int>(i) == list.selected;
-
-    Elements row;
-    int reserved = 2;  // selection marker
-    if (show_kind) {
-      const std::string label = "[" + kind_text(item.kind) + "] ";
-      row.push_back(text(label) | color(Color::Yellow));
-      reserved += DisplayWidth(label);
-    }
-    row.push_back(text(selected ? "▶ " : "  ") |
-                  color(selected ? Color::Cyan : Color::GrayDark));
-    const int subtitle_width = DisplayWidth(item.subtitle);
-    const int title_width =
-        std::max(8, list_width - reserved - subtitle_width - 4);
-    const Decorator title_style = selected ? Decorator(bold) : Decorator(nothing);
-    row.push_back(text(Ellipsize(item.title, title_width)) |
-                  title_style | xflex_shrink);
-    row.push_back(filler());
-    row.push_back(text("  "));
-    row.push_back(text(item.subtitle) | dim);
-
-    Element line = hbox(std::move(row));
-    if (selected) {
-      line = line | inverted;
-      line = focus(line);
-    }
-    rows.push_back(line);
-  }
-
-  Element header = hbox({
-      text(T("共 ", "") + std::to_string(list.total) + T(" 条", " items")) |
-          dim,
-      filler(),
-      text(T("已加载 ", "Loaded ") + std::to_string(list.items.size())) | dim,
-      list.loading ? text(T("   加载中…", "   loading…")) | color(Color::Yellow)
-                   : text(""),
-  });
-
-  return vbox({
-      header,
-      separatorLight(),
-      yframe(vbox(std::move(rows))) | flex,
-  });
-}
-
-Element App::DetailView() {
-  if (detailLoading_ && detail_.empty()) {
-    return text(T("加载中…", "Loading…")) | center;
-  }
-
-  const int width = std::max(20, screen_.dimx() - 6);
-  const int height = std::max(3, screen_.dimy() - 8);
-  const auto lines =
-      RenderDetailLines(detailKind_, detail_, width, detailRaw_, lang_);
-
-  Element title = hbox({
-      text(detailTitle_.empty() ? T("详情", "Details") : detailTitle_) | bold,
-      text(detailRaw_ ? T("  [底层数据]", "  [Raw data]") : "") | dim,
-      filler(),
-      detailLoading_ ? text(T("加载中…", "Loading…")) | color(Color::Yellow)
-                     : text(""),
-      text("  " + std::to_string(detailScroll_ + 1) + "/" +
-           std::to_string(std::max<int>(1, static_cast<int>(lines.size())))) |
-          dim,
-  });
-
-  return vbox({
-      title,
-      separator(),
-      ScrollLines(lines, detailScroll_, height),
-  });
-}
-
-Element App::SearchView() {
-  const std::string before = searchQuery_.substr(0, searchCursor_);
-  const std::string after = searchQuery_.substr(searchCursor_);
-
-  Element input = hbox({
-      text(T("搜索: ", "Search: ")) | bold,
-      text(before),
-      text("▏") | bold | color(Color::Cyan),
-      text(after),
-  });
-
-  Element results;
-  if (search_.loading) {
-    results = text(T("搜索中…", "Searching…")) | center;
-  } else if (searchQuery_.empty()) {
-    results = text(T("输入关键词后按 Enter", "Type a query and press Enter")) |
-              center;
-  } else if (!searched_) {
-    results = text(T("按 Enter 搜索", "Press Enter to search")) | center;
-  } else if (search_.items.empty()) {
-    results = text(T("没有结果", "No results")) | center;
-  } else {
-    results = ListView(search_, true);
-  }
-
-  return vbox({
-      input,
-      text(T("Enter 搜索   Esc 清空/返回   ↑↓ 选择   Enter 详情",
-             "Enter search   Esc clear/back   ↑↓ select   Enter details")) |
-          dim,
-      separator(),
-      results | flex,
-  });
 }
 
 Element App::MeView() {
@@ -2528,7 +1380,7 @@ Element App::LoginView() {
 
 Element App::SettingsMenuView() {
   Elements rows;
-  for (int i = 0; i < 5; ++i) {
+  for (int i = 0; i < 6; ++i) {
     const bool selected = settings_.selected == i;
     const Decorator style = selected ? Decorator(bold) : Decorator(nothing);
     std::string label;
@@ -2550,7 +1402,7 @@ Element App::SettingsMenuView() {
         if (entry.visible) ++visible;
       }
       value = std::to_string(visible) + "/" + std::to_string(topBar_.size());
-    } else {
+    } else if (i == 4) {
       label = T("扩展管理", "Extensions");
       int enabled = 0;
       const std::vector<PluginEntry> entries = plugins_.Entries();
@@ -2558,6 +1410,19 @@ Element App::SettingsMenuView() {
         if (entry.enabled) ++enabled;
       }
       value = std::to_string(enabled) + "/" + std::to_string(entries.size());
+    } else {
+      label = T("快捷键", "Shortcuts");
+      const std::vector<PluginShortcut> shortcuts = plugins_.Shortcuts();
+      int bound = 0;
+      for (const PluginShortcut& shortcut : shortcuts) {
+        for (const ShortcutBinding& binding : cfg_.shortcuts) {
+          if (binding.id == shortcut.id) {
+            ++bound;
+            break;
+          }
+        }
+      }
+      value = std::to_string(bound) + "/" + std::to_string(shortcuts.size());
     }
     rows.push_back(hbox({
         text(selected ? "▶ " : "  ") |
@@ -3007,23 +1872,21 @@ Element App::HelpView() {
   auto add = [&](const std::string& line) { rows.push_back(line); };
 
   add(T("[全局]", "[Global]"));
-  add(T("  1-7              主页 / 新闻 / 联系 / 平台 / 搜索 / 扩展 / 我的",
-        "  1-7              Home / News / Contact / Platform / Search / "
-        "Extensions / Me"));
+  add(T("  1                扩展页面", "  1                Extensions"));
+  add(T("  2                我的", "  2                Me"));
   add(T("  Tab / Shift-Tab  切换标签", "  Tab / Shift-Tab  switch tabs"));
   add(T("  ← / →            选择顶栏元素（Enter 打开）",
         "  ← / →            select a top bar entry (Enter opens)"));
-  add(T("  ?                打开 / 关闭帮助", "  ?                open / close help"));
+  add(T("  ?                打开 / 关闭帮助",
+        "  ?                open / close help"));
   add(T("  s                设置", "  s                settings"));
   add(T("  P                插件动作", "  P                plugin actions"));
   add(T("  l                临时切换语言（不保存）",
         "  l                switch language temporarily (not saved)"));
   add(T("  r                刷新当前页面", "  r                refresh current page"));
-  add(T("  /                搜索", "  /                search"));
   add(T("  L                登录菜单（Spark ORG / 论坛）",
         "  L                sign-in menu (Spark ORG / forum)"));
-  add(T("  O                登出（论坛页优先退出论坛）",
-        "  O                sign out (forum first on the forum tab)"));
+  add(T("  O                登出", "  O                sign out"));
   add(T("  q                退出（会先确认）", "  q                quit (asks first)"));
   add(T("  Ctrl-C           立即退出", "  Ctrl-C           quit immediately"));
 
@@ -3035,43 +1898,10 @@ Element App::HelpView() {
   if (mode_ == Mode::SourceReview) {
     section("[确认服务源变更]", "[Review source changes]");
     add(T("  Enter / y        应用变更", "  Enter / y        apply changes"));
-    add(T("  O                退出失效的登录", "  O                sign out invalid session"));
+    add(T("  O                退出失效的登录",
+          "  O                sign out invalid session"));
     add(T("  r                重新检查令牌", "  r                retry token checks"));
     add(T("  Esc / q          取消变更", "  Esc / q          cancel changes"));
-  } else if (mode_ == Mode::NewsMenu) {
-    section("[新闻管理]", "[News management]");
-    add(T("  ↑↓ / j k         选择操作", "  ↑↓ / j k         select an action"));
-    add(T("  Enter            执行", "  Enter            run"));
-    add(T("  Esc / q          返回", "  Esc / q          back"));
-  } else if (mode_ == Mode::NewsHistory) {
-    section("[新闻历史]", "[News history]");
-    add(T("  ↑↓ / j k         选择版本", "  ↑↓ / j k         select a revision"));
-    add(T("  Enter            回滚到此版本", "  Enter            revert to it"));
-    add(T("  r                刷新历史", "  r                refresh history"));
-    add(T("  Esc              返回", "  Esc              back"));
-  } else if (mode_ == Mode::HomeManage) {
-    section("[主页置顶管理]", "[Home picks]");
-    add(T("  ↑↓ / j k         选择新闻", "  ↑↓ / j k         select a story"));
-    add(T("  Enter / Space    置顶 / 取消置顶",
-          "  Enter / Space    pin / unpin"));
-    add(T("  J / K            下移 / 上移置顶顺序",
-          "  J / K            move pin down / up"));
-    add(T("  r                刷新候选列表", "  r                refresh candidates"));
-    add(T("  Esc / q          返回主页", "  Esc / q          back to home"));
-  } else if (mode_ == Mode::Detail) {
-    section("[详情]", "[Details]");
-    add(T("  ↑↓ / j k         滚动", "  ↑↓ / j k         scroll"));
-    add(T("  PgUp / PgDn      翻页", "  PgUp / PgDn      page"));
-    add(T("  Home / End       顶部 / 底部", "  Home / End       top / bottom"));
-    add(T("  x                渲染 / 底层数据", "  x                rendered / raw data"));
-    add(T("  o                在浏览器打开", "  o                open in browser"));
-    add(T("  Esc              返回列表", "  Esc              back to list"));
-    if (detailKind_ == "contact" && detail_.is_object() &&
-        detail_.contains("pgpKey") && detail_.at("pgpKey").is_string() &&
-        !Trim(detail_.at("pgpKey").get<std::string>()).empty()) {
-      add(T("  i                导入联系人的 PGP 公钥",
-            "  i                import the contact's PGP key"));
-    }
   } else if (mode_ == Mode::Settings) {
     section("[设置]", "[Settings]");
     add(T("  ↑↓ / j k         选择条目", "  ↑↓ / j k         select entry"));
@@ -3081,7 +1911,8 @@ Element App::HelpView() {
     section("[服务源与实例地址]", "[Service source & instance addresses]");
     add(T("  Tab / ↑↓         切换字段", "  Tab / ↑↓         switch field"));
     add(T("  Enter / Ctrl-S   保存", "  Enter / Ctrl-S   save"));
-    add(T("  F5 / Ctrl-R      立即同步服务源", "  F5 / Ctrl-R      sync service source now"));
+    add(T("  F5 / Ctrl-R      立即同步服务源",
+          "  F5 / Ctrl-R      sync service source now"));
     add(T("  Esc              返回设置", "  Esc              back to settings"));
   } else if (mode_ == Mode::PluginMenu) {
     section("[插件动作]", "[Plugin actions]");
@@ -3095,12 +1926,19 @@ Element App::HelpView() {
           "  Enter            next field / run on the last (multi-line opens "
           "an editor)"));
     add(T("  F5 / Ctrl-R      执行", "  F5 / Ctrl-R      run"));
-    add(T("  Esc              返回动作列表", "  Esc              back to the action list"));
+    add(T("  Esc              返回动作列表",
+          "  Esc              back to the action list"));
+  } else if (mode_ == Mode::PluginManager) {
+    section("[扩展管理]", "[Extensions]");
+    add(T("  ↑↓ / j k         选择模块", "  ↑↓ / j k         select a module"));
+    add(T("  Space / Enter    启用 / 停用", "  Space / Enter    enable / disable"));
+    add(T("  Esc              返回设置", "  Esc              back to settings"));
   } else if (mode_ == Mode::TopBarSettings) {
     section("[顶栏设置]", "[Top bar]");
     add(T("  ↑↓ / j k         选择元素", "  ↑↓ / j k         select an entry"));
     add(T("  Space / v        显示 / 隐藏", "  Space / v        show / hide"));
-    add(T("  c                收进 / 移出已折叠", "  c                collapse / expand"));
+    add(T("  c                收进 / 移出已折叠",
+          "  c                collapse / expand"));
     add(T("  J / K            下移 / 上移", "  J / K            move down / up"));
     add(T("  Esc              返回设置", "  Esc              back to settings"));
   } else if (mode_ == Mode::LoginMenu) {
@@ -3108,7 +1946,8 @@ Element App::HelpView() {
     add(T("  ↑↓ / j k         选择账号", "  ↑↓ / j k         select account"));
     add(T("  Enter            登录 / 查看状态",
           "  Enter            sign in / show status"));
-    add(T("  O                退出论坛登录", "  O                sign out of the forum"));
+    add(T("  O                退出论坛登录",
+          "  O                sign out of the forum"));
     add(T("  Esc / q          关闭", "  Esc / q          close"));
   } else if (mode_ == Mode::Login) {
     section("[设备码登录]", "[Device-code sign-in]");
@@ -3120,10 +1959,6 @@ Element App::HelpView() {
     add(T("  Enter            登录", "  Enter            sign in"));
     add(T("  输入             编辑", "  type             edit"));
     add(T("  Esc              返回登录菜单", "  Esc              back to sign-in"));
-  } else if (tab_ == Tab::Home) {
-    section("[主页]", "[Home]");
-    add(T("  r                刷新主页", "  r                refresh home"));
-    add(T("  m                管理主页置顶", "  m                manage home picks"));
   } else if (tab_ == Tab::Extensions) {
     section("[扩展页面]", "[Extension pages]");
     add(T("  ↑↓ / j k         选择 / 滚动",
@@ -3133,41 +1968,26 @@ Element App::HelpView() {
     add(T("  e / n            填写扩展提供的表单",
           "  e / n            fill in the extension's form"));
     add(T("  m                加载下一页", "  m                load the next page"));
+    add(T("  /                输入搜索词（页面有输入框时）",
+          "  /                edit the query (when the page has an input)"));
+    add(T("  o                在浏览器打开链接",
+          "  o                open the link in a browser"));
+    add(T("  i                导入联系人的 PGP 公钥",
+          "  i                import a contact's PGP key"));
     add(T("  r                刷新", "  r                refresh"));
     add(T("  Esc / q          返回上一级", "  Esc / q          go back"));
     add(T("  L / O            登录 / 退出论坛账号",
           "  L / O            sign in / out of the forum"));
-  } else if (tab_ == Tab::Search) {
-    section("[搜索]", "[Search]");
-    add(T("  输入             编辑关键词", "  type             edit the query"));
-    add(T("  Enter            搜索 / 查看选中的结果",
-          "  Enter            search / open selected result"));
-    add(T("  ↑↓ / PgUp/PgDn   选择结果", "  ↑↓ / PgUp/PgDn   select results"));
-    add(T("  Tab              切换标签", "  Tab              switch tabs"));
-    add(T("  Esc              清空关键词 / 返回", "  Esc              clear query / back"));
-    add(T("  退格 / Delete    删除字符", "  Backspace/Del    delete a character"));
   } else if (tab_ == Tab::Me) {
     section("[我的]", "[Me]");
     add(T("  ↑↓ / j k         滚动", "  ↑↓ / j k         scroll"));
     add(T("  PgUp / PgDn      翻页", "  PgUp / PgDn      page"));
-    add(T("  x                渲染 / 底层数据", "  x                rendered / raw data"));
+    add(T("  x                渲染 / 底层数据",
+          "  x                rendered / raw data"));
     add(T("  r                刷新", "  r                refresh"));
     add(T("  L                登录", "  L                sign in"));
     add(T("  O                登出", "  O                sign out"));
     add(T("  s                设置", "  s                settings"));
-  } else {
-    section("[列表]", "[List]");
-    add(T("  ↑↓ / j k         选择条目", "  ↑↓ / j k         select item"));
-    add(T("  PgUp / PgDn      翻页", "  PgUp / PgDn      page"));
-    add(T("  Home / End       首条 / 末条", "  Home / End       first / last"));
-    add(T("  Enter            查看详情", "  Enter            view details"));
-    add(T("  n                加载下一页", "  n                load next page"));
-    add(T("  o                在浏览器打开当前条目",
-          "  o                open current item in browser"));
-    if (tab_ == Tab::News) {
-      add(T("  a                新建新闻", "  a                new story"));
-      add(T("  m                管理选中的新闻", "  m                manage the selected story"));
-    }
   }
 
   section("[帮助]", "[Help]");
@@ -3265,17 +2085,8 @@ bool App::HandleEvent(Event event) {
     return true;
   }
 
-  if (mode_ == Mode::HomeManage) {
-    return HandleHomeManageKey(std::move(event));
-  }
   if (mode_ == Mode::SourceReview) {
     return HandleSourceReviewKey(std::move(event));
-  }
-  if (mode_ == Mode::NewsMenu) {
-    return HandleNewsMenuKey(std::move(event));
-  }
-  if (mode_ == Mode::NewsHistory) {
-    return HandleNewsHistoryKey(std::move(event));
   }
   if (mode_ == Mode::LoginMenu) {
     return HandleLoginMenuKey(std::move(event));
@@ -3305,6 +2116,9 @@ bool App::HandleEvent(Event event) {
   if (mode_ == Mode::PluginManager) {
     return HandlePluginManagerKey(std::move(event));
   }
+  if (mode_ == Mode::ShortcutSettings) {
+    return HandleShortcutSettingsKey(std::move(event));
+  }
   if (mode_ == Mode::TopBarSettings) {
     return HandleTopBarSettingsKey(std::move(event));
   }
@@ -3330,8 +2144,20 @@ bool App::HandleEvent(Event event) {
     return true;
   }
 
-  if (tab_ == Tab::Search && mode_ == Mode::Browse) {
-    return HandleSearchKey(std::move(event));
+  // User-bound global shortcuts. Ctrl+letter / F-keys do not collide with
+  // ordinary typing; anything the extension claims first is left alone.
+  if (const auto key = ShortcutKeyFromEvent(event)) {
+    for (const ShortcutBinding& binding : cfg_.shortcuts) {
+      if (binding.key != *key) continue;
+      RunGlobalShortcut(binding.id);
+      return true;
+    }
+  }
+
+  // Extensions own their keys first: typing in a search box must not trigger
+  // the global shortcuts. Unhandled keys fall through to the shell.
+  if (tab_ == Tab::Extensions) {
+    if (extensions_.HandleEvent(event)) return true;
   }
 
   // Global keys.
@@ -3360,28 +2186,12 @@ bool App::HandleEvent(Event event) {
     OpenPlugins();
     return true;
   }
-  if (event == Event::Character('m')) {
-    if (mode_ == Mode::Browse && tab_ == Tab::Home) {
-      OpenHomeManage();
-    } else if (mode_ == Mode::Browse && tab_ == Tab::News) {
-      OpenNewsMenu();
-    }
-    return true;
-  }
-  if (event == Event::Character('a')) {
-    if (mode_ == Mode::Browse && tab_ == Tab::News) {
-      StartNewsEdit(true);
-    }
-    return true;
-  }
   if (event == Event::Character('L')) {
     OpenLoginMenu();
     return true;
   }
   if (event == Event::Character('O')) {
-    if (tab_ == Tab::Extensions && ForumLoggedIn()) {
-      LogoutForum();
-    } else if (LoggedIn()) {
+    if (LoggedIn()) {
       Logout();
     } else if (ForumLoggedIn()) {
       LogoutForum();
@@ -3390,22 +2200,20 @@ bool App::HandleEvent(Event event) {
     }
     return true;
   }
-  if (event == Event::Character('/')) {
-    SwitchTab(Tab::Search);
+  if (event == Event::Character('1')) {
+    SwitchTab(Tab::Extensions);
     return true;
   }
-  for (int i = 0; i < 7; ++i) {
-    if (event == Event::Character(static_cast<char>('1' + i))) {
-      SwitchTab(static_cast<Tab>(i));
-      return true;
-    }
+  if (event == Event::Character('2')) {
+    SwitchTab(Tab::Me);
+    return true;
   }
   if (event == Event::Tab) {
-    SwitchTab(static_cast<Tab>((static_cast<int>(tab_) + 1) % 7));
+    SwitchTab(static_cast<Tab>((static_cast<int>(tab_) + 1) % 2));
     return true;
   }
   if (event == Event::TabReverse) {
-    SwitchTab(static_cast<Tab>((static_cast<int>(tab_) + 6) % 7));
+    SwitchTab(static_cast<Tab>((static_cast<int>(tab_) + 1) % 2));
     return true;
   }
 
@@ -3435,64 +2243,6 @@ bool App::HandleEvent(Event event) {
     }
   }
 
-  if (tab_ == Tab::Home && mode_ == Mode::Browse) {
-    // The home page is informational; `r` refreshes it. It does not open the
-    // news list (use tab 2 for that).
-    return true;
-  }
-
-  if (mode_ == Mode::Detail) {
-    if (event == Event::Escape) {
-      mode_ = Mode::Browse;
-      status_.clear();
-      return true;
-    }
-    if (event == Event::ArrowUp || event == Event::Character('k')) {
-      if (detailScroll_ > 0) --detailScroll_;
-      return true;
-    }
-    if (event == Event::ArrowDown || event == Event::Character('j')) {
-      ++detailScroll_;
-      return true;
-    }
-    if (event == Event::PageUp) {
-      detailScroll_ = std::max(0, detailScroll_ - 10);
-      return true;
-    }
-    if (event == Event::PageDown) {
-      detailScroll_ += 10;
-      return true;
-    }
-    if (event == Event::Home) {
-      detailScroll_ = 0;
-      return true;
-    }
-    if (event == Event::End) {
-      detailScroll_ = 1 << 30;
-      return true;
-    }
-    if (event == Event::Character('o')) {
-      OpenCurrent();
-      return true;
-    }
-    if (event == Event::Character('i') && detailKind_ == "contact") {
-      ImportContactPgp();
-      return true;
-    }
-    if (event == Event::Character('x')) {
-      detailRaw_ = !detailRaw_;
-      detailScroll_ = 0;
-      SetStatus(detailRaw_ ? T("底层数据: 开", "Raw data: on")
-                           : T("底层数据: 关", "Raw data: off"));
-      return true;
-    }
-    return true;
-  }
-
-  if (tab_ == Tab::Extensions) {
-    return extensions_.HandleEvent(event);
-  }
-
   if (tab_ == Tab::Me) {
     if (event == Event::ArrowUp || event == Event::Character('k')) {
       if (meScroll_ > 0) --meScroll_;
@@ -3517,45 +2267,6 @@ bool App::HandleEvent(Event event) {
                        : T("底层数据: 关", "Raw data: off"));
       return true;
     }
-    return true;
-  }
-
-  if (event == Event::ArrowUp || event == Event::Character('k')) {
-    MoveSelection(-1);
-    return true;
-  }
-  if (event == Event::ArrowDown || event == Event::Character('j')) {
-    MoveSelection(1);
-    return true;
-  }
-  if (event == Event::PageUp) {
-    MoveSelection(-10);
-    return true;
-  }
-  if (event == Event::PageDown) {
-    MoveSelection(10);
-    return true;
-  }
-  if (event == Event::Home) {
-    CurrentList().selected = 0;
-    return true;
-  }
-  if (event == Event::End) {
-    ListState& list = CurrentList();
-    list.selected = std::max(0, static_cast<int>(list.items.size()) - 1);
-    return true;
-  }
-  if (event == Event::Return) {
-    OpenDetail();
-    return true;
-  }
-  if (event == Event::Character('n')) {
-    ListState& list = CurrentList();
-    if (list.hasMore && !list.loading) LoadList(tab_, true);
-    return true;
-  }
-  if (event == Event::Character('o')) {
-    OpenCurrent();
     return true;
   }
 
@@ -3584,7 +2295,7 @@ bool App::HandleSettingsMenuKey(Event event) {
   }
   if (event == Event::ArrowUp || event == Event::Character('k') ||
       event == Event::ArrowDown || event == Event::Character('j')) {
-    settings_.selected = (settings_.selected + 1) % 5;
+    settings_.selected = (settings_.selected + 1) % 6;
     return true;
   }
   if (event == Event::Return || event == Event::Character(' ')) {
@@ -3600,8 +2311,10 @@ bool App::HandleSettingsMenuKey(Event event) {
       CycleUiLanguage();
     } else if (settings_.selected == 3) {
       OpenTopBarSettings();
-    } else {
+    } else if (settings_.selected == 4) {
       OpenPluginManager();
+    } else {
+      OpenShortcutSettings();
     }
     return true;
   }
@@ -3697,11 +2410,6 @@ void App::RebuildTopBar() {
     const char* en;
   };
   static const PageDef kPages[] = {
-      {"home", Tab::Home, "主页", "Home"},
-      {"news", Tab::News, "新闻", "News"},
-      {"contact", Tab::Contact, "联系", "Contact"},
-      {"platform", Tab::Platform, "平台", "Platform"},
-      {"search", Tab::Search, "搜索", "Search"},
       {"extensions", Tab::Extensions, "扩展", "Extensions"},
       {"me", Tab::Me, "我的", "Me"},
   };
@@ -3986,6 +2694,115 @@ void App::OpenPluginManager() {
   status_.clear();
 }
 
+void App::OpenShortcutSettings() {
+  shortcutSettings_ = ShortcutSettingsState{};
+  mode_ = Mode::ShortcutSettings;
+  status_.clear();
+}
+
+void App::RunGlobalShortcut(const std::string& shortcutId) {
+  SetStatus(T("执行快捷键…", "Running shortcut…"));
+  worker_.Submit([this, shortcutId] {
+    nlohmann::json result;
+    std::string error;
+    const bool ok = plugins_.RunShortcut(shortcutId, nlohmann::json::object(),
+                                         result, error);
+    worker_.Post([this, ok, shortcutId, result, error] {
+      if (!ok) {
+        SetStatus(error);
+        return;
+      }
+      const std::string page = result.value("page", std::string{});
+      const std::string item = result.value("item", std::string{});
+      if (!page.empty()) {
+        const std::string prefix = "shortcut:";
+        std::string rest = shortcutId.rfind(prefix, 0) == 0
+                               ? shortcutId.substr(prefix.size())
+                               : std::string{};
+        const std::size_t colon = rest.find(':');
+        const std::string pluginId =
+            colon == std::string::npos ? std::string{} : rest.substr(0, colon);
+        SwitchTab(Tab::Extensions);
+        extensions_.OpenPage(pluginId, page, item);
+      }
+      const std::string message = result.value("message", std::string{});
+      if (!message.empty()) {
+        SetStatus(message);
+      } else if (page.empty()) {
+        SetStatus(T("完成", "Done"));
+      }
+    });
+  });
+}
+
+Element App::ShortcutSettingsView() {
+  const std::vector<PluginShortcut> shortcuts = plugins_.Shortcuts();
+  Elements lines;
+  lines.push_back(text(T("扩展快捷键", "Extension shortcuts")) | bold);
+  lines.push_back(
+      text(T("扩展只声明用途；按键由你在这里设置（Ctrl+字母 或 F1–F12）。",
+             "Extensions only declare what they do; you choose the key here "
+             "(Ctrl+letter or F1-F12).")) |
+      dim);
+  lines.push_back(separator());
+
+  if (shortcuts.empty()) {
+    lines.push_back(text(T("没有扩展声明全局快捷键。",
+                           "No extension declares a global shortcut.")) |
+                    dim);
+  }
+
+  for (int i = 0; i < static_cast<int>(shortcuts.size()); ++i) {
+    const PluginShortcut& shortcut = shortcuts[static_cast<std::size_t>(i)];
+    const bool selected = shortcutSettings_.selected == i;
+    std::string pluginName = shortcut.pluginId;
+    for (const PluginInfo& info : plugins_.Plugins()) {
+      if (info.id == shortcut.pluginId) {
+        pluginName = info.name.empty() ? info.id : info.name;
+        break;
+      }
+    }
+    std::string title = LocalizedPluginLabel(shortcut.title, lang_);
+    if (title.empty()) title = shortcut.entryId;
+    std::string description = LocalizedPluginLabel(shortcut.description, lang_);
+
+    std::string key;
+    for (const ShortcutBinding& binding : cfg_.shortcuts) {
+      if (binding.id == shortcut.id) {
+        key = binding.key;
+        break;
+      }
+    }
+
+    Elements row;
+    row.push_back(text(selected ? "▶ " : "  ") |
+                  color(selected ? Color::Cyan : Color::GrayDark));
+    row.push_back(text(pluginName + " / " + title) | bold);
+    if (!description.empty()) row.push_back(text("  " + description) | dim);
+    row.push_back(filler());
+    row.push_back(text(key.empty() ? T("未设置", "not set") : key) |
+                  (key.empty() ? dim : color(Color::Green)));
+    Element line = hbox(std::move(row));
+    if (selected) line = line | inverted;
+    lines.push_back(line);
+  }
+
+  lines.push_back(separator());
+  if (shortcutSettings_.editing) {
+    lines.push_back(text(T("按下 Ctrl+字母 或 F1–F12，Esc 取消",
+                           "Press Ctrl+letter or F1-F12, Esc cancels")) |
+                    color(Color::Yellow));
+  }
+  if (!shortcutSettings_.message.empty()) {
+    lines.push_back(text(shortcutSettings_.message) | color(Color::Yellow));
+  }
+  lines.push_back(
+      text(T("↑↓ 选择   Enter 设置   d 清除   Esc 返回",
+             "↑↓ select   Enter set   d clear   Esc back")) |
+      dim);
+  return vbox(std::move(lines)) | border;
+}
+
 Element App::PluginManagerView() {
   const std::vector<PluginEntry> entries = plugins_.Entries();
   Elements lines;
@@ -4056,10 +2873,39 @@ Element App::PluginManagerView() {
   if (!pluginManager_.message.empty()) {
     lines.push_back(text(pluginManager_.message) | color(Color::Yellow));
   }
-  lines.push_back(
-      text(T("↑↓ 选择   Space 启用 / 停用   Esc 返回",
-             "↑↓ select   Space enable / disable   Esc back")) |
-      dim);
+  lines.push_back(separator());
+  if (!pluginManager_.message.empty()) {
+    lines.push_back(text(pluginManager_.message) | color(Color::Yellow));
+  }
+  if (!pluginManager_.prompt.empty()) {
+    const std::string label =
+        pluginManager_.prompt == "backup"
+            ? T("备份目录: ", "Backup directory: ")
+            : T("导入目录: ", "Import directory: ");
+    const std::string& value = pluginManager_.buffer;
+    const std::size_t cursor = std::min(pluginManager_.cursor, value.size());
+    lines.push_back(hbox({
+        text(label) | bold,
+        text(value.substr(0, cursor)),
+        text("▏") | color(Color::Cyan),
+        text(value.substr(cursor)),
+    }));
+    lines.push_back(text(T("Enter 执行   Esc 取消",
+                           "Enter run   Esc cancel")) |
+                    dim);
+  } else if (pluginManager_.confirm == 1) {
+    lines.push_back(text(T("清除该扩展的数据？y 确认 / n 取消",
+                           "Clear this extension's data? y confirm / n "
+                           "cancel")) |
+                    color(Color::Yellow));
+  } else {
+    lines.push_back(
+        text(T("↑↓ 选择   Space 启停   e 编辑配置   c 清空数据   b 备份   "
+               "i 导入   Esc 返回",
+               "↑↓ select   Space toggle   e edit config   c clear data   "
+               "b backup   i import   Esc back")) |
+        dim);
+  }
   return vbox(std::move(lines)) | border;
 }
 
@@ -4135,31 +2981,103 @@ void App::RunPluginAction() {
 
 void App::ApplyPluginRefresh(const std::string& target) {
   if (target.empty()) return;
-  if (target == "news") {
-    home_ = HomeState{};
-    lists_[0] = ListState{};
-    detail_ = nlohmann::json::object();
-    detailTitle_.clear();
-    detailKind_.clear();
-    detailRaw_ = false;
-    detailLoading_ = false;
-    detailScroll_ = 0;
-    if (tab_ == Tab::Home) {
-      LoadHome();
-    } else if (tab_ == Tab::News) {
-      LoadList(Tab::News, false);
-    }
-    return;
-  }
-  if (target == "forum") {
-    extensions_.Reload();
-    return;
-  }
   if (target == "me") {
     me_ = nlohmann::json::object();
     meLoading_ = false;
     if (tab_ == Tab::Me) LoadMe();
+    return;
   }
+  // "news", "forum" and anything else describe an extension page now.
+  extensions_.ResetPages();
+  if (tab_ == Tab::Extensions) extensions_.Activate();
+}
+
+bool App::HandleShortcutSettingsKey(Event event) {
+  const std::vector<PluginShortcut> shortcuts = plugins_.Shortcuts();
+  const int count = static_cast<int>(shortcuts.size());
+  if (count == 0) {
+    if (event == Event::Escape || event == Event::Character('q')) {
+      mode_ = Mode::Settings;
+    }
+    return true;
+  }
+  shortcutSettings_.selected =
+      std::clamp(shortcutSettings_.selected, 0, count - 1);
+  const PluginShortcut& selected =
+      shortcuts[static_cast<std::size_t>(shortcutSettings_.selected)];
+
+  if (event == Event::Escape) {
+    if (shortcutSettings_.editing) {
+      shortcutSettings_.editing = false;
+      shortcutSettings_.message = T("已取消", "Cancelled");
+    } else {
+      mode_ = Mode::Settings;
+    }
+    return true;
+  }
+  if (shortcutSettings_.editing) {
+    const auto key = ShortcutKeyFromEvent(event);
+    if (!key) {
+      shortcutSettings_.message =
+          T("只支持 Ctrl+字母 或 F1–F12", "Only Ctrl+letter or F1-F12");
+      return true;
+    }
+    const auto normalized = NormalizeShortcutKey(*key);
+    if (!normalized) {
+      shortcutSettings_.message = T("按键无效", "Invalid key");
+      return true;
+    }
+    if (ShortcutKeyTaken(cfg_.shortcuts, *normalized, selected.id)) {
+      shortcutSettings_.message =
+          T("这个按键已被其他快捷方式占用", "That key is already bound");
+      return true;
+    }
+    bool replaced = false;
+    for (ShortcutBinding& binding : cfg_.shortcuts) {
+      if (binding.id != selected.id) continue;
+      binding.key = *normalized;
+      replaced = true;
+      break;
+    }
+    if (!replaced) {
+      cfg_.shortcuts.push_back(ShortcutBinding{selected.id, *normalized});
+    }
+    SaveConfig();
+    shortcutSettings_.editing = false;
+    shortcutSettings_.message =
+        T("已绑定: ", "Bound: ") + *normalized;
+    return true;
+  }
+
+  if (event == Event::ArrowUp || event == Event::Character('k')) {
+    shortcutSettings_.selected =
+        (shortcutSettings_.selected + count - 1) % count;
+    return true;
+  }
+  if (event == Event::ArrowDown || event == Event::Character('j')) {
+    shortcutSettings_.selected = (shortcutSettings_.selected + 1) % count;
+    return true;
+  }
+  if (event == Event::Return || event == Event::Character(' ')) {
+    shortcutSettings_.editing = true;
+    shortcutSettings_.message.clear();
+    return true;
+  }
+  if (event == Event::Character('d') || event == Event::Delete) {
+    const auto before = cfg_.shortcuts.size();
+    cfg_.shortcuts.erase(
+        std::remove_if(cfg_.shortcuts.begin(), cfg_.shortcuts.end(),
+                       [&](const ShortcutBinding& binding) {
+                         return binding.id == selected.id;
+                       }),
+        cfg_.shortcuts.end());
+    if (cfg_.shortcuts.size() != before) {
+      SaveConfig();
+      shortcutSettings_.message = T("已清除绑定", "Binding cleared");
+    }
+    return true;
+  }
+  return true;
 }
 
 bool App::HandlePluginManagerKey(Event event) {
@@ -4173,6 +3091,102 @@ bool App::HandlePluginManagerKey(Event event) {
   if (entries.empty()) return true;
   const int count = static_cast<int>(entries.size());
   pluginManager_.selected = std::clamp(pluginManager_.selected, 0, count - 1);
+  PluginEntry& selected = entries[static_cast<std::size_t>(
+      pluginManager_.selected)];
+
+  if (!pluginManager_.prompt.empty()) {
+    if (event == Event::Escape) {
+      pluginManager_.prompt.clear();
+      return true;
+    }
+    if (event == Event::Return) {
+      const std::string directory = pluginManager_.buffer;
+      std::string error;
+      const bool backup = pluginManager_.prompt == "backup";
+      pluginManager_.prompt.clear();
+      if (directory.empty()) {
+        pluginManager_.message = T("目录不能为空", "Directory is empty");
+        return true;
+      }
+      const bool ok =
+          backup ? plugin_store::BackupData(selected.info.id, directory, error)
+                 : plugin_store::ImportData(selected.info.id, directory,
+                                            error);
+      pluginManager_.message =
+          ok ? (backup ? T("已备份数据", "Data backed up")
+                       : T("已导入数据", "Data imported"))
+             : error;
+      return true;
+    }
+    if (event == Event::Backspace) {
+      const std::size_t end = pluginManager_.cursor;
+      if (end > 0 && end <= pluginManager_.buffer.size()) {
+        std::size_t start = end - 1;
+        while (start > 0 &&
+               (static_cast<unsigned char>(pluginManager_.buffer[start]) &
+                0xC0) == 0x80) {
+          --start;
+        }
+        pluginManager_.buffer.erase(start, end - start);
+        pluginManager_.cursor = start;
+      }
+      return true;
+    }
+    if (event.is_character()) {
+      const std::string text = event.character();
+      pluginManager_.buffer.insert(pluginManager_.cursor, text);
+      pluginManager_.cursor += text.size();
+      return true;
+    }
+    return true;
+  }
+
+  if (pluginManager_.confirm == 1) {
+    if (event == Event::Character('y')) {
+      std::string error;
+      pluginManager_.confirm = 0;
+      pluginManager_.message =
+          plugin_store::ClearData(selected.info.id, error)
+              ? T("已清空数据", "Data cleared")
+              : error;
+    } else if (event == Event::Character('n') || event == Event::Escape) {
+      pluginManager_.confirm = 0;
+    }
+    return true;
+  }
+
+  if (event == Event::Character('e')) {
+    const std::string pluginId = selected.info.id;
+    const auto path = WriteTempFile(
+        "spark-extension-" + pluginId, plugin_store::ToToml(
+                                           plugin_store::Load(pluginId)));
+    if (!path) {
+      pluginManager_.message = T("无法创建临时文件",
+                                 "Could not create a temporary file");
+      return true;
+    }
+    bool edited = false;
+    screen_.WithRestoredIO([&] { edited = EditFile(*path); })();
+    std::string error;
+    const bool ok = edited && plugin_store::ImportToml(pluginId, *path, error);
+    std::string message =
+        ok ? T("配置已更新", "Configuration updated")
+           : (edited ? error : T("已取消", "Cancelled"));
+    std::remove(path->c_str());
+    pluginManager_.message = message;
+    return true;
+  }
+  if (event == Event::Character('c')) {
+    pluginManager_.confirm = 1;
+    return true;
+  }
+  if (event == Event::Character('b') || event == Event::Character('i')) {
+    pluginManager_.prompt =
+        event == Event::Character('b') ? "backup" : "import";
+    pluginManager_.buffer = HomeDir();
+    pluginManager_.cursor = pluginManager_.buffer.size();
+    return true;
+  }
 
   if (event == Event::ArrowUp || event == Event::Character('k')) {
     pluginManager_.selected = (pluginManager_.selected + count - 1) % count;
@@ -4468,167 +3482,6 @@ bool App::HandleSourceReviewKey(Event event) {
   return true;
 }
 
-bool App::HandleNewsMenuKey(Event event) {
-  if (newsManage_.confirm == 1) {
-    if (event == Event::Character('y') || event == Event::Character('Y') ||
-        event == Event::Return) {
-      DeleteSelectedNews();
-    } else if (event == Event::Character('n') ||
-               event == Event::Character('N') ||
-               event == Event::Escape) {
-      newsManage_.confirm = 0;
-    }
-    return true;
-  }
-
-  if (event == Event::Escape || event == Event::Character('q')) {
-    ++newsManage_.generation;
-    mode_ = Mode::Browse;
-    return true;
-  }
-  if (newsManage_.busy) return true;
-
-  if (event == Event::ArrowUp || event == Event::Character('k')) {
-    newsManage_.selected = (newsManage_.selected + 3) % 4;
-    return true;
-  }
-  if (event == Event::ArrowDown || event == Event::Character('j')) {
-    newsManage_.selected = (newsManage_.selected + 1) % 4;
-    return true;
-  }
-  if (event == Event::Return || event == Event::Character(' ')) {
-    if (newsManage_.selected == 0) {
-      StartNewsEdit(false);
-    } else if (newsManage_.selected == 1) {
-      StartNewsHistory();
-    } else if (newsManage_.selected == 2) {
-      newsManage_.confirm = 1;
-    } else {
-      mode_ = Mode::Browse;
-    }
-    return true;
-  }
-  return true;
-}
-
-bool App::HandleNewsHistoryKey(Event event) {
-  if (newsHistory_.confirm == 1) {
-    if (event == Event::Character('y') || event == Event::Character('Y') ||
-        event == Event::Return) {
-      RevertSelectedHistory();
-    } else if (event == Event::Character('n') ||
-               event == Event::Character('N') ||
-               event == Event::Escape) {
-      newsHistory_.confirm = 0;
-    }
-    return true;
-  }
-
-  if (event == Event::Escape || event == Event::Character('q')) {
-    ++newsHistory_.generation;
-    mode_ = newsManage_.item.slug.empty() ? Mode::Browse : Mode::NewsMenu;
-    return true;
-  }
-  if (event == Event::ArrowUp || event == Event::Character('k')) {
-    if (newsHistory_.selected > 0) --newsHistory_.selected;
-    return true;
-  }
-  if (event == Event::ArrowDown || event == Event::Character('j')) {
-    if (newsHistory_.selected + 1 <
-        static_cast<int>(newsHistory_.entries.size())) {
-      ++newsHistory_.selected;
-    }
-    return true;
-  }
-  if (event == Event::PageUp) {
-    newsHistory_.selected = std::max(0, newsHistory_.selected - 10);
-    return true;
-  }
-  if (event == Event::PageDown) {
-    newsHistory_.selected =
-        std::min(std::max(0, static_cast<int>(newsHistory_.entries.size()) - 1),
-                 newsHistory_.selected + 10);
-    return true;
-  }
-  if (event == Event::Home) {
-    newsHistory_.selected = 0;
-    return true;
-  }
-  if (event == Event::End) {
-    newsHistory_.selected =
-        std::max(0, static_cast<int>(newsHistory_.entries.size()) - 1);
-    return true;
-  }
-  if (event == Event::Return || event == Event::Character(' ')) {
-    if (!newsHistory_.entries.empty()) newsHistory_.confirm = 1;
-    return true;
-  }
-  if (event == Event::Character('r')) {
-    StartNewsHistory();
-    return true;
-  }
-  return true;
-}
-
-bool App::HandleHomeManageKey(Event event) {
-  if (event == Event::Escape || event == Event::Character('q')) {
-    ++homeManage_.generation;  // discard any in-flight operation result
-    mode_ = Mode::Browse;
-    home_ = HomeState{};
-    LoadHome();
-    return true;
-  }
-  if (homeManage_.busy || homeManage_.loading) return true;
-
-  if (event == Event::ArrowUp || event == Event::Character('k')) {
-    if (homeManage_.selected > 0) --homeManage_.selected;
-    return true;
-  }
-  if (event == Event::ArrowDown || event == Event::Character('j')) {
-    if (homeManage_.selected + 1 <
-        static_cast<int>(homeManage_.items.size())) {
-      ++homeManage_.selected;
-    }
-    return true;
-  }
-  if (event == Event::PageUp) {
-    homeManage_.selected = std::max(0, homeManage_.selected - 10);
-    return true;
-  }
-  if (event == Event::PageDown) {
-    homeManage_.selected =
-        std::min(std::max(0, static_cast<int>(homeManage_.items.size()) - 1),
-                 homeManage_.selected + 10);
-    return true;
-  }
-  if (event == Event::Home) {
-    homeManage_.selected = 0;
-    return true;
-  }
-  if (event == Event::End) {
-    homeManage_.selected =
-        std::max(0, static_cast<int>(homeManage_.items.size()) - 1);
-    return true;
-  }
-  if (event == Event::Return || event == Event::Character(' ')) {
-    ToggleHomePick();
-    return true;
-  }
-  if (event == Event::Character('J')) {
-    ReorderHomePicks(1);
-    return true;
-  }
-  if (event == Event::Character('K')) {
-    ReorderHomePicks(-1);
-    return true;
-  }
-  if (event == Event::Character('r')) {
-    LoadHomeManage();
-    return true;
-  }
-  return true;
-}
-
 bool App::HandleLoginMenuKey(Event event) {
   if (event == Event::Escape || event == Event::Character('q')) {
     mode_ = Mode::Browse;
@@ -4731,89 +3584,6 @@ bool App::HandleForumLoginKey(Event event) {
     }
   }
   return true;
-}
-
-bool App::HandleSearchKey(Event event) {
-  if (event == Event::Escape) {
-    if (!searchQuery_.empty()) {
-      searchQuery_.clear();
-      searchCursor_ = 0;
-      search_ = ListState{};
-      searched_ = false;
-    } else {
-      SwitchTab(Tab::News);
-    }
-    return true;
-  }
-  if (event == Event::Return) {
-    RunSearch();
-    return true;
-  }
-  if (event == Event::Backspace) {
-    if (searchCursor_ > 0) {
-      const std::size_t previous = Utf8Prev(searchQuery_, searchCursor_);
-      searchQuery_.erase(previous, searchCursor_ - previous);
-      searchCursor_ = previous;
-      searched_ = false;
-    }
-    return true;
-  }
-  if (event == Event::Delete) {
-    if (searchCursor_ < searchQuery_.size()) {
-      const std::size_t next = Utf8Next(searchQuery_, searchCursor_);
-      searchQuery_.erase(searchCursor_, next - searchCursor_);
-      searched_ = false;
-    }
-    return true;
-  }
-  if (event == Event::ArrowLeft) {
-    searchCursor_ = Utf8Prev(searchQuery_, searchCursor_);
-    return true;
-  }
-  if (event == Event::ArrowRight) {
-    searchCursor_ = Utf8Next(searchQuery_, searchCursor_);
-    return true;
-  }
-  if (event == Event::Home) {
-    searchCursor_ = 0;
-    return true;
-  }
-  if (event == Event::End) {
-    searchCursor_ = searchQuery_.size();
-    return true;
-  }
-  if (event == Event::ArrowUp) {
-    MoveSelection(-1);
-    return true;
-  }
-  if (event == Event::ArrowDown) {
-    MoveSelection(1);
-    return true;
-  }
-  if (event == Event::PageUp) {
-    MoveSelection(-10);
-    return true;
-  }
-  if (event == Event::PageDown) {
-    MoveSelection(10);
-    return true;
-  }
-  if (event == Event::Tab) {
-    SwitchTab(static_cast<Tab>((static_cast<int>(tab_) + 1) % 7));
-    return true;
-  }
-  if (event.is_character()) {
-    const std::string character = event.character();
-    if (character.size() == 1 &&
-        static_cast<unsigned char>(character[0]) >= 32 &&
-        character[0] != 127) {
-      searchQuery_.insert(searchCursor_, character);
-      searchCursor_ += character.size();
-      searched_ = false;
-      return true;
-    }
-  }
-  return false;
 }
 
 }  // namespace spark

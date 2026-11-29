@@ -1,3 +1,25 @@
+spark-client (0.6.0) unstable; urgency=medium
+
+  * Release 0.6.0.
+  * Move the web content pages out of the client: news, contacts, platforms,
+    search and the home dashboard are now official extensions in
+    spark-client-plugins, rendered through the ABI 2 view model.
+  * Plugin ABI 2 additions: open_external, import_pgp, the list `input`
+    node (search) and the shortcut interface (shortcuts_json /
+    run_shortcut_json, page-scoped view shortcuts).
+  * Extension configuration moves to SQLite (<config dir>/extensions.db);
+    main.toml replaces config.toml (migrated automatically). spark-extcfg
+    exports settings as TOML for the system editor and manages extension
+    data (clear / backup / import) without exposing it for editing.
+  * Global shortcuts are user-bound in the settings (Ctrl+letter / F1-F12).
+  * The client keeps only the shell: configuration, sign-in, transport,
+    service sources, plugin host, extension manager, top bar, settings,
+    account page and the forum token exchange.
+  * Frontends recommend all official extension packages. Without them the
+    content pages are empty by design; see dev-docs/HANDOVER.md.
+
+ -- Jianyin Li <jianyin@sparkorg.dpdns.org>  Sun, 29 Nov 2026 20:00:00 +0800
+
 spark-client (0.5.0) unstable; urgency=medium
 
   * Release 0.5.0.

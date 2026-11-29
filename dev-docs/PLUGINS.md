@@ -52,7 +52,8 @@ const spark_plugin_api* spark_plugin_entry(uint32_t host_abi_version);
 - `log`；
 - `free_string`；
 - ABI 2 扩展接口：`notify`、`auth_status` / `auth_login` / `auth_logout`、
-  `plugin_settings` / `plugin_settings_save`，见 2.1。
+  `plugin_settings` / `plugin_settings_save`、`open_external`、`import_pgp`、
+  `shortcuts_json` / `run_shortcut_json`，见 2.1。
 
 `settings_json` 里的 `language` 可能是 `system`，此时插件自己按
 `LC_ALL` / `LANG` 之类做一次兜底即可；第一方扩展的做法是先当 `zh-cn`。
@@ -97,6 +98,44 @@ SDK 对应：`Host::Notify()`、`Host::AuthStatus()` / `AuthLogin()` /
 TUI 把它显示为顶栏入口；GTK 里每个扩展页面本来就是侧栏页，所以 `page`
 条目只用来说明该页的默认可见性，`action` 条目会生成固定入口。
 
+### 快捷键
+
+有两种，方向不同：
+
+**全局快捷键**由插件声明用途，**不指定按键**。用户在设置里绑定
+（`设置 → 快捷键`，GTK 在 `设置 → 快捷键`），列表显示
+“扩展名 / 描述”：
+
+```json
+[{"id": "new-topic",
+  "title": {"zh-cn": "发新帖", "en-us": "New topic"},
+  "description": {"zh-cn": "在论坛发新帖", "en-us": "Post a new topic"}}]
+```
+
+按键只支持 `Ctrl+字母` 和 `F1–F12`，绑定保存在主配置的
+`[shortcuts]` 里。执行时宿主调用：
+
+```c
+char* (*run_shortcut_json)(spark_plugin* plugin, const char* shortcut,
+                           const char* context_json);
+```
+
+返回 `{"ok":true,"message":"...","page":"forum","item":"12"}`；`page/item`
+可选，用来跳到某个页面/条目。
+
+**页面快捷键**只在某个页面打开时有效，所以可以在视图文档里直接指定按键：
+
+```json
+{"type": "list", "title": "论坛",
+ "shortcuts": [{"id": "new", "key": "c",
+                "title": {"zh-cn": "发新帖", "en-us": "New topic"}}],
+ "items": [...]}
+```
+
+按 `c` 时前端以 `{"page":"forum","item":"..."}` 为 context 调用
+`run_shortcut_json`；返回的 `view` 会替换当前视图，`message` 显示在状态行。
+这两个接口都不需要用户配置按键。
+
 ### 设置项
 
 ```json
@@ -108,11 +147,31 @@ TUI 把它显示为顶栏入口；GTK 里每个扩展页面本来就是侧栏页
 ```
 
 `type` 是 `text` / `url` / `number` / `bool` / `password` / `choice`，未知
-类型按 `text` 处理。值由宿主保存在
-`<插件数据目录>/<插件 id>/settings.json`，插件用
-`Host::PluginSettings()` 读取（`{"values": {...}}`），用
-`Host::SavePluginSettings({...})` 合并写入。插件不直接写用户的
-`config.toml`，也看不到其他插件或 core 的配置。
+类型按 `text` 处理。插件用 `Host::PluginSettings()` 读取
+（`{"values": {...}}`），用 `Host::SavePluginSettings({...})` 合并写入。
+
+配置的落盘位置：
+
+```text
+<config dir>/main.toml        # core 配置（原 config.toml，自动迁移）
+<config dir>/extensions.db    # 所有扩展的设置（SQLite）
+<data dir>/plugin-data/<id>/  # 扩展数据（缓存/下载等，不可直接编辑）
+```
+
+**配置**可以直接改：`spark-extcfg edit <id>` 会把设置导出成 TOML，用
+`$VISUAL` / `$EDITOR` / `editor`（Debian update-alternatives）打开，保存后
+校验并写回 SQLite。TUI 的“设置 → 扩展管理”里按 `e` 也是同一个流程。
+
+**数据**不允许直接编辑，只能整体清空 / 备份 / 导入：
+
+```sh
+spark-extcfg paths <id>
+spark-extcfg data clear <id>
+spark-extcfg data backup <id> <目录>
+spark-extcfg data import <id> <目录>
+```
+
+TUI 的扩展管理里对应 `c` / `b` / `i`。备份是目录复制：`<目录>/<id>/`。
 
 > 0.5.0 只提供接口和持久化：设置窗口还没有渲染扩展字段，排在 0.5.x。
 
@@ -172,7 +231,7 @@ host.AuthLogout();
 - `PluginHost::Entries()` 列出每个已加载模块：id / 名称 / 版本、启停状态、
   服务器描述符、页面 / 动作 / 设置项数量；
 - `PluginHost::SetEnabled(id, enabled, error)` 更新状态并写入
-  `config.toml` 的 `[plugins] disabled`；
+  `main.toml` 的 `[plugins] disabled`；
 - 停用的模块**仍然加载**，所以设置和登录状态还能在管理器里查看；它只是
   不再贡献页面、动作和顶栏入口，`view_json` / `submit_json` / `run_json`
   也会被宿主拒绝。
@@ -276,6 +335,25 @@ char* (*submit_json)(spark_plugin* plugin, const char* form_json);
 `ok=false` 时 `message` 会原样显示给用户；`view` 可省略，此时前端重新请求
 当前页。节点类型只增不改，前端遇到不认识的 `type` 应当显示错误而不是崩溃。
 
+列表视图还可以带一个输入框，用来表达搜索：
+
+```json
+{"type": "list", "title": "搜索",
+ "input": {"key": "q", "label": {"zh-cn": "搜索", "en-us": "Search"},
+           "value": "spark"},
+ "items": [...]}
+```
+
+前端把用户输入的值放在 `view_json` 的 `params.q` 里回传；`value` 是当前值
+（首次为空）。TUI 按 `/` 编辑、Enter 重新请求，GTK 在列表上方显示搜索框。
+
+视图可以带两个可选字段，交给前端处理，插件自己不执行任何命令：
+
+- `url`：平台、联系等页面的链接。TUI 按 `o`、GTK 点“打开链接”，相对地址
+  按 API origin 解析；
+- `pgp_key`：ASCII Armor 公钥。TUI 按 `i`、GTK 点“导入 PGP 公钥”，宿主调用
+  `gpg --import`；插件拿不到 keyring。
+
 公开页面里**不要**放需要保密的字段：视图会被写进前端日志和调试 dump。
 
 ## 4. 在 TUI / GTK 里使用
@@ -307,7 +385,7 @@ GTK：
 动作成功后插件可以返回 `{"refresh":"news"}`（也支持 `forum` / `me`），
 TUI 会清掉对应缓存并在当前页重新加载。
 
-扩展页面在 TUI 的“扩展”标签（第 6 个标签）里：先选页面，再按
+扩展页面在 TUI 的“扩展”标签（第 1 个标签）里：先选页面，再按
 `↑↓` 选条目、`Enter` 打开、`e` / `n` 填写插件提供的表单、`m` 加载下一页、
 `r` 刷新、`Esc` 返回。GTK 为每个扩展页面生成一个侧边栏页面，交互相同。
 

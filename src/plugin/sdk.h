@@ -94,6 +94,26 @@ class Host {
     return CallString(&spark_host_api::plugin_settings);
   }
 
+  // Opens a URL in the user's browser. False on an old host or when the
+  // platform has no URL handler.
+  bool OpenExternal(const std::string& url) const {
+    if (api_ == nullptr || !HasField(&spark_host_api::open_external) ||
+        api_->open_external == nullptr) {
+      return false;
+    }
+    return api_->open_external(api_->userdata, url.c_str()) != 0;
+  }
+
+  // Imports an ASCII-armored OpenPGP public key. False on an old host or when
+  // gpg rejects the key.
+  bool ImportPgpKey(const std::string& armored_key) const {
+    if (api_ == nullptr || !HasField(&spark_host_api::import_pgp) ||
+        api_->import_pgp == nullptr) {
+      return false;
+    }
+    return api_->import_pgp(api_->userdata, armored_key.c_str()) != 0;
+  }
+
   // Merges {"values":{...}} (or a bare object) and returns the new values, or
   // {"ok":false,"error":{...}}.
   std::string SavePluginSettings(const std::string& settings_json) const {
@@ -231,6 +251,15 @@ class Plugin {
   //   {"kind":"custom","title":{...},"url":"https://...","auth":"bearer"}
   // request("@self", ...) is resolved through it.
   virtual std::string ServerJson() const { return "{\"kind\":\"none\"}"; }
+  // Global shortcuts: descriptors without a key; the user binds them.
+  virtual std::string ShortcutsJson() const { return "[]"; }
+  // Runs a global or page shortcut. Default: not implemented.
+  virtual std::string RunShortcutJson(const std::string& shortcut,
+                                      const std::string& context) const {
+    (void)shortcut;
+    (void)context;
+    return "{\"ok\":false,\"message\":\"this plugin has no shortcuts\"}";
+  }
 
   // The host reads metadata through this instead of calling virtual methods
   // across the module boundary.
@@ -297,13 +326,24 @@ class Plugin {
   char* SparkPluginServer(spark_plugin* plugin) {                            \
     return SparkPluginDup(reinterpret_cast<Class*>(plugin)->ServerJson());   \
   }                                                                          \
+  char* SparkPluginShortcuts(spark_plugin* plugin) {                         \
+    return SparkPluginDup(                                                   \
+        reinterpret_cast<Class*>(plugin)->ShortcutsJson());                  \
+  }                                                                          \
+  char* SparkPluginRunShortcut(spark_plugin* plugin, const char* shortcut,   \
+                               const char* context) {                        \
+    return SparkPluginDup(reinterpret_cast<Class*>(plugin)->RunShortcutJson( \
+        shortcut == nullptr ? "" : shortcut,                                 \
+        context == nullptr ? "{}" : context));                               \
+  }                                                                          \
   void SparkPluginFree(char* value) { std::free(value); }                    \
   const spark_plugin_api SparkPluginApi = {                                  \
       sizeof(spark_plugin_api), SPARK_PLUGIN_ABI_VERSION,                    \
       &SparkPluginCreate, &SparkPluginDestroy, &SparkPluginInfo,             \
       &SparkPluginActions, &SparkPluginRun, &SparkPluginFree,                \
       &SparkPluginPages, &SparkPluginView, &SparkPluginSubmit,               \
-      &SparkPluginTopbar, &SparkPluginSettingsSchema, &SparkPluginServer};   \
+      &SparkPluginTopbar, &SparkPluginSettingsSchema, &SparkPluginServer,    \
+      &SparkPluginShortcuts, &SparkPluginRunShortcut};                       \
   }                                                                          \
   extern "C" {                                                               \
   SPARK_PLUGIN_ENTRY const spark_plugin_api* spark_plugin_entry(             \

@@ -6,25 +6,33 @@ Spark ORG 客户端，包含终端前端 `spark-tui`（基于
 
 ## 功能
 
-- 启动主页：站点名称与最近新闻预览；服务地址等技术信息收进设置
-- 浏览新闻 / 联系 / 平台（分页、详情、搜索）
-- 论坛（`sparkapp-extension-forum` 扩展）：主题列表、主题详情、回复、发新帖、
-  标签与分页；论坛不再编进 `spark_core`，两个前端共用同一份扩展
-- 管理工具：
-  - 主页置顶：候选新闻、置顶 / 取消、顺序调整（需要 `news.edit`）
-  - 新闻：新建 / 编辑底层 JSON / 删除 / 历史回滚（需要 `news.edit`）
-  - 需要管理权限；富文本 / JSON 编辑通过 `$VISUAL` / `$EDITOR` 完成
-- 详情默认渲染为可读内容；按 `x` 临时切换底层 JSON
-- 新闻日期按接口声明的精度显示（年 / 月 / 日 / 时 / 分 / 秒）
+`spark_core` 现在是一个“壳”：配置、登录、传输、服务源、插件宿主和窗口
+框架。网页内容页由官方扩展提供，两个前端共用同一份视图模型。
+
+- 内容页（官方扩展，装在 `spark-client-plugins`）：
+  - 主页：站点名称、置顶新闻、最新新闻（`sparkapp-extension-home`）
+  - 新闻：列表、详情、分页（`sparkapp-extension-news`）
+  - 联系：列表、详情、PGP 公钥导入（`sparkapp-extension-contact`）
+  - 平台：列表、详情、外链（`sparkapp-extension-platform`）
+  - 搜索：关键词输入、跨类别结果（`sparkapp-extension-search`）
+  - 论坛：主题列表 / 详情、回复、发新帖（`sparkapp-extension-forum`）
+- 管理动作（`sparkapp-plugin-news` / `sparkapp-plugin-forum`）：
+  置顶、新闻编辑 / 删除 / 历史回滚、论坛管理；需要 `news.edit` 或论坛权限
+- 扩展管理器：启停已安装模块，写入 `[plugins] disabled`；`e` 编辑配置，
+  `c` / `b` / `i` 清空 / 备份 / 导入数据
+- 全局快捷键：扩展声明用途，用户在设置里绑定 Ctrl+字母或 F1–F12
+- 扩展配置工具 `spark-extcfg`（随 `sparkapp-core` 安装）
 - 界面语言：跟随系统 / 中文 / English（设置页持久化；`l` 临时切换不保存）
-- 联系人详情按 `i` 导入联系人的 PGP 公钥（`gpg --import`）
 - TOML 配置文件；可从旧版 `config.json` 自动迁移
 - 服务源管理：自动从 `services.json` 同步主服务器 / 状态服务器 / 论坛服务器
   地址，支持手动覆盖（`s` 打开设置页）
 - Spark ORG 设备码登录 + 独立的 Flarum 论坛账号登录（用户名 / 密码只用于换取令牌）
-- 令牌保存在 `~/.config/spark-tui/config.toml`（权限 `0600`）
-- 可选在浏览器中打开当前条目（`xdg-open`）
+- 令牌保存在 `~/.config/spark-tui/main.toml`（权限 `0600`）
+- 扩展页面里的链接用系统浏览器打开（`xdg-open`）
 - CPack 生成 `.deb` 包
+
+> 只装 `sparkapp-core` / `sparkapp-tui` 而不装扩展时，内容页是空的；这是
+> 0.6.0 的已知取舍，见 [`dev-docs/HANDOVER.md`](dev-docs/HANDOVER.md)。
 
 ## 依赖
 
@@ -88,10 +96,10 @@ SPARK_TUI_NO_SYNC=1 \
 
 ## 配置
 
-默认配置文件：`~/.config/spark-tui/config.toml`（可用 `--config` 或
+默认配置文件：`~/.config/spark-tui/main.toml`（可用 `--config` 或
 `SPARK_TUI_CONFIG` 覆盖）。
 
-Windows 下使用 `%APPDATA%\spark-tui\config.toml`；外部编辑器默认
+Windows 下使用 `%APPDATA%\spark-tui\main.toml`；外部编辑器默认
 `notepad`，可用 `EDITOR` / `VISUAL` 覆盖。导入 PGP 公钥需要 `gpg`
 在 `PATH` 中。
 
@@ -135,7 +143,17 @@ display_name = 'Jianyin Li'
 # 扩展管理器里停用的模块；重新启用时从这里删除。
 [plugins]
 disabled = ['manage-forum']
+
+# 全局扩展快捷键（设置 → 快捷键 里绑定）。
+[[shortcuts.bindings]]
+id = 'shortcut:forum:new-topic'
+key = 'ctrl-n'
 ```
+
+扩展配置不在这个文件里：`~/.config/spark-tui/extensions.db` 保存所有扩展
+的设置，`spark-extcfg edit <id>` 可以导出为 TOML 用系统编辑器修改；扩展
+数据在 `~/.local/share/spark-client/plugin-data/<id>/`，只能清空 / 备份 /
+导入，不能直接编辑。
 
 ### 服务源与地址优先级
 
@@ -193,7 +211,7 @@ disabled = ['manage-forum']
 `[ui] language`。`l` 只临时切换当前运行的语言，不会写入配置。
 
 旧版的 `~/.config/spark-tui/config.json` 会在首次启动时自动迁移为
-`config.toml`（`baseUrl` 变成 `instance.main`）。
+`main.toml`（`baseUrl` 变成 `instance.main`）。
 
 令牌只保存在本机，文件权限为 `0600`。登出（`O`）会调用
 `POST /api/v2/me/tokens/{id}/revoke` 并删除本地令牌。
@@ -219,6 +237,7 @@ disabled = ['manage-forum']
 | `spark-client` | `sparkapp-core` | 检测会话，`exec` 到 `spark-gtk` 或 `spark-tui` |
 | `spark-tui` | `sparkapp-tui` | 只运行终端界面，不做任何 GUI 判断 |
 | `spark-gtk` | `sparkapp-gtk` | 只运行 GTK 界面，不做任何终端判断 |
+| `spark-extcfg` | `sparkapp-core` | 扩展配置（TOML + 系统编辑器）与数据（清空 / 备份 / 导入） |
 
 `spark-client` 的判定顺序与 `--ui` / `SPARK_UI` 一致：
 
@@ -237,22 +256,22 @@ disabled = ['manage-forum']
 
 | 按键 | 作用 |
 | --- | --- |
-| `1`–`7` | 主页 / 新闻 / 联系 / 平台 / 搜索 / 扩展 / 我的 |
-| `↑` `↓` / `j` `k` | 选择 |
-| `Enter` | 查看详情 |
-| `n` | 加载下一页 |
+| `1` / `2` | 扩展 / 我的 |
+| `Tab` / `Shift-Tab` | 切换标签 |
+| `↑` `↓` / `j` `k` | 选择 / 滚动 |
+| `Enter` | 打开页面或条目 |
+| `m` | 扩展列表：加载下一页 |
+| `e` / `n` | 扩展页面：填写插件提供的表单 |
+| `/` | 扩展页面有输入框时输入搜索词 |
+| `o` | 在浏览器打开链接 |
+| `i` | 联系详情：导入 PGP 公钥 |
 | `r` | 刷新 |
-| `/` | 搜索 |
 | `l` | 临时切换语言（不保存） |
-| `s` | 设置（服务源 / 实例地址 / 底层数据 / 界面语言） |
-| `m` | 主页：管理置顶；新闻：管理选中条目；扩展列表：下一页 |
-| `a` | 新闻：新建 |
-| `e` / `n` | 扩展页面：填写插件提供的表单（论坛里是回复 / 发新帖） |
-| `x` | 详情 / 我的：渲染 ↔ 底层数据 |
-| `i` | 联系详情：导入联系人的 PGP 公钥 |
+| `s` | 设置（服务源 / 实例地址 / 扩展管理 / 界面语言） |
+| `P` | 插件动作（新闻 / 论坛管理） |
+| `x` | 我的：渲染 ↔ 底层数据 |
 | `L` | 登录菜单（Spark ORG 设备码 / 论坛账号） |
-| `O` | 登出（论坛页优先退出论坛登录） |
-| `o` | 在浏览器打开当前条目 |
+| `O` | 登出 |
 | `?` | 帮助 |
 | `Esc` | 返回 / 取消 |
 | `q` | 退出确认（`y` 确认 / `n` 取消；`Ctrl-C` 立即退出） |

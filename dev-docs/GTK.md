@@ -414,7 +414,7 @@ GTK 主线程                              spark::Worker（spark_core）
 GUI 与 TUI 应使用同一份配置：
 
 ```text
-~/.config/spark-tui/config.toml
+~/.config/spark-tui/main.toml
 ```
 
 这样在 TUI 登录后，GUI 可以直接复用令牌；反之亦然。注意：

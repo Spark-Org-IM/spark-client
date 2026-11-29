@@ -12,6 +12,7 @@
 #include "config.h"
 #include "plugin/host.h"
 #include "plugin/sdk.h"
+#include "plugin/store.h"
 
 namespace {
 
@@ -213,6 +214,57 @@ int main() {
             R"({"page_size":"30"})" ||
         fake.settings != R"({"page_size":"30"})") {
       return Fail("plugin settings save was not forwarded to the host");
+    }
+  }
+
+  // Extension settings live in SQLite; the editor round-trips through TOML.
+  {
+    const TempDir tmp;
+    setenv("XDG_CONFIG_HOME", tmp.path.c_str(), 1);
+    std::string error;
+    if (!spark::plugin_store::Save(
+            "demo", {{"page_size", 30}, {"server", "https://example.org"}},
+            error)) {
+      return Fail("plugin_store::Save failed");
+    }
+    const nlohmann::json loaded = spark::plugin_store::Load("demo");
+    if (loaded.value("page_size", 0) != 30 ||
+        loaded.value("server", "") != "https://example.org") {
+      return Fail("plugin_store::Load did not round-trip");
+    }
+    const std::string toml = spark::plugin_store::ToToml(loaded);
+    nlohmann::json parsed;
+    if (!spark::plugin_store::FromToml(toml, parsed, error) ||
+        parsed.value("page_size", 0) != 30) {
+      return Fail("plugin_store TOML round-trip");
+    }
+    if (!spark::plugin_store::Replace("demo", {{"only", true}}, error) ||
+        spark::plugin_store::Load("demo").value("page_size", 0) != 0) {
+      return Fail("plugin_store::Replace did not replace");
+    }
+    if (spark::plugin_store::Load("../escape").is_object() &&
+        !spark::plugin_store::Load("../escape").empty()) {
+      return Fail("unsafe plugin id was accepted");
+    }
+
+    // Data is a directory that can be cleared / backed up / imported.
+    const std::filesystem::path data = spark::plugin_store::DataDir("demo");
+    std::filesystem::create_directories(data);
+    {
+      std::ofstream marker(data / "cache.txt");
+      marker << "x";
+    }
+    const std::filesystem::path backup = tmp.path / "backup";
+    if (!spark::plugin_store::BackupData("demo", backup.string(), error)) {
+      return Fail("BackupData failed");
+    }
+    if (!spark::plugin_store::ClearData("demo", error) ||
+        std::filesystem::exists(data)) {
+      return Fail("ClearData failed");
+    }
+    if (!spark::plugin_store::ImportData("demo", backup.string(), error) ||
+        !std::filesystem::exists(data / "cache.txt")) {
+      return Fail("ImportData failed");
     }
   }
 

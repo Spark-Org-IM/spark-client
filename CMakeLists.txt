@@ -54,6 +54,7 @@ option(SPARK_TUI_USE_SYSTEM_HTTPLIB "Use system cpp-httplib"       OFF)
 
 find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS SSL Crypto)
+find_package(SQLite3 REQUIRED)
 
 if(MSVC)
   set(SPARK_TUI_WARNING_FLAGS /W4 /permissive- /utf-8)
@@ -150,8 +151,10 @@ set(SPARK_CORE_SOURCES
   src/api/client.cpp
   src/api/models.cpp
   src/forum/auth.cpp
+  src/shortcut.cpp
   src/ui/render_detail.cpp
   src/plugin/host.cpp
+  src/plugin/store.cpp
   src/topbar.cpp
 )
 if(UNIX AND NOT APPLE)
@@ -165,7 +168,7 @@ else()
 endif()
 target_include_directories(spark_core PUBLIC src)
 target_link_libraries(spark_core PUBLIC spark_json spark_httplib
-  PRIVATE spark_toml ${CMAKE_DL_LIBS})
+  PRIVATE spark_toml SQLite::SQLite3 ${CMAKE_DL_LIBS})
 target_compile_definitions(spark_core PRIVATE
   SPARK_TUI_VERSION="${PROJECT_VERSION}"
   SPARK_PLUGIN_DIR="${CMAKE_INSTALL_FULL_LIBDIR}/spark-client/plugins")
@@ -191,6 +194,15 @@ set_target_properties(spark-tui PROPERTIES
 target_compile_definitions(spark-tui PRIVATE
   SPARK_TUI_VERSION="${PROJECT_VERSION}")
 target_compile_options(spark-tui PRIVATE ${SPARK_TUI_WARNING_FLAGS})
+
+# ---------------------------------------------------------------------------
+# Extension config / data tool (ships with sparkapp-core)
+# ---------------------------------------------------------------------------
+add_executable(spark-extcfg src/tools/extcfg.cpp)
+target_link_libraries(spark-extcfg PRIVATE spark_core)
+target_compile_options(spark-extcfg PRIVATE ${SPARK_TUI_WARNING_FLAGS})
+install(TARGETS spark-extcfg RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        COMPONENT core)
 
 # ---------------------------------------------------------------------------
 # Dispatcher (ships with sparkapp-core, picks spark-gtk or spark-tui)
@@ -222,8 +234,6 @@ if(SPARK_TUI_BUILD_GTK)
     src/gtk/widgets.cpp
     src/gtk/detail.cpp
     src/gtk/extension_page.cpp
-    src/gtk/pages/home_page.cpp
-    src/gtk/pages/list_page.cpp
     src/gtk/pages/me_page.cpp
     src/gtk/pages/plugins_page.cpp
   )

@@ -385,8 +385,9 @@ std::string ConfigDir() {
 }
 
 std::string DefaultConfigPath() {
-  return (std::filesystem::path(ConfigDir()) / "config.toml").string();
+  return (std::filesystem::path(ConfigDir()) / "main.toml").string();
 }
+
 
 bool EnsureDirectory(const std::string& path) {
   std::error_code ec;
@@ -477,7 +478,7 @@ bool EditFile(const std::string& path) {
   std::string command = visual != nullptr && *visual != '\0'
                             ? visual
                         : editor != nullptr && *editor != '\0' ? editor
-                                                               : "vi";
+                                                               : "editor";
 
   auto quote = [](const std::string& value) {
     std::string out = "'";

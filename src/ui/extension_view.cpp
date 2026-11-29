@@ -67,11 +67,14 @@ const nlohmann::json& ArrayField(const nlohmann::json& doc, const char* key) {
 }  // namespace
 
 ExtensionView::ExtensionView(PluginHost& plugins, Worker& worker,
-                             StatusFn status, EditorFn editor)
+                             StatusFn status, EditorFn editor, OpenFn open,
+                             ImportFn import_key)
     : plugins_(plugins),
       worker_(worker),
       status_(std::move(status)),
-      editor_(std::move(editor)) {}
+      editor_(std::move(editor)),
+      open_(std::move(open)),
+      import_key_(std::move(import_key)) {}
 
 std::string ExtensionView::Tr(const std::string& zh,
                               const std::string& en) const {
@@ -86,6 +89,21 @@ const PluginPage* ExtensionView::CurrentPage() const {
 std::string ExtensionView::ViewType() const {
   if (!view_.is_object()) return {};
   return view_.value("type", std::string{});
+}
+
+std::string ExtensionView::CurrentLink() const {
+  if (!view_.is_object()) return {};
+  if (ViewType() == "list") {
+    const nlohmann::json& items = ArrayField(view_, "items");
+    if (selected_ >= 0 &&
+        selected_ < static_cast<int>(items.size()) &&
+        items[static_cast<std::size_t>(selected_)].is_object()) {
+      return items[static_cast<std::size_t>(selected_)]
+          .value("url", std::string{});
+    }
+    return {};
+  }
+  return view_.value("url", std::string{});
 }
 
 void ExtensionView::LoadPages() {
@@ -108,7 +126,8 @@ void ExtensionView::Activate() {
 }
 
 void ExtensionView::OpenPage(const std::string& pluginId,
-                             const std::string& pageId) {
+                             const std::string& pageId,
+                             const std::string& item) {
   LoadPages();
   for (int i = 0; i < static_cast<int>(pages_.size()); ++i) {
     const PluginPage& page = pages_[static_cast<std::size_t>(i)];
@@ -128,7 +147,15 @@ void ExtensionView::OpenPage(const std::string& pluginId,
     form_.active = false;
     view_ = nlohmann::json::object();
     error_.clear();
-    LoadView({}, {});
+    query_.clear();
+    editing_query_ = false;
+    if (!item.empty()) {
+      item_ = item;
+      trail_.push_back(item);
+      LoadView(item, {});
+    } else {
+      LoadView({}, {});
+    }
     return;
   }
 }
@@ -149,6 +176,10 @@ void ExtensionView::ResetPages() {
   view_ = nlohmann::json::object();
   error_.clear();
   loading_ = false;
+  query_.clear();
+  editing_query_ = false;
+  input_.clear();
+  input_cursor_ = 0;
 }
 
 void ExtensionView::Reload() {
@@ -174,6 +205,7 @@ void ExtensionView::LoadView(const std::string& item, const std::string& next) {
   nlohmann::json params = {{"page", page->id}, {"width", width_}};
   if (!item.empty()) params["item"] = item;
   if (!next.empty()) params["next"] = next;
+  if (!query_.empty()) params["q"] = query_;
 
   const bool append = !next.empty() && ViewType() == "list";
   ++generation_;
@@ -206,6 +238,47 @@ void ExtensionView::LoadView(const std::string& item, const std::string& next) {
       view_ = view;
       selected_ = 0;
       scroll_ = 0;
+    });
+  });
+}
+
+void ExtensionView::RunPageShortcut(const std::string& id) {
+  const PluginPage* page = CurrentPage();
+  if (page == nullptr) return;
+  const std::string pluginId = page->pluginId;
+  nlohmann::json context = {{"page", page->id}};
+  if (!item_.empty()) context["item"] = item_;
+
+  ++generation_;
+  const int generation = generation_;
+  loading_ = true;
+  worker_.Submit([this, pluginId, id, context, generation] {
+    nlohmann::json result;
+    std::string error;
+    const bool ok = plugins_.RunShortcut(
+        "shortcut:" + pluginId + ":" + id, context, result, error);
+    worker_.Post([this, ok, result, error, generation] {
+      if (generation != generation_) return;
+      loading_ = false;
+      if (!ok) {
+        if (status_) status_(error);
+        return;
+      }
+      const std::string message = result.value("message", std::string{});
+      if (!message.empty() && status_) status_(message);
+      if (result.contains("view") && result.at("view").is_object()) {
+        view_ = result.at("view");
+        const std::string item = view_.value("item", std::string{});
+        if (!item.empty()) item_ = item;
+        selected_ = 0;
+        scroll_ = 0;
+        return;
+      }
+      if (result.contains("item") && result.at("item").is_string()) {
+        LoadView(result.at("item").get<std::string>(), {});
+        return;
+      }
+      Reload();
     });
   });
 }
@@ -306,6 +379,7 @@ void ExtensionView::Back() {
 bool ExtensionView::HandleEvent(const ftxui::Event& event) {
   if (form_.active) return HandleFormKey(event);
   if (pages_.empty()) return false;
+  if (editing_query_) return HandleQueryKey(event);
 
   if (page_ < 0) {
     const int count = static_cast<int>(pages_.size());
@@ -326,6 +400,60 @@ bool ExtensionView::HandleEvent(const ftxui::Event& event) {
     return false;
   }
 
+  // Page-scoped shortcuts: the view itself chose the key, because it only
+  // applies while this page is open. The user does not configure these.
+  if (view_.is_object() && view_.contains("shortcuts") &&
+      view_.at("shortcuts").is_array() && event.is_character()) {
+    const std::string& input = event.input();
+    for (const auto& entry : view_.at("shortcuts")) {
+      if (!entry.is_object()) continue;
+      const std::string key = entry.value("key", std::string{});
+      const std::string id = entry.value("id", std::string{});
+      if (key.empty() || id.empty() || input != key) continue;
+      RunPageShortcut(id);
+      return true;
+    }
+  }
+
+  // A list may ask for a query (search). '/' starts editing, Enter reloads.
+  if (ViewType() == "list" && event == ftxui::Event::Character('/')) {
+    input_ = query_;
+    if (view_.contains("input") && view_.at("input").is_object() &&
+        input_.empty()) {
+      input_ = view_.at("input").value("value", std::string{});
+    }
+    input_cursor_ = input_.size();
+    editing_query_ = true;
+    return true;
+  }
+
+  // A view may carry a URL (platform links, contacts, ...). Opening it is
+  // the frontend's job, so the extension never launches anything itself.
+  if (event == ftxui::Event::Character('o')) {
+    const std::string link = CurrentLink();
+    if (link.empty()) {
+      status_(Tr("没有可打开的链接", "No link to open"));
+    } else {
+      open_(link);
+    }
+    return true;
+  }
+
+  // Contact details may carry an ASCII-armored key; the frontend owns the
+  // actual gpg call, so a view cannot run commands.
+  if (event == ftxui::Event::Character('i')) {
+    const std::string key =
+        view_.is_object() ? view_.value("pgp_key", std::string{}) : std::string{};
+    if (key.empty()) {
+      status_(Tr("没有可导入的公钥", "No public key to import"));
+    } else if (import_key_(key)) {
+      status_(Tr("已导入 PGP 公钥", "PGP public key imported"));
+    } else {
+      status_(Tr("导入失败，请检查 gpg", "Import failed; check gpg"));
+    }
+    return true;
+  }
+
   const std::string type = ViewType();
   if (type == "list") return HandleListKey(event);
   if (type == "detail" || type == "text" || type == "error") {
@@ -337,6 +465,64 @@ bool ExtensionView::HandleEvent(const ftxui::Event& event) {
     return true;
   }
   return false;
+}
+
+bool ExtensionView::HandleQueryKey(const ftxui::Event& event) {
+  if (event == ftxui::Event::Escape) {
+    editing_query_ = false;
+    return true;
+  }
+  if (event == ftxui::Event::Return) {
+    editing_query_ = false;
+    query_ = input_;
+    selected_ = 0;
+    scroll_ = 0;
+    item_.clear();
+    next_.clear();
+    LoadView({}, {});
+    return true;
+  }
+  if (event == ftxui::Event::Backspace) {
+    if (input_cursor_ > 0) {
+      std::size_t start = input_cursor_ - 1;
+      while (start > 0 &&
+             (static_cast<unsigned char>(input_[start]) & 0xC0) == 0x80) {
+        --start;
+      }
+      input_.erase(start, input_cursor_ - start);
+      input_cursor_ = start;
+    }
+    return true;
+  }
+  if (event == ftxui::Event::ArrowLeft) {
+    if (input_cursor_ > 0) {
+      --input_cursor_;
+      while (input_cursor_ > 0 &&
+             (static_cast<unsigned char>(input_[input_cursor_]) & 0xC0) ==
+                 0x80) {
+        --input_cursor_;
+      }
+    }
+    return true;
+  }
+  if (event == ftxui::Event::ArrowRight) {
+    if (input_cursor_ < input_.size()) {
+      ++input_cursor_;
+      while (input_cursor_ < input_.size() &&
+             (static_cast<unsigned char>(input_[input_cursor_]) & 0xC0) ==
+                 0x80) {
+        ++input_cursor_;
+      }
+    }
+    return true;
+  }
+  if (event.is_character()) {
+    const std::string text = event.character();
+    input_.insert(input_cursor_, text);
+    input_cursor_ += text.size();
+    return true;
+  }
+  return true;
 }
 
 bool ExtensionView::HandleListKey(const ftxui::Event& event) {
@@ -579,6 +765,36 @@ ftxui::Element ExtensionView::RenderList() {
   }));
   lines.push_back(separator());
 
+  const bool has_input =
+      view_.is_object() && view_.contains("input") &&
+      view_.at("input").is_object();
+  if (has_input) {
+    std::string label = Tr("搜索", "Search");
+    if (view_.at("input").contains("label")) {
+      const std::string localized =
+          LocalizedLabel(view_.at("input").at("label"), lang_);
+      if (!localized.empty()) label = localized;
+    }
+    Element row;
+    if (editing_query_) {
+      const std::size_t cursor = std::min(input_cursor_, input_.size());
+      row = hbox({
+          text(label + ": ") | bold,
+          text(input_.substr(0, cursor)),
+          text("▏") | color(ftxui::Color::Cyan),
+          text(input_.substr(cursor)),
+      });
+    } else if (query_.empty()) {
+      row = hbox({text(label + ": ") | bold,
+                  text(Tr("按 / 输入关键词", "Press / to search")) |
+                      ftxui::dim});
+    } else {
+      row = hbox({text(label + ": ") | bold, text(query_)});
+    }
+    lines.push_back(row);
+    lines.push_back(separator());
+  }
+
   if (items.empty()) {
     lines.push_back(text(Tr("暂无内容", "Nothing here yet")) | ftxui::dim);
   } else {
@@ -624,6 +840,7 @@ ftxui::Element ExtensionView::RenderList() {
       Tr("↑↓ 选择   Enter 打开", "↑↓ select   Enter open");
   if (has_form) hint += Tr("   e 新建", "   e new");
   if (has_more) hint += Tr("   m 更多", "   m more");
+  if (has_input) hint += Tr("   / 搜索", "   / search");
   hint += Tr("   r 刷新", "   r refresh");
   if (pages_.size() > 1) hint += Tr("   Esc 返回", "   Esc back");
   lines.push_back(text(hint) | ftxui::dim);

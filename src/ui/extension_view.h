@@ -27,9 +27,11 @@ class ExtensionView {
   using EditorFn = std::function<std::optional<std::string>(
       const std::string& initial, const std::string& prefix,
       std::string& error)>;
+  using OpenFn = std::function<void(const std::string& url)>;
+  using ImportFn = std::function<bool(const std::string& key)>;
 
   ExtensionView(PluginHost& plugins, Worker& worker, StatusFn status,
-                EditorFn editor);
+                EditorFn editor, OpenFn open, ImportFn import_key);
 
   void SetLanguage(const std::string& lang) { lang_ = lang; }
   // Terminal size, used to wrap text in the extension so every frontend shows
@@ -44,7 +46,8 @@ class ExtensionView {
   void Activate();
   // Opens a specific contributed page; used by top bar shortcuts. `pluginId`
   // may be empty when the page id is unique.
-  void OpenPage(const std::string& pluginId, const std::string& pageId);
+  void OpenPage(const std::string& pluginId, const std::string& pageId,
+                const std::string& item = {});
   // Forgets the current page and its cached view. Called when the user
   // enables or disables a module, so a page that disappeared cannot be
   // rendered from stale data.
@@ -69,15 +72,19 @@ class ExtensionView {
 
   void LoadPages();
   void LoadView(const std::string& item, const std::string& next);
+  void RunPageShortcut(const std::string& id);
   void OpenItem(int index);
   void OpenForm();
   void SubmitForm();
   void Back();
   bool HandleFormKey(const ftxui::Event& event);
+  bool HandleQueryKey(const ftxui::Event& event);
   bool HandleListKey(const ftxui::Event& event);
   bool HandleDetailKey(const ftxui::Event& event);
 
   const PluginPage* CurrentPage() const;
+  // URL of the selected list item or the open detail, if the view has one.
+  std::string CurrentLink() const;
   std::string Tr(const std::string& zh, const std::string& en) const;
   std::string ViewType() const;
   ftxui::Element RenderPicker();
@@ -91,6 +98,8 @@ class ExtensionView {
   Worker& worker_;
   StatusFn status_;
   EditorFn editor_;
+  OpenFn open_;
+  ImportFn import_key_;
   std::string lang_ = "zh-cn";
 
   std::vector<PluginPage> pages_;
@@ -100,6 +109,11 @@ class ExtensionView {
   nlohmann::json view_;
   std::string item_;   // opened item id, empty on a list page
   std::string next_;   // cursor for the next page of a list
+  // Optional list input (search): the value is sent back as params.q.
+  std::string query_;
+  bool editing_query_ = false;
+  std::string input_;
+  std::size_t input_cursor_ = 0;
   std::vector<std::string> trail_;  // item ids for Back()
   int selected_ = 0;
   int scroll_ = 0;

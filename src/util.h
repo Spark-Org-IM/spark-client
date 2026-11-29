@@ -58,7 +58,10 @@ std::optional<std::string> NormalizeUrl(const std::string& raw);
 // Filesystem / process ------------------------------------------------------
 std::string HomeDir();
 std::string ConfigDir();                 // $XDG_CONFIG_HOME or %APPDATA%
-std::string DefaultConfigPath();         // ConfigDir()/config.toml
+std::string DefaultConfigPath();
+// Extension configuration lives next to the core config:
+//   <config dir>/main.toml
+//   <config dir>/extensions/<plugin id>.toml
 bool EnsureDirectory(const std::string& path);
 bool OpenUrl(const std::string& url);
 

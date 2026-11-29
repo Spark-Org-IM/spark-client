@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.0
+
+### 变更
+
+- 网页内容页全部迁出：主页、新闻、联系、平台、搜索变成
+  `spark-client-plugins` 里的官方扩展（`sparkapp-extension-*`），
+  通过 ABI 2 视图模型渲染。
+- 插件 ABI 2 追加 `open_external`（打开链接）、`import_pgp`（导入公钥）、
+  列表视图的 `input` 节点（搜索输入）和快捷键接口：全局快捷键由用户绑定，
+  页面快捷键随视图声明。
+- 扩展配置改为 SQLite（`extensions.db`），核心配置改为 `main.toml`
+  （旧 `config.toml` 自动迁移）；`spark-extcfg` 可把扩展配置导出为 TOML
+  用系统编辑器修改，扩展数据只能清空 / 备份 / 导入。
+- 客户端只剩壳：配置、登录、传输、服务源、插件宿主、扩展管理器、顶栏、
+  设置、“我的”，以及论坛令牌换取。
+- TUI 标签简化为“扩展 / 我的”；GTK 侧栏由扩展页面动态生成。
+- 前端包 `Recommends` 全部官方扩展；不装扩展时内容页为空，见
+  `dev-docs/HANDOVER.md`。
+
 ## 0.5.0
 
 ### 变更

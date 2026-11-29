@@ -1,5 +1,7 @@
 #include "gtk/extension_page.h"
 
+#include <gdk/gdkkeysyms.h>
+
 #include <string>
 #include <utility>
 #include <vector>
@@ -68,6 +70,10 @@ void ExtensionPage::Build() {
   root_ = gtk_stack_new();
   gtk_stack_set_transition_type(GTK_STACK(root_),
                                 GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+  GtkEventController* keys = gtk_event_controller_key_new();
+  g_signal_connect(keys, "key-pressed",
+                   G_CALLBACK(&ExtensionPage::OnKeyPressed), this);
+  gtk_widget_add_controller(root_, keys);
 
   status_ = MakeStatusPage(icon_.c_str(), title_,
                            T(ctx_, "正在加载…", "Loading…"));
@@ -97,6 +103,7 @@ void ExtensionPage::Load(const std::string& item, const std::string& next) {
   nlohmann::json params = {{"page", id_}, {"width", kViewWidth}};
   if (!item.empty()) params["item"] = item;
   if (!next.empty()) params["next"] = next;
+  if (!query_.empty()) params["q"] = query_;
 
   const bool append = !next.empty() && view_.is_object() &&
                       view_.value("type", std::string{}) == "list";
@@ -177,6 +184,23 @@ void ExtensionPage::RenderList() {
   gtk_box_append(GTK_BOX(header), refresh);
   gtk_box_append(GTK_BOX(content_), header);
 
+  if (view_.is_object() && view_.contains("input") &&
+      view_.at("input").is_object()) {
+    const nlohmann::json& input = view_.at("input");
+    std::string label = T(ctx_, "搜索", "Search");
+    if (input.contains("label")) {
+      const std::string localized = LocalizedLabel(input.at("label"), ctx_.lang);
+      if (!localized.empty()) label = localized;
+    }
+    GtkWidget* entry = gtk_search_entry_new();
+    gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(entry),
+                                          label.c_str());
+    gtk_editable_set_text(GTK_EDITABLE(entry), query_.c_str());
+    g_signal_connect(entry, "activate", G_CALLBACK(&ExtensionPage::OnSearch),
+                     this);
+    gtk_box_append(GTK_BOX(content_), entry);
+  }
+
   if (items.empty()) {
     gtk_box_append(GTK_BOX(content_),
                    MakeDimLabel(T(ctx_, "暂无内容", "Nothing here yet"), false));
@@ -211,6 +235,18 @@ void ExtensionPage::RenderList() {
                                      this);
     gtk_widget_set_halign(more, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(content_), more);
+  }
+
+  const std::string pgp_key =
+      view_.is_object() ? view_.value("pgp_key", std::string{})
+                        : std::string{};
+  if (!pgp_key.empty()) {
+    GtkWidget* import =
+        MakePillButton(T(ctx_, "导入 PGP 公钥", "Import PGP key"),
+                       "dialog-password-symbolic",
+                       G_CALLBACK(&ExtensionPage::OnImportPgp), this);
+    gtk_widget_set_halign(import, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(content_), import);
   }
 
   if (view_.is_object() && view_.contains("form")) {
@@ -275,6 +311,29 @@ void ExtensionPage::RenderDetail() {
     if (text.empty()) continue;
     gtk_box_append(GTK_BOX(content_),
                    kind == "heading" ? MakeHeading(text) : MakeBodyLabel(text));
+  }
+
+  const std::string link =
+      view_.is_object() ? view_.value("url", std::string{}) : std::string{};
+  if (!link.empty()) {
+    GtkWidget* open =
+        MakePillButton(T(ctx_, "打开链接", "Open link"),
+                       "web-browser-symbolic",
+                       G_CALLBACK(&ExtensionPage::OnOpenLink), this);
+    gtk_widget_set_halign(open, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(content_), open);
+  }
+
+  const std::string pgp_key =
+      view_.is_object() ? view_.value("pgp_key", std::string{})
+                        : std::string{};
+  if (!pgp_key.empty()) {
+    GtkWidget* import =
+        MakePillButton(T(ctx_, "导入 PGP 公钥", "Import PGP key"),
+                       "dialog-password-symbolic",
+                       G_CALLBACK(&ExtensionPage::OnImportPgp), this);
+    gtk_widget_set_halign(import, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(content_), import);
   }
 
   if (view_.is_object() && view_.contains("form")) {
@@ -430,6 +489,101 @@ void ExtensionPage::OnRowActivated(AdwActionRow* row, gpointer data) {
       "id", std::string{});
   if (id.empty()) return;
   self->Load(id, {});
+}
+
+void ExtensionPage::OpenItemId(const std::string& id) {
+  if (id.empty()) return;
+  item_ = id;
+  Load(id, {});
+}
+
+gboolean ExtensionPage::OnKeyPressed(GtkEventControllerKey*, guint keyval,
+                                     guint, GdkModifierType state,
+                                     gpointer data) {
+  auto* self = static_cast<ExtensionPage*>(data);
+  if (!self->view_.is_object() || !self->view_.contains("shortcuts") ||
+      !self->view_.at("shortcuts").is_array()) {
+    return FALSE;
+  }
+  // Page shortcuts are plain characters (no Ctrl/Alt); the module chose them
+  // because they only apply while this page is open.
+  if ((state & (GDK_CONTROL_MASK | GDK_ALT_MASK)) != 0) return FALSE;
+  const guint lower = gdk_keyval_to_lower(keyval);
+  if (lower < 32 || lower > 126) return FALSE;
+  const std::string key(1, static_cast<char>(lower));
+  for (const auto& entry : self->view_.at("shortcuts")) {
+    if (!entry.is_object()) continue;
+    if (entry.value("key", std::string{}) != key) continue;
+    const std::string id = entry.value("id", std::string{});
+    if (!id.empty()) {
+      self->RunPageShortcut(id);
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+void ExtensionPage::RunPageShortcut(const std::string& id) {
+  nlohmann::json context = {{"page", id_}};
+  if (!item_.empty()) context["item"] = item_;
+  const std::string pluginId = plugin_id_;
+  ctx_.worker->Submit([this, pluginId, id, context] {
+    nlohmann::json result;
+    std::string error;
+    const bool ok = ctx_.plugins->RunShortcut(
+        "shortcut:" + pluginId + ":" + id, context, result, error);
+    PostToMainThread([this, ok, result, error] {
+      if (!ok) {
+        ctx_.toast(error);
+        return;
+      }
+      const std::string message = result.value("message", std::string{});
+      if (!message.empty()) ctx_.toast(message);
+      if (result.contains("view") && result.at("view").is_object()) {
+        view_ = result.at("view");
+        RenderView();
+        return;
+      }
+      if (result.contains("item") && result.at("item").is_string()) {
+        item_ = result.at("item").get<std::string>();
+        Load(item_, {});
+        return;
+      }
+      Refresh();
+    });
+  });
+}
+
+void ExtensionPage::OnOpenLink(GtkButton*, gpointer data) {
+  auto* self = static_cast<ExtensionPage*>(data);
+  const std::string url =
+      self->view_.is_object() ? self->view_.value("url", std::string{})
+                              : std::string{};
+  if (url.empty()) return;
+  if (!OpenUrl(url)) {
+    self->ctx_.toast(T(self->ctx_, "无法打开链接", "Could not open the link"));
+  }
+}
+
+void ExtensionPage::OnSearch(GtkSearchEntry* entry, gpointer data) {
+  auto* self = static_cast<ExtensionPage*>(data);
+  const char* text = gtk_editable_get_text(GTK_EDITABLE(entry));
+  self->query_ = text == nullptr ? "" : text;
+  self->item_.clear();
+  self->next_.clear();
+  self->Load({}, {});
+}
+
+void ExtensionPage::OnImportPgp(GtkButton*, gpointer data) {
+  auto* self = static_cast<ExtensionPage*>(data);
+  const std::string key =
+      self->view_.is_object() ? self->view_.value("pgp_key", std::string{})
+                              : std::string{};
+  if (key.empty()) return;
+  self->ctx_.toast(
+      ImportPgpKey(key)
+          ? T(self->ctx_, "已导入 PGP 公钥", "PGP public key imported")
+          : T(self->ctx_, "导入失败，请检查 gpg", "Import failed; check gpg"));
 }
 
 void ExtensionPage::OnBack(GtkButton*, gpointer data) {

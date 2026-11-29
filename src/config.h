@@ -69,6 +69,14 @@ struct InstanceConfig {
   bool ForumIsManual() const { return forumOverride.has_value(); }
 };
 
+// A user-chosen key for a global extension shortcut. `id` is the
+// "shortcut:<plugin>:<entry>" id the module declared; `key` is normalised by
+// spark::NormalizeShortcutKey ("ctrl-n", "f5").
+struct ShortcutBinding {
+  std::string id;
+  std::string key;
+};
+
 struct Config {
   InstanceConfig instance;
   std::string language;
@@ -79,6 +87,8 @@ struct Config {
   ForumAccount forum;
   // Order and flags of the configurable top bar / navigation entries.
   std::vector<TopBarPref> topBar;
+  // Global extension shortcuts the user bound in the settings.
+  std::vector<ShortcutBinding> shortcuts;
   // Plugin ids the user switched off in the extension manager. The modules
   // are still loaded (their settings and sign-in stay reachable), but they
   // contribute no pages, actions or top bar entries.

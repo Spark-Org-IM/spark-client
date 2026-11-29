@@ -17,7 +17,7 @@ set_target_properties(spark-extension-forum PROPERTIES
   VISIBILITY_INLINES_HIDDEN ON)
 target_include_directories(spark-extension-forum PRIVATE
   "${PROJECT_SOURCE_DIR}/src"
-  "${PROJECT_SOURCE_DIR}/extensions/forum")
+  "${PROJECT_SOURCE_DIR}/extensions")
 target_link_libraries(spark-extension-forum PRIVATE spark_json)
 target_compile_definitions(spark-extension-forum PRIVATE
   SPARK_TUI_VERSION="${PROJECT_VERSION}")
@@ -38,7 +38,7 @@ if(SPARK_TUI_BUILD_TESTS)
   )
   target_include_directories(spark-extension-forum-tests PRIVATE
     "${PROJECT_SOURCE_DIR}/src"
-    "${PROJECT_SOURCE_DIR}/extensions/forum")
+    "${PROJECT_SOURCE_DIR}/extensions")
   target_link_libraries(spark-extension-forum-tests PRIVATE spark_json)
   target_compile_definitions(spark-extension-forum-tests PRIVATE
     SPARK_TUI_VERSION="${PROJECT_VERSION}")

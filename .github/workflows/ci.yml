@@ -269,7 +269,7 @@ jobs:
             generator_arch: arm64
             triplet: arm64-windows-static-md
             qt_dir: msvc2022_arm64
-            qt_arch: win64_msvc2022_arm64
+            qt_arch: win64_msvc2022_arm64_cross_compiled
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:

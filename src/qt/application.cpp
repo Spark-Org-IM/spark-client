@@ -458,7 +458,6 @@ void Application::ShowPluginActionDialog(const PluginAction& action) {
   }
 
   std::vector<QWidget*> inputs;
-  std::vector<const PluginField*> fields;
   for (const PluginField& field : action.fields) {
     layout->addWidget(
         MakeLabel(Q(field.label + (field.required ? " *" : ""))));
@@ -474,7 +473,6 @@ void Application::ShowPluginActionDialog(const PluginAction& action) {
       input = line;
     }
     inputs.push_back(input);
-    fields.push_back(&field);
     layout->addWidget(input);
   }
 
@@ -493,23 +491,23 @@ void Application::ShowPluginActionDialog(const PluginAction& action) {
 
   connect(cancel, &QPushButton::clicked, dialog, &QDialog::reject);
   connect(run, &QPushButton::clicked, this,
-          [this, state, ctx, action, inputs, fields, status, run, dialog] {
+          [this, state, ctx, action, inputs, status, run, dialog] {
     if (!state->alive) return;
     nlohmann::json input = nlohmann::json::object();
-    for (std::size_t i = 0; i < fields.size(); ++i) {
+    for (std::size_t i = 0; i < action.fields.size(); ++i) {
       std::string value;
       if (auto* text = qobject_cast<QPlainTextEdit*>(inputs[i])) {
         value = Trim(S(text->toPlainText()));
       } else if (auto* line = qobject_cast<QLineEdit*>(inputs[i])) {
         value = Trim(S(line->text()));
       }
-      if (fields[i]->required && value.empty()) {
-        status->setText(Q(T(ctx, "请填写: ", "Required: ")) +
-                        Q(fields[i]->label));
+      const PluginField& field = action.fields[i];
+      if (field.required && value.empty()) {
+        status->setText(Q(T(ctx, "请填写: ", "Required: ")) + Q(field.label));
         inputs[i]->setFocus();
         return;
       }
-      input[fields[i]->key] = value;
+      input[field.key] = value;
     }
 
     run->setEnabled(false);
@@ -550,8 +548,11 @@ void Application::ShowPluginActionDialog(const PluginAction& action) {
 
 void Application::ShowExtensionSettings(const std::string& pluginId) {
   const PageContext ctx = MakeContext();
+  // Keep a copy: SettingSchemas() returns by value, so a pointer into the
+  // temporary would dangle as soon as the loop ends.
+  const std::vector<PluginSettingsSchema> schemas = plugins_.SettingSchemas();
   const PluginSettingsSchema* schema = nullptr;
-  for (const PluginSettingsSchema& candidate : plugins_.SettingSchemas()) {
+  for (const PluginSettingsSchema& candidate : schemas) {
     if (candidate.pluginId == pluginId) {
       schema = &candidate;
       break;
@@ -561,6 +562,10 @@ void Application::ShowExtensionSettings(const std::string& pluginId) {
     Toast(T(ctx, "这个扩展没有设置项", "This extension has no settings"));
     return;
   }
+  // The dialog is modeless, so the field copy must outlive this function.
+  const auto fields =
+      std::make_shared<std::vector<PluginSettingField>>(schema->fields);
+  const std::string schema_plugin_id = schema->pluginId;
 
   const QString name = PluginName(plugins_.Plugins(), pluginId);
   const nlohmann::json stored = plugins_.Settings(pluginId);
@@ -585,8 +590,7 @@ void Application::ShowExtensionSettings(const std::string& pluginId) {
   form->setRowWrapPolicy(QFormLayout::WrapLongRows);
 
   std::vector<QWidget*> inputs;
-  std::vector<const PluginSettingField*> fields;
-  for (const PluginSettingField& field : schema->fields) {
+  for (const PluginSettingField& field : *fields) {
     const std::string initial =
         SettingValue(values, field.key, field.default_value);
     QString label = LocalizedPluginLabel(field.label, ctx.lang);
@@ -608,7 +612,6 @@ void Application::ShowExtensionSettings(const std::string& pluginId) {
       input = line;
     }
     inputs.push_back(input);
-    fields.push_back(&field);
     form->addRow(label, input);
   }
   scroll->setWidget(body);
@@ -621,10 +624,10 @@ void Application::ShowExtensionSettings(const std::string& pluginId) {
   outer->addWidget(buttons);
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
   connect(buttons, &QDialogButtonBox::accepted, this,
-          [this, ctx, schema, inputs, fields, dialog] {
+          [this, ctx, inputs, fields, dialog, schema_plugin_id] {
     nlohmann::json updated = nlohmann::json::object();
-    for (std::size_t i = 0; i < fields.size(); ++i) {
-      const PluginSettingField& field = *fields[i];
+    for (std::size_t i = 0; i < fields->size(); ++i) {
+      const PluginSettingField& field = (*fields)[i];
       if (field.type == "bool") {
         updated[field.key] =
             qobject_cast<QCheckBox*>(inputs[i])->isChecked();
@@ -636,7 +639,7 @@ void Application::ShowExtensionSettings(const std::string& pluginId) {
       }
     }
     dialog->accept();
-    const std::string pluginId = schema->pluginId;
+    const std::string pluginId = schema_plugin_id;
     worker_->Submit([this, ctx, pluginId, updated] {
       std::string error;
       const bool ok = plugins_.SaveSettings(pluginId, updated, error);
@@ -751,7 +754,7 @@ void Application::ShowSettings() {
   layout->setSpacing(14);
 
   const auto add_section = [layout](const std::string& title) {
-    if (!title.isEmpty()) layout->addWidget(MakeHeading(title));
+    if (!title.empty()) layout->addWidget(MakeHeading(title));
   };
 
   add_section(T(ctx, "实例", "Instances"));
@@ -934,7 +937,7 @@ void Application::ShowSettings() {
   add_section(T(ctx, "账号", "Accounts"));
   auto* accounts = new QFormLayout;
   accounts->addRow(
-      "Spark ORG",
+      Q("Spark ORG"),
       MakeLabel(config_.token.Empty()
                     ? T(ctx, "未登录", "Not signed in")
                     : (config_.token.username.empty()
@@ -942,7 +945,7 @@ void Application::ShowSettings() {
                            : config_.token.username),
                 false, true));
   accounts->addRow(
-      T(ctx, "论坛账号", "Forum account"),
+      Q(T(ctx, "论坛账号", "Forum account")),
       MakeLabel(config_.forum.Empty()
                     ? T(ctx, "未登录", "Not signed in")
                     : (config_.forum.displayName.empty()

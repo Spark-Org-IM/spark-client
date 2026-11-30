@@ -1,3 +1,14 @@
+spark-client (0.6.3) trixie; urgency=medium
+
+  * TUI: Tab / Shift-Tab now switch the top bar page directly, including
+    plugin pages. Previously Tab was consumed by the extension view, so the
+    user had to press Esc, move with the arrow keys and press Enter.
+  * TUI: Shift-Tab now moves to the previous page; it used to move forward
+    like Tab.
+  * TUI: an open extension form keeps Tab for moving between its fields.
+
+ -- Jianyin Li <jianyin@sparkorg.dpdns.org>  Tue, 01 Dec 2026 06:30:55 +0800
+
 spark-client (0.6.2) trixie; urgency=medium
 
   * Configuration directory renamed from spark-tui to spark-client

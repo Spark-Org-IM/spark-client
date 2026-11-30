@@ -376,6 +376,8 @@ void ExtensionView::Back() {
   }
 }
 
+bool ExtensionView::HasActiveForm() const { return form_.active; }
+
 bool ExtensionView::HandleEvent(const ftxui::Event& event) {
   if (form_.active) return HandleFormKey(event);
   if (pages_.empty()) return false;

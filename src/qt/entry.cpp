@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QTimer>
 
 #include <iostream>
 #include <optional>
@@ -84,6 +85,13 @@ void PointLoaderAtLibDir() {
 }  // namespace
 
 int Run(int argc, char** argv) {
+  // Hidden CI check: build the window, then quit. It proves the launcher, the
+  // frontend DLL, the Qt platform plugin and the window code all work.
+  bool selftest = false;
+  for (int i = 1; i < argc; ++i) {
+    if (std::string(argv[i]) == "--selftest") selftest = true;
+  }
+
   Options opts = ParseOptions(argc, argv);
   if (opts.showHelp) {
     std::cout << Usage();
@@ -115,6 +123,7 @@ int Run(int argc, char** argv) {
 
   Application application(std::move(config));
   application.Activate();
+  if (selftest) QTimer::singleShot(1500, &app, &QCoreApplication::quit);
   return app.exec();
 }
 

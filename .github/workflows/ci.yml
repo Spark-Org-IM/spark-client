@@ -380,13 +380,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content VERSION -TotalCount 1).Trim()
           $stage = "dist/spark-qt_${version}_windows-${{ matrix.arch }}"
+          # The launcher is a GUI binary, so wait explicitly. --selftest builds
+          # the window and quits: a missing Qt DLL, platform plugin or crash
+          # all produce a non-zero exit code.
           $env:QT_QPA_PLATFORM = 'offscreen'
-          $process = Start-Process -FilePath "$stage/spark-qt.exe" -PassThru
-          Start-Sleep -Seconds 8
-          if ($process.HasExited) {
-            throw "spark-qt exited immediately (code $($process.ExitCode))"
+          $process = Start-Process -FilePath "$stage/spark-qt.exe" `
+            -ArgumentList '--selftest' -PassThru -Wait
+          if ($process.ExitCode -ne 0) {
+            throw "spark-qt --selftest failed (code $($process.ExitCode))"
           }
-          Stop-Process -Id $process.Id -Force
 
       - name: Upload Windows Qt package
         uses: actions/upload-artifact@v7

@@ -42,12 +42,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build libssl-dev libsqlite3-dev dpkg-dev patchelf file
 
-      - name: Install GTK packaging dependencies
+      - name: Install GTK / Qt packaging dependencies
         if: github.ref_type == 'tag'
         run: |
           exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
           sudo apt-get install -y --no-install-recommends \
-            libgtk-4-dev libadwaita-1-dev pkg-config
+            libgtk-4-dev libadwaita-1-dev pkg-config qt6-base-dev
 
       - name: Cache FTXUI source (fallback build)
         uses: actions/cache@v6
@@ -63,12 +63,12 @@ jobs:
             echo "tag ${GITHUB_REF_NAME} does not match VERSION v${version}" >&2
             exit 1
           fi
-          # Only tag builds package sparkapp-gtk, so the GTK frontend is compiled
-          # into this build tree exclusively for releases.
-          gtk=OFF
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then gtk=ON; fi
+          # Only tag builds package the graphical frontends, so GTK and Qt are
+          # compiled into this build tree exclusively for releases.
+          gui=OFF
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then gui=ON; fi
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DSPARK_TUI_BUILD_GTK=$gtk
+            -DSPARK_TUI_BUILD_GTK=$gui -DSPARK_TUI_BUILD_QT=$gui
 
       # spark_core is linked by every frontend, so it must stay free of UI
       # toolkits. FTXUI is a TUI-only dependency; a stray include in core
@@ -252,6 +252,145 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  windows-qt:
+    name: windows-qt-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            arch: amd64
+            generator_arch: x64
+            triplet: x64-windows-static-md
+            qt_dir: msvc2022_64
+            qt_arch: win64_msvc2022_64
+          - runner: windows-11-arm
+            arch: arm64
+            generator_arch: arm64
+            triplet: arm64-windows-static-md
+            qt_dir: msvc2022_arm64
+            qt_arch: win64_msvc2022_arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install Qt (dynamic, LGPLv3)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --upgrade aqtinstall 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'job.log') -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m aqt install-qt windows desktop 6.9.3 ${{ matrix.qt_arch }} -O C:\Qt --archives qtbase 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'job.log') -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Cache vcpkg packages
+        uses: actions/cache@v6
+        with:
+          path: build-qt/vcpkg_installed
+          key: vcpkg-qt-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('vcpkg.json') }}
+
+      - name: Configure Qt frontend
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $vcpkg) { $vcpkg = 'C:\vcpkg' }
+          $version = (Get-Content VERSION -TotalCount 1).Trim()
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "tag $env:GITHUB_REF_NAME does not match VERSION v$version"
+          }
+          $args = @(
+            '-S', '.', '-B', 'build-qt',
+            '-A', '${{ matrix.generator_arch }}',
+            "-DCMAKE_TOOLCHAIN_FILE=$vcpkg/scripts/buildsystems/vcpkg.cmake",
+            '-DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }}',
+            '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL',
+            '-DSPARK_TUI_BUILD_QT=ON',
+            '-DSPARK_TUI_BUILD_TESTS=OFF',
+            '-DCMAKE_PREFIX_PATH=C:/Qt/6.9.3/${{ matrix.qt_dir }}',
+            '-DCMAKE_BUILD_TYPE=Release'
+          )
+          cmake @args 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'job.log') -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Qt frontend
+        run: |
+          cmake --build build-qt --config Release --target spark-qt --parallel 4 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'job.log') -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Built on every push so the archive can be downloaded and tried
+      # before it is part of a release.
+      - name: Package Qt frontend (exe + lib/)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content VERSION -TotalCount 1).Trim()
+          $name = "spark-qt_${version}_windows-${{ matrix.arch }}"
+          $stage = "dist/$name"
+          New-Item -ItemType Directory -Force -Path "$stage/lib/plugins/platforms" | Out-Null
+          Copy-Item build-qt/Release/spark-qt.exe $stage
+          $qt = "C:/Qt/6.9.3/${{ matrix.qt_dir }}"
+          & "$qt/bin/windeployqt.exe" --release --no-translations `
+            --no-system-d3d-compiler --no-opengl-sw --compiler-runtime `
+            --dir "$stage/lib" --plugindir "$stage/lib/plugins" `
+            build-qt/Release/spark-qt.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The offscreen plugin is used by the CI smoke test only.
+          $offscreen = "$qt/plugins/platforms/qoffscreen.dll"
+          if (Test-Path $offscreen) {
+            Copy-Item $offscreen "$stage/lib/plugins/platforms/"
+          }
+          Copy-Item -Path README.md,LICENSE,QT-NOTICE.md -Destination $stage
+          New-Item -ItemType Directory -Force -Path "$stage/LICENSES" | Out-Null
+          Copy-Item LICENSES/LGPL-3.0.txt "$stage/LICENSES/"
+          Copy-Item docs/config.example.toml $stage
+          @"
+          [Paths]
+          Prefix = .
+          Plugins = lib/plugins
+          Libraries = lib
+          "@ | Out-File -Encoding ascii "$stage/qt.conf"
+          $zip = "build-qt/$name.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zip -Force
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Out-File -Encoding ascii "build-qt/SHA256SUMS-windows-qt-${{ matrix.arch }}"
+
+      - name: Smoke test packaged Qt frontend
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content VERSION -TotalCount 1).Trim()
+          $stage = "dist/spark-qt_${version}_windows-${{ matrix.arch }}"
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $process = Start-Process -FilePath "$stage/spark-qt.exe" -ArgumentList '-platform','offscreen' -PassThru
+          Start-Sleep -Seconds 8
+          if ($process.HasExited) {
+            throw "spark-qt exited immediately (code $($process.ExitCode))"
+          }
+          Stop-Process -Id $process.Id -Force
+
+      - name: Upload Windows Qt package
+        uses: actions/upload-artifact@v7
+        with:
+          name: spark-client-qt-windows-${{ matrix.arch }}
+          path: |
+            build-qt/*.zip
+            build-qt/SHA256SUMS-windows-qt-${{ matrix.arch }}
+          if-no-files-found: error
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ github.job }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/job.log
+          if-no-files-found: warn
+          retention-days: 14
+
+
   gtk:
     name: gtk-framework
     # Tag builds compile the GUI inside the linux packaging jobs; this job is
@@ -304,6 +443,61 @@ jobs:
           path: ${{ runner.temp }}/job.log
           if-no-files-found: warn
           retention-days: 14
+
+  qt:
+    name: qt-framework
+    # Tag builds compile the Qt frontend inside the linux packaging jobs; this
+    # job is the quick, separate compile check for branch and pull-request
+    # pushes. The Windows packaging lives in windows-qt below.
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Detect Qt frontend
+        id: detect
+        run: |
+          if [ -f src/qt/main.cpp ] && [ -f src/qt/application.cpp ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No Qt frontend sources found, skipping the Qt build."
+          fi
+
+      - name: Install Qt build dependencies
+        if: steps.detect.outputs.present == 'true'
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build libssl-dev libsqlite3-dev \
+            qt6-base-dev
+
+      - name: Configure Qt frontend
+        if: steps.detect.outputs.present == 'true'
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
+          cmake -S . -B build-qt -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSPARK_TUI_BUILD_QT=ON -DSPARK_TUI_BUILD_TESTS=OFF
+
+      - name: Build Qt frontend
+        if: steps.detect.outputs.present == 'true'
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
+          cmake --build build-qt --target spark-qt --parallel 4
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ github.job }}
+          path: ${{ runner.temp }}/job.log
+          if-no-files-found: warn
+          retention-days: 14
+
 
   source:
     name: debian-source
@@ -364,6 +558,7 @@ jobs:
     needs:
       - linux
       - windows
+      - windows-qt
       - source
     runs-on: ubuntu-24.04
     permissions:

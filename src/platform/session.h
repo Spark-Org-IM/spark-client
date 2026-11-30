@@ -6,7 +6,7 @@ namespace spark {
 
 // Which frontend should run. `Auto` means the caller still needs to inspect the
 // environment; `DetectUiMode` resolves it.
-enum class UiMode { Auto, Tui, Gtk };
+enum class UiMode { Auto, Tui, Gtk, Qt };
 
 UiMode ParseUiMode(const std::string& value);
 const char* UiModeName(UiMode mode);

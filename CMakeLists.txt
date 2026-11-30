@@ -48,6 +48,7 @@ include(FetchContent)
 
 option(SPARK_TUI_BUILD_TESTS       "Build the unit tests"          ON)
 option(SPARK_TUI_BUILD_GTK         "Build the GTK4/libadwaita frontend" OFF)
+option(SPARK_TUI_BUILD_QT          "Build the Qt6 frontend" OFF)
 option(SPARK_TUI_USE_SYSTEM_FTXUI  "Require a system-installed FTXUI (no fetch)" OFF)
 option(SPARK_TUI_USE_SYSTEM_JSON   "Use system nlohmann_json"      OFF)
 option(SPARK_TUI_USE_SYSTEM_HTTPLIB "Use system cpp-httplib"       OFF)
@@ -254,6 +255,63 @@ if(SPARK_TUI_BUILD_GTK)
 endif()
 
 # ---------------------------------------------------------------------------
+# Qt 6 frontend
+#
+# Qt is linked dynamically (LGPLv3). A static Qt would make the release
+# archive a combined work; the Windows build therefore also uses the dynamic
+# C runtime (/MD) and ships the Qt DLLs in lib/.
+# ---------------------------------------------------------------------------
+if(SPARK_TUI_BUILD_QT)
+  if(MSVC)
+    if(NOT CMAKE_MSVC_RUNTIME_LIBRARY)
+      set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+    endif()
+    if(CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "MultiThreaded$")
+      message(FATAL_ERROR
+        "SPARK_TUI_BUILD_QT needs the dynamic C runtime (/MD); configure with "
+        "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL")
+    endif()
+  endif()
+
+  find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
+
+  add_executable(spark-qt
+    src/qt/main.cpp
+    src/qt/application.cpp
+    src/qt/extension_page.cpp
+    src/qt/me_page.cpp
+    src/qt/widgets.cpp
+  )
+  target_link_libraries(spark-qt PRIVATE spark_core Qt6::Widgets)
+  target_compile_definitions(spark-qt PRIVATE
+    SPARK_TUI_VERSION="${PROJECT_VERSION}")
+  target_compile_options(spark-qt PRIVATE ${SPARK_TUI_WARNING_FLAGS})
+
+  # Standalone Linux tarballs ship libsparkapp-core.so next to the binaries.
+  if(UNIX AND NOT APPLE)
+    set_target_properties(spark-qt PROPERTIES
+      BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
+  endif()
+
+  if(WIN32)
+    # The release archive keeps Qt in lib/. Delay-load the Qt DLLs so main()
+    # can point the loader at <exe>/lib before the first Qt call; Qt then reads
+    # qt.conf (Plugins=lib/plugins) for its platform plugins.
+    target_link_options(spark-qt PRIVATE
+      /DELAYLOAD:Qt6Core.dll
+      /DELAYLOAD:Qt6Gui.dll
+      /DELAYLOAD:Qt6Widgets.dll
+      delayimp.lib)
+  endif()
+
+  install(TARGETS spark-qt
+          RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT qt)
+  install(FILES packaging/spark-qt.desktop
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
+          COMPONENT qt)
+endif()
+
+# ---------------------------------------------------------------------------
 # Plugin SDK
 #
 # The host only loads plugins. Official and third-party plugins are built in
@@ -327,6 +385,9 @@ set(_spark_tui_components core tui)
 if(SPARK_TUI_BUILD_GTK)
   list(APPEND _spark_tui_components gtk)
 endif()
+if(SPARK_TUI_BUILD_QT)
+  list(APPEND _spark_tui_components qt)
+endif()
 set(CPACK_COMPONENT_CORE_DESCRIPTION
     "Shared runtime: API client, configuration and the plugin loader.")
 set(CPACK_COMPONENT_TUI_DESCRIPTION
@@ -335,15 +396,21 @@ if(SPARK_TUI_BUILD_GTK)
   set(CPACK_COMPONENT_GTK_DESCRIPTION
       "GTK4 / libadwaita frontend for Spark ORG news, contacts and platforms, plus pages contributed by extensions.")
 endif()
+if(SPARK_TUI_BUILD_QT)
+  set(CPACK_COMPONENT_QT_DESCRIPTION
+      "Qt 6 frontend for Spark ORG news, contacts and platforms, plus pages contributed by extensions.")
+endif()
 set(CPACK_COMPONENTS_ALL ${_spark_tui_components})
 set(CPACK_DEBIAN_CORE_PACKAGE_NAME "sparkapp-core")
 set(CPACK_DEBIAN_TUI_PACKAGE_NAME  "sparkapp-tui")
 set(CPACK_DEBIAN_GTK_PACKAGE_NAME  "sparkapp-gtk")
+set(CPACK_DEBIAN_QT_PACKAGE_NAME   "sparkapp-qt")
 # All binary packages come from the spark-client source package; reprepro
 # rejects a binary whose Source does not match the .dsc.
 set(CPACK_DEBIAN_CORE_PACKAGE_SOURCE "spark-client")
 set(CPACK_DEBIAN_TUI_PACKAGE_SOURCE  "spark-client")
 set(CPACK_DEBIAN_GTK_PACKAGE_SOURCE  "spark-client")
+set(CPACK_DEBIAN_QT_PACKAGE_SOURCE   "spark-client")
 # Plugins are separate packages from separate sources. They depend on this
 # virtual package instead of an exact core version, so the ABI version decides
 # compatibility and plugin releases can move independently.
@@ -360,6 +427,13 @@ if(SPARK_TUI_DEB_SHLIBDEPS)
     set(CPACK_DEBIAN_GTK_PACKAGE_DEPENDS
         "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libgtk-4-1, libadwaita-1-0, libc6, libstdc++6")
   endif()
+  # Qt6 library names differ between distributions (t64 transition), so both
+  # spellings are accepted instead of pinning one suite's package names.
+  if(SPARK_TUI_BUILD_QT)
+    set(CPACK_DEBIAN_QT_PACKAGE_SHLIBDEPS OFF)
+    set(CPACK_DEBIAN_QT_PACKAGE_DEPENDS
+        "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libc6, libstdc++6, libqt6widgets6 | libqt6widgets6t64, libqt6gui6 | libqt6gui6t64, libqt6core6 | libqt6core6t64")
+  endif()
   set(_spark_tui_depends "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libc6, libstdc++6")
   if(SPARK_TUI_FTXUI_FROM_SYSTEM)
     string(APPEND _spark_tui_depends
@@ -374,6 +448,11 @@ else()
   if(SPARK_TUI_BUILD_GTK)
     set(CPACK_DEBIAN_GTK_PACKAGE_DEPENDS
         "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libgtk-4-1, libadwaita-1-0, libc6, libstdc++6")
+  endif()
+  if(SPARK_TUI_BUILD_QT)
+    set(CPACK_DEBIAN_QT_PACKAGE_SHLIBDEPS OFF)
+    set(CPACK_DEBIAN_QT_PACKAGE_DEPENDS
+        "sparkapp-core (= ${CPACK_PACKAGE_VERSION}), libc6, libstdc++6, libqt6widgets6 | libqt6widgets6t64, libqt6gui6 | libqt6gui6t64, libqt6core6 | libqt6core6t64")
   endif()
   set(CPACK_DEBIAN_CORE_PACKAGE_DEPENDS
       "libc6, libstdc++6, libssl3t64 | libssl3")

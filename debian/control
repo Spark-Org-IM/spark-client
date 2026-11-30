@@ -4,7 +4,8 @@ Priority: optional
 Maintainer: Jianyin Li <jianyin@sparkorg.dpdns.org>
 Build-Depends: debhelper-compat (= 13), cmake, ninja-build, libssl-dev,
                libsqlite3-dev,
-               libftxui-dev, libgtk-4-dev, libadwaita-1-dev, pkg-config
+               libftxui-dev, libgtk-4-dev, libadwaita-1-dev, pkg-config,
+               qt6-base-dev
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 Homepage: https://github.com/Spark-Org-IM/spark-client
@@ -51,3 +52,18 @@ Description: Spark ORG GTK client
  plus pages contributed by installed extensions (for example the forum).
  It follows the system theme, dark mode, accent color and high-contrast
  settings.
+
+# Qt is linked dynamically (LGPLv3); shlibdeps is not used here because the
+# library names differ between distributions after the t64 transition.
+Package: sparkapp-qt
+Architecture: any
+Section: utils
+Depends: sparkapp-core (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends},
+         libqt6widgets6 | libqt6widgets6t64, libqt6gui6 | libqt6gui6t64,
+         libqt6core6 | libqt6core6t64
+Recommends: sparkapp-extension-forum, sparkapp-extension-home, sparkapp-extension-news, sparkapp-extension-contact, sparkapp-extension-platform, sparkapp-extension-search
+Description: Spark ORG Qt client
+ A Qt 6 client for Spark ORG news, contacts and platforms, plus pages
+ contributed by installed extensions (for example the forum).
+ It follows the system theme and is the graphical frontend for Windows,
+ where no GTK stack is available.

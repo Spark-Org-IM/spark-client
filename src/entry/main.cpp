@@ -24,6 +24,7 @@
 namespace {
 
 constexpr const char* kGuiName = "spark-gtk";
+constexpr const char* kQtName = "spark-qt";
 constexpr const char* kTuiName = "spark-tui";
 
 std::string SelfDir(const char* argv0) {
@@ -134,7 +135,7 @@ void PrintUsage() {
       "  终端 / SSH            → spark-tui\n"
       "\n"
       "选项:\n"
-      "  --ui MODE          前端: auto | tui | gtk（默认 auto）\n"
+      "  --ui MODE          前端: auto | tui | gtk | qt（默认 auto）\n"
       "  -h, --help         显示帮助\n"
       "  -v, --version      显示版本\n"
       "\n"
@@ -160,6 +161,7 @@ int main(int argc, char** argv) {
   const spark::UiMode detected = spark::DetectUiMode(requested);
 
   const std::string gui = ResolveFrontend(kGuiName, argv[0]);
+  const std::string qt = ResolveFrontend(kQtName, argv[0]);
   const std::string tui = ResolveFrontend(kTuiName, argv[0]);
 
   // An explicit --ui / SPARK_UI choice is a promise: never fall back silently.
@@ -172,6 +174,14 @@ int main(int argc, char** argv) {
     }
     return RunFrontend(gui, argc, argv);
   }
+  if (requested == spark::UiMode::Qt) {
+    if (qt.empty()) {
+      ShowError("未找到 spark-qt：请安装 sparkapp-qt 软件包（Qt 前端）。",
+                graphical);
+      return 1;
+    }
+    return RunFrontend(qt, argc, argv);
+  }
   if (requested == spark::UiMode::Tui) {
     if (tui.empty()) {
       ShowError("未找到 spark-tui：请安装 sparkapp-tui 软件包（终端前端）。",
@@ -183,10 +193,11 @@ int main(int argc, char** argv) {
 
   if (detected == spark::UiMode::Gtk) {
     if (!gui.empty()) return RunFrontend(gui, argc, argv);
+    if (!qt.empty()) return RunFrontend(qt, argc, argv);
     if (!tui.empty() && terminal) return RunFrontend(tui, argc, argv);
     ShowError(
-        "未找到 spark-gtk：请安装 sparkapp-gtk 软件包（GTK 前端），"
-        "或在终端安装 sparkapp-tui。",
+        "未找到 spark-gtk 或 spark-qt：请安装 sparkapp-gtk / sparkapp-qt "
+        "软件包（图形前端），或在终端安装 sparkapp-tui。",
         graphical);
     return 1;
   }
@@ -194,7 +205,9 @@ int main(int argc, char** argv) {
   if (!tui.empty()) return RunFrontend(tui, argc, argv);
   if (!gui.empty() && graphical) return RunFrontend(gui, argc, argv);
   if (!gui.empty() && !terminal) return RunFrontend(gui, argc, argv);
-  ShowError("未找到任何前端：请安装 sparkapp-tui 或 sparkapp-gtk 软件包。",
-            graphical);
+  ShowError(
+      "未找到任何前端：请安装 sparkapp-tui、sparkapp-gtk 或 "
+      "sparkapp-qt 软件包。",
+      graphical);
   return 1;
 }

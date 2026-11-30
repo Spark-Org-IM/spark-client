@@ -25,6 +25,7 @@ bool IsTrue(const char* value) {
 UiMode ParseUiMode(const std::string& value) {
   const std::string normalized = ToLower(Trim(value));
   if (normalized == "gtk" || normalized == "gui") return UiMode::Gtk;
+  if (normalized == "qt") return UiMode::Qt;
   if (normalized == "tui" || normalized == "cli" || normalized == "terminal") {
     return UiMode::Tui;
   }
@@ -37,6 +38,8 @@ const char* UiModeName(UiMode mode) {
       return "tui";
     case UiMode::Gtk:
       return "gtk";
+    case UiMode::Qt:
+      return "qt";
     default:
       return "auto";
   }

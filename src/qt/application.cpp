@@ -1,0 +1,1037 @@
+#include "qt/application.h"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QEvent>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSplitter>
+#include <QStatusBar>
+#include <QTextEdit>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "qt/async.h"
+#include "qt/extension_page.h"
+#include "qt/me_page.h"
+#include "qt/widgets.h"
+#include "shortcut.h"
+#include "topbar.h"
+#include "util.h"
+
+namespace spark::qt {
+namespace {
+
+constexpr const char* kWindowTitle = "Spark ORG";
+
+QString PluginName(const std::vector<PluginInfo>& plugins,
+                   const std::string& pluginId) {
+  for (const PluginInfo& info : plugins) {
+    if (info.id == pluginId) {
+      return Q(info.name.empty() ? info.id : info.name);
+    }
+  }
+  return Q(pluginId);
+}
+
+// Reads a settings value as the string the form widgets use.
+std::string SettingValue(const nlohmann::json& values, const std::string& key,
+                         const std::string& fallback) {
+  if (!values.is_object() || !values.contains(key)) return fallback;
+  const nlohmann::json& raw = values.at(key);
+  if (raw.is_string()) return raw.get<std::string>();
+  if (raw.is_boolean()) return raw.get<bool>() ? "true" : "false";
+  if (raw.is_number_integer()) return std::to_string(raw.get<long long>());
+  if (raw.is_number()) return std::to_string(raw.get<double>());
+  return fallback;
+}
+
+std::string ShortcutFromKeyEvent(const QKeyEvent* event) {
+  const Qt::KeyboardModifiers modifiers = event->modifiers();
+  if ((modifiers & Qt::ControlModifier) != 0) {
+    const int key = event->key();
+    if (key >= Qt::Key_A && key <= Qt::Key_Z) {
+      return "ctrl-" + std::string(1, static_cast<char>('a' + key - Qt::Key_A));
+    }
+  }
+  if ((modifiers & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) ==
+      0) {
+    const int key = event->key();
+    if (key >= Qt::Key_F1 && key <= Qt::Key_F12) {
+      return "f" + std::to_string(key - Qt::Key_F1 + 1);
+    }
+  }
+  return {};
+}
+
+bool TextInputHasFocus() {
+  QWidget* focus = QApplication::focusWidget();
+  return qobject_cast<QLineEdit*>(focus) != nullptr ||
+         qobject_cast<QPlainTextEdit*>(focus) != nullptr ||
+         qobject_cast<QTextEdit*>(focus) != nullptr ||
+         qobject_cast<QComboBox*>(focus) != nullptr;
+}
+
+}  // namespace
+
+Application::Application(Config config)
+    : config_(std::move(config)),
+      api_(config_.EffectiveMain(), config_.insecure, config_.token.plaintext),
+      plugins_(&api_, &config_) {
+  plugins_.LoadAll();
+  worker_ = std::make_unique<Worker>([this] {
+    PostToMainThread([this] {
+      if (!running_.load()) return;
+      if (worker_) worker_->Drain();
+      DrainPluginNotifications();
+    });
+  });
+}
+
+Application::~Application() {
+  running_.store(false);
+  if (worker_) worker_->Stop();
+}
+
+void Application::Activate() {
+  if (window_ == nullptr) BuildWindow();
+  window_->show();
+  window_->raise();
+  window_->activateWindow();
+}
+
+PageContext Application::MakeContext() {
+  PageContext ctx;
+  ctx.api = &api_;
+  ctx.config = &config_;
+  ctx.worker = worker_.get();
+  ctx.plugins = &plugins_;
+  ctx.lang = UiLanguage(config_);
+  ctx.toast = [this](const std::string& message) { Toast(message); };
+  ctx.refresh = [this](const std::string& target) {
+    for (const auto& page : pages_) {
+      if (page->Id() == target) page->Refresh();
+    }
+  };
+  return ctx;
+}
+
+void Application::BuildPages() {
+  const PageContext ctx = MakeContext();
+  // Content is contributed by extensions now; the window only owns the
+  // extension pages and the account page.
+  for (const PluginPage& page : plugins_.Pages()) {
+    pages_.push_back(std::make_unique<ExtensionPage>(ctx, page));
+  }
+  pages_.push_back(std::make_unique<MePage>(ctx));
+
+  pluginActions_.clear();
+  for (const PluginAction& action : plugins_.Actions()) {
+    if (PluginScopesAllow(action, config_.token.scopes)) {
+      pluginActions_.push_back(action);
+    }
+  }
+  RebuildTopBarItems();
+}
+
+void Application::BuildWindow() {
+  window_ = new QMainWindow;
+  window_->setWindowTitle(kWindowTitle);
+  window_->resize(1100, 760);
+  window_->setMinimumSize(720, 480);
+
+  auto* central = new QWidget;
+  auto* outer = new QVBoxLayout(central);
+  outer->setContentsMargins(0, 0, 0, 0);
+  outer->setSpacing(0);
+
+  // Header bar: title, refresh and the hamburger menu, mirroring the GTK
+  // layout (header on top, sidebar left, content right).
+  auto* header = new QWidget;
+  auto* header_layout = new QHBoxLayout(header);
+  header_layout->setContentsMargins(12, 8, 12, 8);
+  header_layout->setSpacing(8);
+
+  auto* title = MakeLabel(Q(kWindowTitle));
+  QFont title_font = title->font();
+  title_font.setBold(true);
+  title->setFont(title_font);
+  header_layout->addWidget(title);
+  header_layout->addStretch(1);
+
+  auto* refresh = new QPushButton(Q(T(MakeContext(), "刷新", "Refresh")));
+  connect(refresh, &QPushButton::clicked, this, [this] {
+    if (Page* page = CurrentPage()) {
+      page->Refresh();
+      Toast(T(MakeContext(), "正在刷新…", "Refreshing…"));
+    }
+  });
+  header_layout->addWidget(refresh);
+
+  auto* menu_button = new QToolButton;
+  menu_button->setText("☰");
+  menu_button->setPopupMode(QToolButton::InstantPopup);
+  auto* menu = new QMenu(menu_button);
+  menu->addAction(Q(T(MakeContext(), "设置", "Settings")), this,
+                  [this] { ShowSettings(); });
+  menu->addAction(Q(T(MakeContext(), "关于 Spark ORG", "About Spark ORG")),
+                  this, [this] { ShowAbout(); });
+  menu->addAction(Q(T(MakeContext(), "退出", "Quit")), this, [this] {
+    if (window_ != nullptr) window_->close();
+  });
+  menu_button->setMenu(menu);
+  header_layout->addWidget(menu_button);
+  outer->addWidget(header);
+
+  BuildPages();
+
+  stack_ = new QStackedWidget;
+  for (const auto& page : pages_) stack_->addWidget(page->Widget());
+
+  sidebar_ = new QListWidget;
+  sidebar_->setMaximumWidth(260);
+  sidebar_->setMinimumWidth(180);
+  connect(sidebar_, &QListWidget::itemClicked, this,
+          [this](QListWidgetItem* item) {
+            if (item == nullptr) return;
+            ActivateTopBarId(S(item->data(Qt::UserRole).toString()));
+          });
+
+  auto* split = new QSplitter;
+  split->addWidget(sidebar_);
+  split->addWidget(stack_);
+  split->setStretchFactor(0, 0);
+  split->setStretchFactor(1, 1);
+  split->setSizes({230, 870});
+  outer->addWidget(split, 1);
+
+  window_->setCentralWidget(central);
+  window_->statusBar()->setSizeGripEnabled(false);
+
+  RebuildSidebar();
+  ShowPage(FirstVisiblePage());
+
+  qApp->installEventFilter(this);
+}
+
+Page* Application::CurrentPage() {
+  for (const auto& page : pages_) {
+    if (current_page_ == page->Id()) return page.get();
+  }
+  return nullptr;
+}
+
+void Application::ShowPage(const std::string& id) {
+  if (stack_ == nullptr) return;
+  Page* target = nullptr;
+  for (const auto& page : pages_) {
+    if (id == page->Id()) {
+      target = page.get();
+      break;
+    }
+  }
+  if (target == nullptr) return;
+
+  stack_->setCurrentWidget(target->Widget());
+  current_page_ = id;
+  window_->setWindowTitle(Q(target->Title()) + " — " + kWindowTitle);
+  SelectSidebarPage(id);
+  target->OnShown();
+}
+
+void Application::RebuildTopBarItems() {
+  std::vector<TopBarSpec> specs;
+  std::vector<TopBarItem> items;
+  specs.reserve(pages_.size() + pluginActions_.size());
+  items.reserve(specs.capacity());
+
+  // Extensions may suggest shortcuts. A "page" shortcut describes the
+  // contributed page itself (the sidebar already shows every page, so it only
+  // contributes the default visibility); an "action" shortcut adds a pinned
+  // entry for a one-shot action.
+  const std::vector<PluginTopbarEntry> shortcuts = plugins_.Topbar();
+  auto page_shortcut =
+      [&](const std::string& pageId) -> const PluginTopbarEntry* {
+    for (const PluginTopbarEntry& shortcut : shortcuts) {
+      if (shortcut.kind == "page" && shortcut.target == pageId) {
+        return &shortcut;
+      }
+    }
+    return nullptr;
+  };
+
+  for (const auto& page : pages_) {
+    TopBarSpec spec;
+    spec.id = std::string("page:") + page->Id();
+    if (const PluginTopbarEntry* shortcut = page_shortcut(page->Id())) {
+      spec.visible = shortcut->visible;
+      spec.collapsed = shortcut->collapsed;
+    }
+    specs.push_back(spec);
+
+    TopBarItem item;
+    item.id = spec.id;
+    item.title = page->Title();
+    item.kind = TopBarItem::Kind::Page;
+    item.pageId = page->Id();
+    items.push_back(std::move(item));
+  }
+
+  for (int i = 0; i < static_cast<int>(pluginActions_.size()); ++i) {
+    const PluginAction& action = pluginActions_[static_cast<std::size_t>(i)];
+    TopBarSpec spec;
+    spec.id = "plugin:" + action.pluginId + ":" + action.id;
+    spec.visible = false;
+    spec.collapsed = true;
+    specs.push_back(spec);
+
+    TopBarItem item;
+    item.id = spec.id;
+    item.title = action.title.empty() ? action.id : action.title;
+    item.subtitle = action.pluginId;
+    item.kind = TopBarItem::Kind::PluginAction;
+    item.action = i;
+    items.push_back(std::move(item));
+  }
+
+  const std::string lang = UiLanguage(config_);
+  for (const PluginTopbarEntry& shortcut : shortcuts) {
+    if (shortcut.kind != "action") continue;
+    const auto position = std::find_if(
+        pluginActions_.begin(), pluginActions_.end(),
+        [&](const PluginAction& action) {
+          return action.pluginId == shortcut.pluginId &&
+                 action.id == shortcut.target;
+        });
+    if (position == pluginActions_.end()) continue;
+    const bool duplicate = std::any_of(
+        items.begin(), items.end(),
+        [&](const TopBarItem& item) { return item.id == shortcut.id; });
+    if (duplicate) continue;
+
+    TopBarSpec spec;
+    spec.id = shortcut.id;
+    spec.visible = shortcut.visible;
+    spec.collapsed = shortcut.collapsed;
+    specs.push_back(spec);
+
+    TopBarItem item;
+    item.id = shortcut.id;
+    item.title = S(LocalizedPluginLabel(shortcut.title, lang));
+    if (item.title.empty()) item.title = shortcut.id;
+    item.subtitle = shortcut.pluginId;
+    item.kind = TopBarItem::Kind::PluginAction;
+    item.action = static_cast<int>(
+        std::distance(pluginActions_.begin(), position));
+    items.push_back(std::move(item));
+  }
+
+  const std::vector<TopBarState> states =
+      MergeTopBarStates(specs, config_.topBar);
+  topbar_.clear();
+  topbar_.reserve(states.size());
+  for (const TopBarState& state : states) {
+    const auto it = std::find_if(
+        items.begin(), items.end(),
+        [&](const TopBarItem& item) { return item.id == state.id; });
+    if (it == items.end()) continue;
+    TopBarItem item = *it;
+    item.visible = state.visible;
+    item.collapsed = state.collapsed;
+    topbar_.push_back(std::move(item));
+  }
+}
+
+bool Application::PageIsVisible(const std::string& pageId) const {
+  const std::string id = "page:" + pageId;
+  for (const TopBarItem& item : topbar_) {
+    if (item.id == id) return item.visible;
+  }
+  return false;
+}
+
+std::string Application::FirstVisiblePage() const {
+  for (const TopBarItem& item : topbar_) {
+    if (item.kind == TopBarItem::Kind::Page && item.visible) {
+      return item.pageId;
+    }
+  }
+  return "me";
+}
+
+void Application::RebuildSidebar() {
+  if (sidebar_ == nullptr) return;
+  sidebar_->clear();
+  for (const TopBarItem& item : topbar_) {
+    if (!item.visible) continue;
+    QString label = Q(item.title);
+    if (item.kind == TopBarItem::Kind::PluginAction) {
+      if (!item.subtitle.empty()) label += "  ·  " + Q(item.subtitle);
+    }
+    auto* row = new QListWidgetItem(label, sidebar_);
+    row->setData(Qt::UserRole, Q(item.id));
+  }
+  if (!PageIsVisible(current_page_)) {
+    ShowPage(FirstVisiblePage());
+  } else {
+    SelectSidebarPage(current_page_);
+  }
+}
+
+void Application::SelectSidebarPage(const std::string& pageId) {
+  if (sidebar_ == nullptr) return;
+  const QString target = Q("page:" + pageId);
+  for (int i = 0; i < sidebar_->count(); ++i) {
+    QListWidgetItem* item = sidebar_->item(i);
+    if (item != nullptr && item->data(Qt::UserRole).toString() == target) {
+      sidebar_->setCurrentItem(item);
+      return;
+    }
+  }
+  sidebar_->clearSelection();
+}
+
+void Application::ActivateTopBarId(const std::string& id) {
+  if (id.rfind("page:", 0) == 0) {
+    ShowPage(id.substr(5));
+    return;
+  }
+  if (id.rfind("plugin:", 0) != 0) return;
+  for (const TopBarItem& item : topbar_) {
+    if (item.id != id) continue;
+    if (item.action >= 0 &&
+        item.action < static_cast<int>(pluginActions_.size())) {
+      ShowPluginActionDialog(
+          pluginActions_[static_cast<std::size_t>(item.action)]);
+    }
+    return;
+  }
+}
+
+void Application::Toast(const std::string& message) {
+  if (window_ == nullptr) return;
+  window_->statusBar()->showMessage(Q(message), 6000);
+}
+
+void Application::DrainPluginNotifications() {
+  for (const PluginNotification& notification :
+       plugins_.DrainNotifications()) {
+    if (notification.message.empty()) continue;
+    Toast(notification.message);
+  }
+}
+
+void Application::ShowPluginActionDialog(const PluginAction& action) {
+  struct State {
+    bool alive = true;
+  };
+  const auto state = std::make_shared<State>();
+  const PageContext ctx = MakeContext();
+
+  auto* dialog = new QDialog(window_);
+  dialog->setWindowTitle(Q(action.title));
+  dialog->resize(520, 460);
+
+  auto* layout = new QVBoxLayout(dialog);
+  layout->setContentsMargins(18, 18, 18, 18);
+  layout->setSpacing(10);
+  if (!action.description.empty()) {
+    layout->addWidget(MakeDimLabel(Q(action.description), true));
+  }
+
+  std::vector<QWidget*> inputs;
+  std::vector<const PluginField*> fields;
+  for (const PluginField& field : action.fields) {
+    layout->addWidget(
+        MakeLabel(Q(field.label + (field.required ? " *" : ""))));
+    QWidget* input = nullptr;
+    if (field.type == "multiline") {
+      auto* text = new QPlainTextEdit;
+      text->setPlainText(Q(field.initial));
+      text->setMinimumHeight(120);
+      input = text;
+    } else {
+      auto* line = new QLineEdit(Q(field.initial));
+      line->setPlaceholderText(Q(field.label));
+      input = line;
+    }
+    inputs.push_back(input);
+    fields.push_back(&field);
+    layout->addWidget(input);
+  }
+
+  auto* status = MakeDimLabel(Q(""), true);
+  layout->addWidget(status);
+  layout->addStretch(1);
+
+  auto* buttons = new QHBoxLayout;
+  buttons->addStretch(1);
+  auto* run = new QPushButton(Q(T(ctx, "执行", "Run")));
+  run->setDefault(true);
+  buttons->addWidget(run);
+  auto* cancel = new QPushButton(Q(T(ctx, "取消", "Cancel")));
+  buttons->addWidget(cancel);
+  layout->addLayout(buttons);
+
+  connect(cancel, &QPushButton::clicked, dialog, &QDialog::reject);
+  connect(run, &QPushButton::clicked, this,
+          [this, state, ctx, action, inputs, fields, status, run, dialog] {
+    if (!state->alive) return;
+    nlohmann::json input = nlohmann::json::object();
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+      std::string value;
+      if (auto* text = qobject_cast<QPlainTextEdit*>(inputs[i])) {
+        value = Trim(S(text->toPlainText()));
+      } else if (auto* line = qobject_cast<QLineEdit*>(inputs[i])) {
+        value = Trim(S(line->text()));
+      }
+      if (fields[i]->required && value.empty()) {
+        status->setText(Q(T(ctx, "请填写: ", "Required: ")) +
+                        Q(fields[i]->label));
+        inputs[i]->setFocus();
+        return;
+      }
+      input[fields[i]->key] = value;
+    }
+
+    run->setEnabled(false);
+    status->setText(Q(T(ctx, "正在执行…", "Running…")));
+    const std::string pluginId = action.pluginId;
+    const std::string actionId = action.id;
+    const std::shared_ptr<State> shared = state;
+    worker_->Submit([this, shared, ctx, pluginId, actionId, input, run, status,
+                     dialog] {
+      nlohmann::json result;
+      std::string error;
+      const bool ok =
+          ctx.plugins->Run(pluginId, actionId, input, result, error);
+      PostToMainThread([this, shared, ctx, ok, result, error, run, status,
+                        dialog] {
+        if (!shared->alive) return;
+        if (ok) {
+          const std::string message = result.value("message", std::string{});
+          const std::string refresh = result.value("refresh", std::string{});
+          if (ctx.toast) {
+            ctx.toast(message.empty() ? T(ctx, "完成", "Done") : message);
+          }
+          if (ctx.refresh && !refresh.empty()) ctx.refresh(refresh);
+          dialog->accept();
+          return;
+        }
+        run->setEnabled(true);
+        status->setText(Q(T(ctx, "执行失败: ", "Failed: ")) + Q(error));
+      });
+    });
+  });
+
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->open();
+  connect(dialog, &QDialog::finished, this,
+          [state] { state->alive = false; });
+}
+
+void Application::ShowExtensionSettings(const std::string& pluginId) {
+  const PageContext ctx = MakeContext();
+  const PluginSettingsSchema* schema = nullptr;
+  for (const PluginSettingsSchema& candidate : plugins_.SettingSchemas()) {
+    if (candidate.pluginId == pluginId) {
+      schema = &candidate;
+      break;
+    }
+  }
+  if (schema == nullptr || schema->fields.empty()) {
+    Toast(T(ctx, "这个扩展没有设置项", "This extension has no settings"));
+    return;
+  }
+
+  const QString name = PluginName(plugins_.Plugins(), pluginId);
+  const nlohmann::json stored = plugins_.Settings(pluginId);
+  const nlohmann::json values =
+      stored.contains("values") && stored.at("values").is_object()
+          ? stored.at("values")
+          : nlohmann::json::object();
+
+  auto* dialog = new QDialog(window_);
+  dialog->setWindowTitle(Q(T(ctx, "扩展设置: ", "Extension settings: ")) + name);
+  dialog->resize(560, 520);
+
+  auto* outer = new QVBoxLayout(dialog);
+  auto* scroll = new QScrollArea;
+  scroll->setWidgetResizable(true);
+  scroll->setFrameShape(QFrame::NoFrame);
+  auto* body = new QWidget;
+  auto* form = new QFormLayout(body);
+  form->setContentsMargins(18, 18, 18, 18);
+  form->setSpacing(10);
+  form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+
+  std::vector<QWidget*> inputs;
+  std::vector<const PluginSettingField*> fields;
+  for (const PluginSettingField& field : schema->fields) {
+    const std::string initial =
+        SettingValue(values, field.key, field.default_value);
+    QString label = LocalizedPluginLabel(field.label, ctx.lang);
+    if (label.isEmpty()) label = Q(field.key);
+
+    QWidget* input = nullptr;
+    if (field.type == "bool") {
+      auto* check = new QCheckBox;
+      check->setChecked(initial == "true");
+      input = check;
+    } else if (field.type == "choice") {
+      auto* combo = new QComboBox;
+      for (const std::string& choice : field.choices) combo->addItem(Q(choice));
+      combo->setCurrentText(Q(initial));
+      input = combo;
+    } else {
+      auto* line = new QLineEdit(Q(initial));
+      if (field.type == "password") line->setEchoMode(QLineEdit::Password);
+      input = line;
+    }
+    inputs.push_back(input);
+    fields.push_back(&field);
+    form->addRow(label, input);
+  }
+  scroll->setWidget(body);
+  outer->addWidget(scroll, 1);
+
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save |
+                                       QDialogButtonBox::Cancel);
+  buttons->button(QDialogButtonBox::Save)->setText(Q(T(ctx, "保存", "Save")));
+  buttons->button(QDialogButtonBox::Cancel)->setText(Q(T(ctx, "取消", "Cancel")));
+  outer->addWidget(buttons);
+  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+  connect(buttons, &QDialogButtonBox::accepted, this,
+          [this, ctx, schema, inputs, fields, dialog] {
+    nlohmann::json updated = nlohmann::json::object();
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+      const PluginSettingField& field = *fields[i];
+      if (field.type == "bool") {
+        updated[field.key] =
+            qobject_cast<QCheckBox*>(inputs[i])->isChecked();
+      } else if (field.type == "choice") {
+        updated[field.key] =
+            S(qobject_cast<QComboBox*>(inputs[i])->currentText());
+      } else {
+        updated[field.key] = S(qobject_cast<QLineEdit*>(inputs[i])->text());
+      }
+    }
+    dialog->accept();
+    const std::string pluginId = schema->pluginId;
+    worker_->Submit([this, ctx, pluginId, updated] {
+      std::string error;
+      const bool ok = plugins_.SaveSettings(pluginId, updated, error);
+      PostToMainThread([this, ctx, ok, error] {
+        Toast(ok ? T(ctx, "设置已保存", "Settings saved") : error);
+        if (ok) {
+          for (const auto& page : pages_) page->Refresh();
+        }
+      });
+    });
+  });
+
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->open();
+}
+
+void Application::ShowExtensionLogin(const std::string& pluginId) {
+  const PageContext ctx = MakeContext();
+  const QString name = PluginName(plugins_.Plugins(), pluginId);
+
+  auto* dialog = new QDialog(window_);
+  dialog->setWindowTitle(Q(T(ctx, "登录: ", "Sign in: ")) + name);
+  dialog->resize(440, 300);
+
+  auto* layout = new QVBoxLayout(dialog);
+  layout->setContentsMargins(18, 18, 18, 18);
+  layout->setSpacing(10);
+  layout->addWidget(MakeDimLabel(
+      T(ctx, "密码只用于换取令牌，不会保存。",
+        "The password is only used to obtain a token and is not saved."),
+      true));
+
+  auto* form = new QFormLayout;
+  auto* username = new QLineEdit;
+  auto* password = new QLineEdit;
+  password->setEchoMode(QLineEdit::Password);
+  form->addRow(Q(T(ctx, "用户名 / 邮箱", "Username / email")), username);
+  form->addRow(Q(T(ctx, "密码", "Password")), password);
+  layout->addLayout(form);
+
+  auto* status = MakeDimLabel(Q(""), true);
+  layout->addWidget(status);
+  layout->addStretch(1);
+
+  auto* buttons = new QHBoxLayout;
+  buttons->addStretch(1);
+  auto* submit = new QPushButton(Q(T(ctx, "登录", "Sign in")));
+  submit->setDefault(true);
+  buttons->addWidget(submit);
+  auto* cancel = new QPushButton(Q(T(ctx, "取消", "Cancel")));
+  buttons->addWidget(cancel);
+  layout->addLayout(buttons);
+
+  connect(cancel, &QPushButton::clicked, dialog, &QDialog::reject);
+  connect(submit, &QPushButton::clicked, this,
+          [this, ctx, pluginId, username, password, status, submit, dialog] {
+    const nlohmann::json credentials = {
+        {"username", S(username->text())},
+        {"password", S(password->text())},
+    };
+    submit->setEnabled(false);
+    status->setText(Q(T(ctx, "正在登录…", "Signing in…")));
+    worker_->Submit([this, ctx, pluginId, credentials] {
+      const nlohmann::json result = plugins_.AuthLogin(pluginId, credentials);
+      PostToMainThread([this, ctx, result] {
+        if (result.value("ok", false)) {
+          Toast(T(ctx, "已登录", "Signed in"));
+          for (const auto& page : pages_) page->Refresh();
+          return;
+        }
+        const nlohmann::json error =
+            result.contains("error") && result.at("error").is_object()
+                ? result.at("error")
+                : nlohmann::json::object();
+        Toast(error.value("message", T(ctx, "登录失败", "Sign-in failed")));
+      });
+    });
+    dialog->accept();
+  });
+
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->open();
+}
+
+void Application::ShowAbout() {
+  const PageContext ctx = MakeContext();
+  QMessageBox::about(
+      window_, Q(T(ctx, "关于 Spark ORG", "About Spark ORG")),
+      Q(T(ctx,
+          "Spark ORG 客户端\n\n版本 " SPARK_TUI_VERSION
+          "\n\nQt 前端（动态链接 Qt，LGPLv3）\n"
+          "https://sparkorg.dpdns.org",
+          "Spark ORG client\n\nVersion " SPARK_TUI_VERSION
+          "\n\nQt frontend (dynamically linked Qt, LGPLv3)\n"
+          "https://sparkorg.dpdns.org")));
+}
+
+void Application::ShowSettings() {
+  const PageContext ctx = MakeContext();
+
+  auto* dialog = new QDialog(window_);
+  dialog->setWindowTitle(Q(T(ctx, "设置", "Settings")));
+  dialog->resize(680, 640);
+
+  auto* outer = new QVBoxLayout(dialog);
+  auto* scroll = new QScrollArea;
+  scroll->setWidgetResizable(true);
+  scroll->setFrameShape(QFrame::NoFrame);
+  auto* body = new QWidget;
+  auto* layout = new QVBoxLayout(body);
+  layout->setContentsMargins(18, 18, 18, 18);
+  layout->setSpacing(14);
+
+  const auto add_section = [layout](const std::string& title) {
+    if (!title.isEmpty()) layout->addWidget(MakeHeading(title));
+  };
+
+  add_section(T(ctx, "实例", "Instances"));
+  auto* instances = new QFormLayout;
+  instances->addRow(Q(T(ctx, "主服务器", "Main server")),
+                    MakeLabel(Q(config_.EffectiveMain()), true, true));
+  instances->addRow(Q(T(ctx, "状态服务器", "Status server")),
+                    MakeLabel(Q(config_.EffectiveStatus()), true, true));
+  instances->addRow(Q(T(ctx, "论坛", "Forum")),
+                    MakeLabel(Q(config_.EffectiveForum()), true, true));
+  layout->addLayout(instances);
+
+  add_section(T(ctx, "外观", "Appearance"));
+  auto* appearance = new QFormLayout;
+  auto* language = new QComboBox;
+  language->addItem(Q(T(ctx, "跟随系统 / System", "Follow the system")));
+  language->addItem(Q(T(ctx, "中文", "Chinese")));
+  language->addItem("English");
+  if (config_.language.rfind("en", 0) == 0) {
+    language->setCurrentIndex(2);
+  } else if (!config_.language.empty() && config_.language != "system") {
+    language->setCurrentIndex(1);
+  }
+  connect(language, &QComboBox::currentIndexChanged, this,
+          [this, language](int index) {
+            config_.language = index == 0   ? "system"
+                               : index == 2 ? "en-us"
+                                            : "zh-cn";
+            config_.Save();
+            Toast(Tr("语言将在重启后生效",
+                     "Language changes take effect after restart",
+                     UiLanguage(config_)));
+            (void)language;
+          });
+  appearance->addRow(Q(T(ctx, "语言", "Language")), language);
+
+  auto* raw = new QCheckBox;
+  raw->setChecked(config_.showRawDetails);
+  connect(raw, &QCheckBox::toggled, this, [this](bool checked) {
+    config_.showRawDetails = checked;
+    config_.Save();
+  });
+  appearance->addRow(Q(T(ctx, "详情显示底层数据", "Show raw detail data")), raw);
+  layout->addLayout(appearance);
+
+  add_section(T(ctx, "扩展", "Extensions"));
+  layout->addWidget(MakeDimLabel(
+      T(ctx,
+        "停用后扩展不再提供页面、动作和顶栏入口；设置与登录状态保留，重启后"
+        "生效。",
+        "A disabled extension contributes no pages, actions or top bar "
+        "entries; its settings and sign-in stay. Restart to apply."),
+      true));
+
+  const std::vector<PluginEntry> entries = plugins_.Entries();
+  if (entries.empty()) {
+    layout->addWidget(
+        MakeDimLabel(T(ctx, "未安装扩展", "No extensions installed"), false));
+  }
+  for (const PluginEntry& entry : entries) {
+    auto* row = new QWidget;
+    auto* row_layout = new QHBoxLayout(row);
+    row_layout->setContentsMargins(0, 0, 0, 0);
+    row_layout->setSpacing(8);
+
+    auto* enabled = new QCheckBox(
+        entry.info.name.empty() ? Q(entry.info.id) : Q(entry.info.name));
+    enabled->setChecked(entry.enabled);
+    const std::string pluginId = entry.info.id;
+    connect(enabled, &QCheckBox::toggled, this,
+            [this, pluginId](bool checked) {
+              std::string error;
+              if (!plugins_.SetEnabled(pluginId, checked, error)) {
+                Toast(error);
+                return;
+              }
+              Toast(Tr(checked ? "已启用，重启后生效"
+                               : "已停用，重启后生效",
+                       checked ? "Enabled; takes effect after a restart"
+                               : "Disabled; takes effect after a restart",
+                       UiLanguage(config_)));
+            });
+    row_layout->addWidget(enabled);
+    if (!entry.info.version.empty()) {
+      row_layout->addWidget(MakeDimLabel(Q(entry.info.version), false));
+    }
+    row_layout->addStretch(1);
+    if (entry.hasSettings) {
+      auto* settings = new QPushButton(Q(T(ctx, "设置", "Settings")));
+      connect(settings, &QPushButton::clicked, this,
+              [this, pluginId] { ShowExtensionSettings(pluginId); });
+      row_layout->addWidget(settings);
+    }
+    const nlohmann::json auth = plugins_.AuthStatus(pluginId);
+    if (auth.value("service", std::string{}) == "forum" &&
+        !auth.value("authenticated", false)) {
+      auto* login = new QPushButton(Q(T(ctx, "登录", "Sign in")));
+      connect(login, &QPushButton::clicked, this,
+              [this, pluginId] { ShowExtensionLogin(pluginId); });
+      row_layout->addWidget(login);
+    }
+    layout->addWidget(row);
+  }
+
+  const std::vector<PluginShortcut> shortcuts = plugins_.Shortcuts();
+  if (!shortcuts.empty()) {
+    add_section(T(ctx, "快捷键", "Shortcuts"));
+    layout->addWidget(MakeDimLabel(
+        T(ctx, "Ctrl+字母 或 F1–F12；清空输入框可取消绑定。",
+          "Ctrl+letter or F1-F12; clear the field to remove the binding."),
+        true));
+    for (const PluginShortcut& shortcut : shortcuts) {
+      auto* row = new QWidget;
+      auto* row_layout = new QHBoxLayout(row);
+      row_layout->setContentsMargins(0, 0, 0, 0);
+      row_layout->setSpacing(8);
+      std::string title = S(LocalizedPluginLabel(shortcut.title, ctx.lang));
+      if (title.empty()) title = shortcut.entryId;
+      std::string description =
+          S(LocalizedPluginLabel(shortcut.description, ctx.lang));
+      auto* label = MakeLabel(
+          PluginName(plugins_.Plugins(), shortcut.pluginId) + " / " +
+              Q(description.empty() ? title : description),
+          true);
+      row_layout->addWidget(label, 1);
+      auto* key = new QLineEdit;
+      key->setPlaceholderText(Q(T(ctx, "未绑定", "Unbound")));
+      for (const ShortcutBinding& binding : config_.shortcuts) {
+        if (binding.id == shortcut.id) key->setText(Q(binding.key));
+      }
+      const std::string shortcutId = shortcut.id;
+      connect(key, &QLineEdit::editingFinished, this,
+              [this, key, shortcutId] {
+                const std::string value = Trim(S(key->text()));
+                if (value.empty()) {
+                  config_.shortcuts.erase(
+                      std::remove_if(config_.shortcuts.begin(),
+                                     config_.shortcuts.end(),
+                                     [&](const ShortcutBinding& binding) {
+                                       return binding.id == shortcutId;
+                                     }),
+                      config_.shortcuts.end());
+                  config_.Save();
+                  Toast(Tr("已清除绑定", "Binding cleared",
+                           UiLanguage(config_)));
+                  return;
+                }
+                const auto normalized = NormalizeShortcutKey(value);
+                if (!normalized) {
+                  Toast(Tr("只支持 Ctrl+字母 或 F1–F12",
+                           "Only Ctrl+letter or F1-F12",
+                           UiLanguage(config_)));
+                  return;
+                }
+                if (ShortcutKeyTaken(config_.shortcuts, *normalized,
+                                     shortcutId)) {
+                  Toast(Tr("这个按键已被占用", "That key is already bound",
+                           UiLanguage(config_)));
+                  return;
+                }
+                bool replaced = false;
+                for (ShortcutBinding& binding : config_.shortcuts) {
+                  if (binding.id != shortcutId) continue;
+                  binding.key = *normalized;
+                  replaced = true;
+                  break;
+                }
+                if (!replaced) {
+                  config_.shortcuts.push_back(
+                      ShortcutBinding{shortcutId, *normalized});
+                }
+                config_.Save();
+                Toast(Tr("已绑定: ", "Bound: ", UiLanguage(config_)) + *normalized);
+              });
+      row_layout->addWidget(key);
+      layout->addWidget(row);
+    }
+  }
+
+  add_section(T(ctx, "账号", "Accounts"));
+  auto* accounts = new QFormLayout;
+  accounts->addRow(
+      "Spark ORG",
+      MakeLabel(config_.token.Empty()
+                    ? T(ctx, "未登录", "Not signed in")
+                    : (config_.token.username.empty()
+                           ? T(ctx, "已登录", "Signed in")
+                           : config_.token.username),
+                false, true));
+  accounts->addRow(
+      T(ctx, "论坛账号", "Forum account"),
+      MakeLabel(config_.forum.Empty()
+                    ? T(ctx, "未登录", "Not signed in")
+                    : (config_.forum.displayName.empty()
+                           ? config_.forum.username
+                           : config_.forum.displayName),
+                false, true));
+  layout->addLayout(accounts);
+
+  layout->addStretch(1);
+  scroll->setWidget(body);
+  outer->addWidget(scroll, 1);
+
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+  buttons->button(QDialogButtonBox::Close)->setText(Q(T(ctx, "关闭", "Close")));
+  outer->addWidget(buttons);
+  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->open();
+}
+
+void Application::RunGlobalShortcut(const std::string& shortcutId) {
+  const PageContext ctx = MakeContext();
+  worker_->Submit([this, ctx, shortcutId] {
+    nlohmann::json result;
+    std::string error;
+    const bool ok =
+        plugins_.RunShortcut(shortcutId, nlohmann::json::object(), result,
+                             error);
+    PostToMainThread([this, ctx, ok, result, error] {
+      if (!ok) {
+        Toast(error);
+        return;
+      }
+      const std::string message = result.value("message", std::string{});
+      if (!message.empty()) Toast(message);
+      const std::string page = result.value("page", std::string{});
+      if (page.empty()) return;
+      const std::string item = result.value("item", std::string{});
+      for (const auto& entry : pages_) {
+        if (entry->Id() != page) continue;
+        if (!item.empty()) entry->OpenItemId(item);
+        ShowPage(page);
+        break;
+      }
+    });
+  });
+}
+
+bool Application::eventFilter(QObject* watched, QEvent* event) {
+  if (event->type() != QEvent::KeyPress || window_ == nullptr) {
+    return QObject::eventFilter(watched, event);
+  }
+  if (QApplication::activeModalWidget() != nullptr) {
+    return QObject::eventFilter(watched, event);
+  }
+  auto* key = static_cast<QKeyEvent*>(event);
+  if (key->isAutoRepeat()) return QObject::eventFilter(watched, event);
+
+  if (!TextInputHasFocus()) {
+    const std::string shortcut = ShortcutFromKeyEvent(key);
+    if (!shortcut.empty()) {
+      for (const ShortcutBinding& binding : config_.shortcuts) {
+        if (binding.key == shortcut) {
+          RunGlobalShortcut(binding.id);
+          return true;
+        }
+      }
+    }
+
+    // Plain keys belong to the visible page (extension page shortcuts). They
+    // are only routed when the page content has focus, so the sidebar keeps
+    // its own type-to-select behaviour.
+    QWidget* focus = QApplication::focusWidget();
+    const bool in_content =
+        focus != nullptr && stack_ != nullptr &&
+        (focus == stack_ || stack_->isAncestorOf(focus));
+    if (in_content && key->modifiers() == Qt::NoModifier) {
+      const QString text = key->text();
+      if (text.size() == 1 && text.at(0).isPrint() &&
+          text.at(0).unicode() < 128) {
+        if (auto* page = dynamic_cast<ExtensionPage*>(CurrentPage())) {
+          if (page->HandlePlainKey(S(text.toLower()))) return true;
+        }
+      }
+    }
+  }
+
+  return QObject::eventFilter(watched, event);
+}
+
+}  // namespace spark::qt

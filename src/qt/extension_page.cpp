@@ -1,0 +1,588 @@
+#include "qt/extension_page.h"
+
+#include <QDesktopServices>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <utility>
+#include <vector>
+
+#include "qt/async.h"
+#include "qt/widgets.h"
+#include "util.h"
+
+namespace spark::qt {
+namespace {
+
+constexpr int kViewWidth = 96;
+
+const nlohmann::json& ArrayField(const nlohmann::json& doc,
+                                 const char* key) {
+  static const nlohmann::json kEmpty = nlohmann::json::array();
+  if (!doc.is_object() || !doc.contains(key)) return kEmpty;
+  const nlohmann::json& value = doc.at(key);
+  return value.is_array() ? value : kEmpty;
+}
+
+std::string ReadInput(QWidget* widget) {
+  if (auto* multi = qobject_cast<QPlainTextEdit*>(widget)) {
+    return S(multi->toPlainText());
+  }
+  if (auto* line = qobject_cast<QLineEdit*>(widget)) return S(line->text());
+  return {};
+}
+
+QPushButton* MakeButton(const QString& label) {
+  auto* button = new QPushButton(label);
+  button->setCursor(Qt::PointingHandCursor);
+  return button;
+}
+
+QPushButton* MakeButton(const std::string& label) {
+  return MakeButton(Q(label));
+}
+
+}  // namespace
+
+ExtensionPage::ExtensionPage(PageContext ctx, PluginPage page)
+    : ctx_(std::move(ctx)),
+      plugin_id_(std::move(page.pluginId)),
+      id_(std::move(page.id)),
+      icon_(page.icon) {
+  title_ = S(LocalizedPluginLabel(page.title, ctx_.lang));
+  if (title_.empty()) title_ = id_;
+}
+
+QWidget* ExtensionPage::Widget() {
+  if (root_ == nullptr) Build();
+  return root_;
+}
+
+void ExtensionPage::Build() {
+  root_ = new QStackedWidget;
+
+  status_ = new QWidget;
+  auto* status_layout = new QVBoxLayout(status_);
+  status_layout->setContentsMargins(24, 24, 24, 24);
+  status_layout->addStretch(1);
+  status_title_ = MakeHeading(Q(""));
+  status_title_->setAlignment(Qt::AlignCenter);
+  status_title_->setWordWrap(true);
+  status_layout->addWidget(status_title_);
+  status_body_ = MakeDimLabel(Q(""), true);
+  status_body_->setAlignment(Qt::AlignCenter);
+  status_layout->addWidget(status_body_);
+  status_actions_ = new QHBoxLayout;
+  status_actions_->addStretch(1);
+  status_actions_->addStretch(1);
+  status_layout->addLayout(status_actions_);
+  status_layout->addStretch(1);
+  root_->addWidget(status_);
+
+  content_ = new QWidget;
+  content_layout_ = new QVBoxLayout(content_);
+  content_layout_->setContentsMargins(18, 18, 18, 24);
+  content_layout_->setSpacing(12);
+  scroller_ = MakeScrolled(content_);
+  root_->addWidget(scroller_);
+
+  ShowStatus(T(ctx_, "正在加载…", "Loading…"), "");
+}
+
+void ExtensionPage::OnShown() {
+  if (!loaded_ && !loading_) Load({}, {});
+}
+
+void ExtensionPage::Refresh() { Load(item_, {}); }
+
+void ExtensionPage::OpenItemId(const std::string& id) {
+  if (id.empty()) return;
+  item_ = id;
+  Load(id, {});
+}
+
+void ExtensionPage::Load(const std::string& item, const std::string& next) {
+  if (loading_) return;
+  const int generation = ++generation_;
+  loading_ = true;
+
+  nlohmann::json params = {{"page", id_}, {"width", kViewWidth}};
+  if (!item.empty()) params["item"] = item;
+  if (!next.empty()) params["next"] = next;
+  if (!query_.empty()) params["q"] = query_;
+
+  const bool append = !next.empty() && view_.is_object() &&
+                      view_.value("type", std::string{}) == "list";
+  const std::string pluginId = plugin_id_;
+
+  ctx_.worker->Submit([this, generation, params, pluginId, append, item,
+                       next] {
+    nlohmann::json view;
+    ctx_.plugins->View(pluginId, params, view);
+    PostToMainThread([this, generation, view, append, item, next] {
+      if (generation != generation_) return;
+      loading_ = false;
+      loaded_ = true;
+      next_ = next;
+
+      const std::string type =
+          view.is_object() ? view.value("type", std::string{}) : std::string{};
+      if (type == "error") {
+        const std::string message =
+            view.value("message", T(ctx_, "未知错误", "Unknown error"));
+        QPushButton* retry = MakeButton(T(ctx_, "重试", "Retry"));
+        retry->setMaximumWidth(160);
+        connect(retry, &QPushButton::clicked, this,
+                [this] { Load(item_, {}); });
+        ShowStatus(T(ctx_, "扩展出错", "Extension error"), message, retry);
+        return;
+      }
+
+      if (append && type == "list" && view_.is_object() &&
+          view_["items"].is_array()) {
+        for (const auto& entry : ArrayField(view, "items")) {
+          view_["items"].push_back(entry);
+        }
+        RenderList();
+        return;
+      }
+
+      view_ = view;
+      item_ = item;
+      RenderView();
+    });
+  });
+}
+
+void ExtensionPage::ShowStatus(const std::string& title,
+                               const std::string& description,
+                               QWidget* action) {
+  status_title_->setText(Q(title));
+  status_body_->setText(Q(description));
+  while (QLayoutItem* item = status_actions_->takeAt(0)) {
+    if (QWidget* widget = item->widget()) widget->deleteLater();
+    delete item;
+  }
+  status_actions_->addStretch(1);
+  if (action != nullptr) status_actions_->addWidget(action);
+  status_actions_->addStretch(1);
+  root_->setCurrentWidget(status_);
+}
+
+void ExtensionPage::RenderView() {
+  ClearLayout(content_layout_);
+  const std::string type =
+      view_.is_object() ? view_.value("type", std::string{}) : std::string{};
+  if (type == "list") {
+    RenderList();
+  } else if (type == "detail") {
+    RenderDetail();
+  } else if (type == "text") {
+    RenderText();
+  } else if (view_.is_object() && view_.contains("form")) {
+    RenderForm();
+  } else {
+    ShowStatus(T(ctx_, "没有可显示的视图", "Nothing to show"),
+               T(ctx_, "扩展没有返回页面内容。",
+                  "The extension returned no content."));
+    return;
+  }
+  root_->setCurrentWidget(scroller_);
+}
+
+void ExtensionPage::RenderList() {
+  const auto& items = ArrayField(view_, "items");
+
+  auto* header = new QHBoxLayout;
+  QLabel* heading =
+      MakeLabel(Q(view_.value("title", title_)), true, false);
+  QFont font = heading->font();
+  font.setBold(true);
+  font.setPointSizeF(font.pointSizeF() + 4.0);
+  heading->setFont(font);
+  header->addWidget(heading, 1);
+  QPushButton* refresh = MakeButton(T(ctx_, "刷新", "Refresh"));
+  connect(refresh, &QPushButton::clicked, this,
+          [this] { Load(item_, {}); });
+  header->addWidget(refresh, 0, Qt::AlignTop);
+  content_layout_->addLayout(header);
+
+  if (view_.is_object() && view_.contains("input") &&
+      view_.at("input").is_object()) {
+    const nlohmann::json& input = view_.at("input");
+    std::string label = T(ctx_, "搜索", "Search");
+    if (input.contains("label")) {
+      const QString localized = LocalizedPluginLabel(input.at("label"), ctx_.lang);
+      if (!localized.isEmpty()) label = S(localized);
+    }
+    auto* search = new QLineEdit(Q(query_));
+    search->setPlaceholderText(Q(label));
+    search->setClearButtonEnabled(true);
+    connect(search, &QLineEdit::returnPressed, this, [this, search] {
+      query_ = S(search->text());
+      item_.clear();
+      next_.clear();
+      Load({}, {});
+    });
+    content_layout_->addWidget(search);
+  }
+
+  if (items.empty()) {
+    content_layout_->addWidget(
+        MakeDimLabel(T(ctx_, "暂无内容", "Nothing here yet"), false));
+  } else {
+    auto* list = new QListWidget;
+    list->setAlternatingRowColors(true);
+    for (const auto& entry : items) {
+      if (!entry.is_object()) continue;
+      std::string subtitle = entry.value("subtitle", std::string{});
+      const std::string badge = entry.value("badge", std::string{});
+      if (!badge.empty()) {
+        if (!subtitle.empty()) subtitle += " · ";
+        subtitle += badge;
+      }
+      QString text = Q(entry.value("title", std::string{}));
+      if (!subtitle.empty()) text += "\n" + Q(subtitle);
+      auto* item = new QListWidgetItem(text, list);
+      item->setData(Qt::UserRole, Q(entry.value("id", std::string{})));
+    }
+    list->setMaximumHeight(420);
+    connect(list, &QListWidget::itemClicked, this,
+            [this, list](QListWidgetItem* item) {
+              if (item == nullptr) return;
+              const std::string id = S(item->data(Qt::UserRole).toString());
+              if (!id.empty()) {
+                item_.clear();
+                Load(id, {});
+              }
+            });
+    content_layout_->addWidget(list);
+  }
+
+  if (!view_.value("next", std::string{}).empty()) {
+    QPushButton* more = MakeButton(T(ctx_, "加载更多", "Load more"));
+    connect(more, &QPushButton::clicked, this, [this] {
+      const std::string next = view_.value("next", std::string{});
+      if (!next.empty()) Load({}, next);
+    });
+    content_layout_->addWidget(more, 0, Qt::AlignCenter);
+  }
+
+  const std::string pgp_key =
+      view_.is_object() ? view_.value("pgp_key", std::string{})
+                        : std::string{};
+  if (!pgp_key.empty()) {
+    QPushButton* import = MakeButton(T(ctx_, "导入 PGP 公钥", "Import PGP key"));
+    connect(import, &QPushButton::clicked, this, [this] {
+      const std::string key =
+          view_.is_object() ? view_.value("pgp_key", std::string{})
+                            : std::string{};
+      if (key.empty()) return;
+      if (ctx_.toast) {
+        ctx_.toast(ImportPgpKey(key)
+                       ? T(ctx_, "已导入 PGP 公钥", "PGP public key imported")
+                       : T(ctx_, "导入失败，请检查 gpg",
+                           "Import failed; check gpg"));
+      }
+    });
+    content_layout_->addWidget(import, 0, Qt::AlignLeft);
+  }
+
+  if (view_.is_object() && view_.contains("form")) {
+    QPushButton* compose = MakeButton(
+        LocalizedPluginLabel(view_.at("form").value("title", nlohmann::json{}),
+                             ctx_.lang));
+    if (compose->text().isEmpty()) {
+      compose->setText(Q(T(ctx_, "新建", "New")));
+    }
+    connect(compose, &QPushButton::clicked, this, [this] {
+      ClearLayout(content_layout_);
+      RenderForm();
+    });
+    content_layout_->addWidget(compose, 0, Qt::AlignCenter);
+  }
+
+  content_layout_->addStretch(1);
+}
+
+void ExtensionPage::RenderDetail() {
+  auto* header = new QHBoxLayout;
+  QPushButton* back = MakeButton(T(ctx_, "‹ 返回", "‹ Back"));
+  connect(back, &QPushButton::clicked, this, [this] {
+    form_ = nlohmann::json();
+    entries_.clear();
+    if (!item_.empty()) {
+      item_.clear();
+      Load({}, {});
+      return;
+    }
+    RenderView();
+  });
+  header->addWidget(back, 0, Qt::AlignTop);
+
+  QLabel* heading = MakeLabel(Q(view_.value("title", title_)), true);
+  QFont font = heading->font();
+  font.setBold(true);
+  font.setPointSizeF(font.pointSizeF() + 4.0);
+  heading->setFont(font);
+  header->addWidget(heading, 1);
+  QPushButton* refresh = MakeButton(T(ctx_, "刷新", "Refresh"));
+  connect(refresh, &QPushButton::clicked, this,
+          [this] { Load(item_, {}); });
+  header->addWidget(refresh, 0, Qt::AlignTop);
+  content_layout_->addLayout(header);
+
+  const auto& meta = ArrayField(view_, "meta");
+  if (!meta.empty()) {
+    auto* frame = new QWidget;
+    auto* form = new QFormLayout(frame);
+    form->setContentsMargins(12, 12, 12, 12);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    for (const auto& entry : meta) {
+      if (!entry.is_object()) continue;
+      const std::string value = entry.value("value", std::string{});
+      if (value.empty()) continue;
+      auto* value_label = MakeLabel(Q(value), true, true);
+      form->addRow(Q(entry.value("label", std::string{})), value_label);
+    }
+    content_layout_->addWidget(frame);
+  }
+
+  const auto& tags = ArrayField(view_, "tags");
+  if (!tags.empty()) {
+    std::string line;
+    for (const auto& tag : tags) {
+      if (!tag.is_string()) continue;
+      if (!line.empty()) line += "  ";
+      line += "#" + tag.get<std::string>();
+    }
+    content_layout_->addWidget(MakeDimLabel(Q(line), true));
+  }
+
+  for (const auto& block : ArrayField(view_, "body")) {
+    if (!block.is_object()) continue;
+    const std::string kind = block.value("kind", std::string("text"));
+    const std::string text =
+        block.value("text", block.value("body", std::string{}));
+    if (text.empty()) continue;
+    content_layout_->addWidget(kind == "heading" ? MakeHeading(Q(text))
+                                                 : MakeLabel(Q(text), true, true));
+  }
+
+  const std::string link =
+      view_.is_object() ? view_.value("url", std::string{}) : std::string{};
+  if (!link.empty()) {
+    QPushButton* open = MakeButton(T(ctx_, "打开链接", "Open link"));
+    connect(open, &QPushButton::clicked, this, [this, link] {
+      if (!QDesktopServices::openUrl(QUrl(Q(link)))) {
+        if (ctx_.toast) {
+          ctx_.toast(T(ctx_, "无法打开链接", "Could not open the link"));
+        }
+      }
+    });
+    content_layout_->addWidget(open, 0, Qt::AlignLeft);
+  }
+
+  const std::string pgp_key =
+      view_.is_object() ? view_.value("pgp_key", std::string{})
+                        : std::string{};
+  if (!pgp_key.empty()) {
+    QPushButton* import = MakeButton(T(ctx_, "导入 PGP 公钥", "Import PGP key"));
+    connect(import, &QPushButton::clicked, this, [this] {
+      const std::string key =
+          view_.is_object() ? view_.value("pgp_key", std::string{})
+                            : std::string{};
+      if (key.empty()) return;
+      if (ctx_.toast) {
+        ctx_.toast(ImportPgpKey(key)
+                       ? T(ctx_, "已导入 PGP 公钥", "PGP public key imported")
+                       : T(ctx_, "导入失败，请检查 gpg",
+                           "Import failed; check gpg"));
+      }
+    });
+    content_layout_->addWidget(import, 0, Qt::AlignLeft);
+  }
+
+  if (view_.is_object() && view_.contains("form")) {
+    QPushButton* reply = MakeButton(
+        LocalizedPluginLabel(view_.at("form").value("title", nlohmann::json{}),
+                             ctx_.lang));
+    if (reply->text().isEmpty()) {
+      reply->setText(Q(T(ctx_, "回复", "Reply")));
+    }
+    connect(reply, &QPushButton::clicked, this, [this] {
+      ClearLayout(content_layout_);
+      RenderForm();
+    });
+    content_layout_->addWidget(reply, 0, Qt::AlignLeft);
+  }
+
+  content_layout_->addStretch(1);
+}
+
+void ExtensionPage::RenderText() {
+  QLabel* heading = MakeLabel(Q(view_.value("title", title_)), true);
+  QFont font = heading->font();
+  font.setBold(true);
+  font.setPointSizeF(font.pointSizeF() + 4.0);
+  heading->setFont(font);
+  content_layout_->addWidget(heading);
+  const std::string body =
+      view_.value("text", view_.value("body", std::string{}));
+  content_layout_->addWidget(MakeLabel(Q(body), true, true));
+  content_layout_->addStretch(1);
+}
+
+void ExtensionPage::RenderForm() {
+  form_ = view_.at("form");
+  entries_.clear();
+
+  const std::string title =
+      form_.value("title", T(ctx_, "填写表单", "Form"));
+  content_layout_->addWidget(MakeHeading(Q(title)));
+
+  for (const auto& field : ArrayField(form_, "fields")) {
+    if (!field.is_object()) continue;
+    const std::string label =
+        field.value("label", field.value("key", std::string{}));
+    const bool required = field.value("required", false);
+    content_layout_->addWidget(
+        MakeLabel(Q(label + (required ? " *" : "")), false));
+
+    QWidget* input = nullptr;
+    if (field.value("type", std::string("text")) == "multiline") {
+      auto* text = new QPlainTextEdit;
+      text->setPlaceholderText(Q(label));
+      text->setPlainText(Q(field.value("initial", std::string{})));
+      text->setMinimumHeight(140);
+      input = text;
+    } else {
+      auto* line = new QLineEdit(Q(field.value("initial", std::string{})));
+      line->setPlaceholderText(Q(label));
+      input = line;
+    }
+    entries_.push_back(input);
+    content_layout_->addWidget(input);
+  }
+
+  auto* actions = new QHBoxLayout;
+  QPushButton* submit = MakeButton(T(ctx_, "提交", "Submit"));
+  connect(submit, &QPushButton::clicked, this, [this] { SubmitForm(); });
+  actions->addWidget(submit);
+  QPushButton* cancel = MakeButton(T(ctx_, "取消", "Cancel"));
+  connect(cancel, &QPushButton::clicked, this, [this] {
+    form_ = nlohmann::json();
+    entries_.clear();
+    if (!item_.empty()) {
+      Load(item_, {});
+      return;
+    }
+    Load({}, {});
+  });
+  actions->addWidget(cancel);
+  actions->addStretch(1);
+  content_layout_->addLayout(actions);
+  content_layout_->addStretch(1);
+}
+
+void ExtensionPage::SubmitForm() {
+  const auto& fields = ArrayField(form_, "fields");
+  nlohmann::json values = nlohmann::json::object();
+  for (std::size_t i = 0; i < fields.size() && i < entries_.size(); ++i) {
+    const std::string key = fields[i].value("key", std::string{});
+    if (key.empty()) continue;
+    const std::string value = Trim(ReadInput(entries_[i]));
+    if (fields[i].value("required", false) && value.empty()) {
+      if (ctx_.toast) ctx_.toast(T(ctx_, "请填写: ", "Required: ") + key);
+      return;
+    }
+    values[key] = value;
+  }
+
+  nlohmann::json document = form_;
+  document["values"] = std::move(values);
+
+  const std::string pluginId = plugin_id_;
+  const int generation = ++generation_;
+  ctx_.worker->Submit([this, generation, pluginId, document] {
+    nlohmann::json view;
+    std::string message;
+    std::string error;
+    const bool ok =
+        ctx_.plugins->Submit(pluginId, document, view, message, error);
+    PostToMainThread([this, generation, ok, view, message, error] {
+      if (generation != generation_) return;
+      if (!ok) {
+        if (ctx_.toast) ctx_.toast(error);
+        return;
+      }
+      if (!message.empty() && ctx_.toast) ctx_.toast(message);
+      const std::string type =
+          view.is_object() ? view.value("type", std::string{}) : std::string{};
+      if (!type.empty() && type != "error") {
+        view_ = view;
+        item_ = view.value("item", item_);
+        RenderView();
+      } else {
+        Load(item_, {});
+      }
+    });
+  });
+}
+
+bool ExtensionPage::HandlePlainKey(const std::string& key) {
+  if (!view_.is_object() || !view_.contains("shortcuts") ||
+      !view_.at("shortcuts").is_array()) {
+    return false;
+  }
+  for (const auto& entry : view_.at("shortcuts")) {
+    if (!entry.is_object()) continue;
+    if (entry.value("key", std::string{}) != key) continue;
+    const std::string id = entry.value("id", std::string{});
+    if (!id.empty()) {
+      RunPageShortcut(id);
+      return true;
+    }
+  }
+  return false;
+}
+
+void ExtensionPage::RunPageShortcut(const std::string& id) {
+  nlohmann::json context = {{"page", id_}};
+  if (!item_.empty()) context["item"] = item_;
+  const std::string pluginId = plugin_id_;
+  ctx_.worker->Submit([this, pluginId, id, context] {
+    nlohmann::json result;
+    std::string error;
+    const bool ok = ctx_.plugins->RunShortcut(
+        "shortcut:" + pluginId + ":" + id, context, result, error);
+    PostToMainThread([this, ok, result, error] {
+      if (!ok) {
+        if (ctx_.toast) ctx_.toast(error);
+        return;
+      }
+      const std::string message = result.value("message", std::string{});
+      if (!message.empty() && ctx_.toast) ctx_.toast(message);
+      if (result.contains("view") && result.at("view").is_object()) {
+        view_ = result.at("view");
+        RenderView();
+        return;
+      }
+      if (result.contains("item") && result.at("item").is_string()) {
+        item_ = result.at("item").get<std::string>();
+        Load(item_, {});
+        return;
+      }
+      Refresh();
+    });
+  });
+}
+
+}  // namespace spark::qt

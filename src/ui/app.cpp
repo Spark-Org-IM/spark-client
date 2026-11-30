@@ -2193,6 +2193,18 @@ bool App::HandleEvent(Event event) {
     }
   }
 
+  // Tab / Shift-Tab change the top bar page directly. The top bar is the only
+  // navigation level, so there is no separate focus step. An open extension
+  // form keeps Tab for moving between its fields.
+  if (event == Event::Tab || event == Event::TabReverse) {
+    const bool form_owns_tab =
+        tab_ == Tab::Extensions && extensions_.HasActiveForm();
+    if (!form_owns_tab &&
+        CycleTopBarPage(event == Event::TabReverse ? -1 : 1)) {
+      return true;
+    }
+  }
+
   // Extensions own their keys first: typing in a search box must not trigger
   // the global shortcuts. Unhandled keys fall through to the shell.
   if (tab_ == Tab::Extensions) {
@@ -2245,14 +2257,6 @@ bool App::HandleEvent(Event event) {
   }
   if (event == Event::Character('2')) {
     SwitchTab(Tab::Me);
-    return true;
-  }
-  if (event == Event::Tab) {
-    SwitchTab(static_cast<Tab>((static_cast<int>(tab_) + 1) % 2));
-    return true;
-  }
-  if (event == Event::TabReverse) {
-    SwitchTab(static_cast<Tab>((static_cast<int>(tab_) + 1) % 2));
     return true;
   }
 
@@ -2635,6 +2639,43 @@ void App::MoveTopBarSelection(int delta) {
   const int count = static_cast<int>(items.size());
   position = (position + delta + count) % count;
   topBarSelected_ = items[static_cast<std::size_t>(position)];
+}
+
+bool App::CycleTopBarPage(int delta) {
+  std::vector<int> pages;
+  for (int i = 0; i < static_cast<int>(topBar_.size()); ++i) {
+    const TopBarEntry& entry = topBar_[static_cast<std::size_t>(i)];
+    if (!entry.visible) continue;
+    if (entry.kind == TopBarEntry::Kind::Page ||
+        entry.kind == TopBarEntry::Kind::PluginPage) {
+      pages.push_back(i);
+    }
+  }
+  if (pages.empty()) return false;
+
+  // Start from the focused selection when it is a page. Otherwise (the focus
+  // is on an action or nothing is focused) fall back to the built-in page
+  // currently shown.
+  auto position = std::find(pages.begin(), pages.end(), topBarSelected_);
+  if (position == pages.end()) {
+    for (const int index : pages) {
+      const TopBarEntry& entry = topBar_[static_cast<std::size_t>(index)];
+      if (entry.kind == TopBarEntry::Kind::Page && entry.page == tab_) {
+        position = std::find(pages.begin(), pages.end(), index);
+        break;
+      }
+    }
+  }
+
+  const int count = static_cast<int>(pages.size());
+  int pos = position == pages.end()
+                ? (delta > 0 ? -1 : 0)
+                : static_cast<int>(std::distance(pages.begin(), position));
+  pos = (pos + delta + count) % count;
+  const int index = pages[static_cast<std::size_t>(pos)];
+  topBarSelected_ = index;
+  ActivateTopBarItem(index);
+  return true;
 }
 
 void App::ActivateTopBarItem(int index) {

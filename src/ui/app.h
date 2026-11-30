@@ -217,6 +217,9 @@ class App {
   std::string TopBarCollapseLabel() const;
   void MoveTopBarSelection(int delta);
   void ActivateTopBarItem(int index);
+  // Steps through the top bar's pages (built-in and contributed) by `delta`
+  // and opens the selected one. Returns false when there is no page entry.
+  bool CycleTopBarPage(int delta);
   void RefreshVisiblePluginActions();
   bool PluginActionAllowed(const PluginAction& action) const;
   void EnsureVisibleTab();

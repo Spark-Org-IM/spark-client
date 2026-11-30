@@ -58,6 +58,11 @@ class ExtensionView {
   bool HandleEvent(const ftxui::Event& event);
   ftxui::Element Render();
 
+  // True while an extension-provided form is open. The shell leaves Tab to the
+  // form then, so it keeps moving between fields; outside a form Tab changes
+  // the top bar page.
+  bool HasActiveForm() const;
+
  private:
   struct FormState {
     bool active = false;

@@ -1,8 +1,10 @@
 # spark-client
 
 Spark ORG 客户端，包含终端前端 `spark-tui`（基于
-[FTXUI](https://github.com/ArthurSonzogni/FTXUI)）和 GTK4 / libadwaita 前端
-`spark-gtk`，共享同一套 `spark_core`，使用 C++20。
+[FTXUI](https://github.com/ArthurSonzogni/FTXUI)）、GTK4 / libadwaita 前端
+`spark-gtk` 和 Qt 6 前端 `spark-qt`，共享同一套 `spark_core`，使用 C++20。
+`spark-qt` 动态链接 Qt（LGPLv3），在 Linux 上可选，也是 Windows 版的图形
+前端。
 
 ## 功能
 
@@ -242,24 +244,25 @@ Windows 下把 `%APPDATA%\spark-tui` 改名为 `%APPDATA%\spark-client`。
 | `-l`, `--lang` | `SPARK_TUI_LANG` | `zh-cn` / `en-us` |
 | `--config` | `SPARK_TUI_CONFIG` | 配置文件路径 |
 | `-k`, `--insecure` | `SPARK_TUI_INSECURE` | 跳过 TLS 校验 |
-| `--ui` | `SPARK_UI` | 前端：`auto` / `tui` / `gtk`，由 `spark-client` 处理 |
+| `--ui` | `SPARK_UI` | 前端：`auto` / `tui` / `gtk` / `qt`，由 `spark-client` 处理 |
 
 ### 启动入口
 
 | 命令 | 所属包 | 行为 |
 | --- | --- | --- |
-| `spark-client` | `sparkapp-core` | 检测会话，`exec` 到 `spark-gtk` 或 `spark-tui` |
+| `spark-client` | `sparkapp-core` | 检测会话，`exec` 到 `spark-gtk` / `spark-qt` / `spark-tui` |
 | `spark-tui` | `sparkapp-tui` | 只运行终端界面，不做任何 GUI 判断 |
 | `spark-gtk` | `sparkapp-gtk` | 只运行 GTK 界面，不做任何终端判断 |
+| `spark-qt` | `sparkapp-qt` | 只运行 Qt 界面；Windows 版即此前端 |
 | `spark-extcfg` | `sparkapp-core` | 扩展配置（TOML + 系统编辑器）与数据（清空 / 备份 / 导入） |
 
 `spark-client` 的判定顺序与 `--ui` / `SPARK_UI` 一致：
 
-1. `--ui tui|gtk` 或 `SPARK_UI` 显式指定；
+1. `--ui tui|gtk|qt` 或 `SPARK_UI` 显式指定；
 2. 从 `.desktop` / GIO 启动 → GUI；
 3. SSH 会话 → TUI；
 4. stdin/stdout 是 TTY → TUI；
-5. 有图形会话 → GUI；
+5. 有图形会话 → GUI（优先 `spark-gtk`，其次 `spark-qt`）；
 6. 都没有 → 报错并提示安装哪个包。
 
 前端可执行文件优先在 `spark-client` 同目录查找，其次 `PATH`。
@@ -348,13 +351,18 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    ```
 3. `.github/workflows/ci.yml` 在 push / PR 时只做**构建和单元测试**，方便合并前
    快速检查；打包和上传产物只在 `v*` tag 上执行：
-   - Linux amd64 / arm64：`sparkapp-core`、`sparkapp-tui`、`sparkapp-gtk`
-     三个 `.deb`；
-   - Windows amd64 / arm64：`.zip`（静态链接 OpenSSL，单 exe）；
+   - Linux amd64 / arm64：`sparkapp-core`、`sparkapp-tui`、`sparkapp-gtk`、
+     `sparkapp-qt` 四个 `.deb`；
+   - Windows amd64 / arm64：`.zip`（静态链接 OpenSSL，单 exe 的 TUI）；
+   - Windows amd64 / arm64 Qt：`spark-qt_<version>_windows-<arch>.zip`
+     （exe 在根目录，Qt DLL 与插件在 `lib/`，动态链接 Qt）；
    - Debian 源码包（native）：`.dsc` + `.tar.xz` + `.changes` + `.buildinfo`；
    - GTK 前端 `spark-gtk` 在独立的 `gtk-framework` 任务里做分支 / PR 的快速
      构建检查（仅当 `src/gtk/` 存在）；tag 构建时由 Linux 任务一并编译并生成
-     `sparkapp-gtk` 的 `.deb`。
+     `sparkapp-gtk` 的 `.deb`；
+   - Qt 前端同理：`qt-framework` 做分支检查，`windows-qt-amd64` /
+     `windows-qt-arm64` 每次 push 都产出可下载的 Windows zip，tag 时并入
+     Release。
 
    Release 页面按下面方式发布：
 
@@ -365,7 +373,9 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
      `.dsc` / `.tar.xz` / `.changes` / `.buildinfo`，以及 README、LICENSE、
      `SHA256SUMS`，所有文件平铺在 tar 根目录，便于直接导入 deb 源；
    - `spark-client_<version>_windows-amd64.zip` /
-     `spark-client_<version>_windows-arm64.zip`。
+     `spark-client_<version>_windows-arm64.zip`（TUI）；
+   - `spark-qt_<version>_windows-amd64.zip` /
+     `spark-qt_<version>_windows-arm64.zip`（Qt，动态链接）。
 4. 发布版本只需要推 tag：
    ```bash
    git tag v0.4.2
@@ -381,6 +391,7 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    #   - core：共享库 + spark-client，不依赖 GTK
    #   - tui ：终端前端，不依赖 GTK
    #   - gtk ：GTK 前端，依赖 core + libgtk-4-1 + libadwaita-1-0
+   #   - qt  ：Qt 6 前端，依赖 core + libqt6widgets6(或 t64 变体)
    tar -xzf spark-client_0.4.2_linux-amd64.tar.gz
    cd spark-client-0.4.2-linux-amd64
    sha256sum -c SHA256SUMS
@@ -393,7 +404,9 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    spark-client
    ```
    Windows 解压 `spark-client_0.4.2_windows-amd64.zip` 或
-   `spark-client_0.4.2_windows-arm64.zip` 后运行 `spark-tui.exe`。
+   `spark-client_0.4.2_windows-arm64.zip` 后运行 `spark-tui.exe`；
+   解压 `spark-qt_0.4.2_windows-amd64.zip` / `..._windows-arm64.zip` 后运行
+   根目录的 `spark-qt.exe`（依赖在 `lib/`，不要移动 exe）。
 
    `spark-client_0.4.2_all.tar.gz` 解压后文件平铺在当前目录，包含两个
    架构的 `.deb`、源码包和校验和，可以直接作为手动导入 deb 源的目录。
@@ -404,12 +417,14 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
      `spark-client`，以及两个前端共用的桌面图标；不依赖 GTK / FTXUI；
    - `sparkapp-tui`：`spark-tui` 可执行文件，依赖 `sparkapp-core`，不依赖 GTK；
    - `sparkapp-gtk`：`spark-gtk` 可执行文件和桌面项，依赖 `sparkapp-core`、
-     `libgtk-4-1`、`libadwaita-1-0`，不依赖 FTXUI。
+     `libgtk-4-1`、`libadwaita-1-0`，不依赖 FTXUI；
+   - `sparkapp-qt`：`spark-qt` 可执行文件和桌面项，依赖 `sparkapp-core` 和
+     Qt 6 运行库（动态链接），不依赖 GTK / FTXUI。
 
-   三个包共用同一个配置目录，可以只装 TUI、只装 GUI，或两个前端都装。
+   各包共用同一个配置目录，可以只装 TUI、只装 GTK、只装 Qt，或都装。
    默认 `.desktop` 也可以写 `spark-client`，由统一入口按会话选择前端。
 
-   `spark-client` 只负责选择前端，不做界面：图形会话启动 `spark-gtk`，
+   `spark-client` 只负责选择前端，不做界面：图形会话优先启动 `spark-gtk`，
    终端 / SSH 启动 `spark-tui`；如果只装了 `sparkapp-core`，它会直接提示
    缺少哪个前端（图形会话下用 zenity/kdialog 弹窗），不会静默失败。
 
@@ -500,8 +515,20 @@ cmake --build build
 cd build && cpack -G DEB
 ```
 
-产物额外包含 `sparkapp-gui_<version>_<arch>.deb`，依赖 `sparkapp-core`、
+产物额外包含 `sparkapp-gtk_<version>_<arch>.deb`，依赖 `sparkapp-core`、
 `libgtk-4-1` 和 `libadwaita-1-0`。
+
+同时生成 Qt 前端包（需要 `qt6-base-dev`，Qt 6.4 及以上）：
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DSPARK_TUI_BUILD_QT=ON
+cmake --build build
+cd build && cpack -G DEB
+```
+
+产物额外包含 `sparkapp-qt_<version>_<arch>.deb`。Qt 必须动态链接：产物里不带
+Qt 静态库，运行时用系统的 Qt 6。
 
 安装（三个包互相独立）：
 
@@ -510,6 +537,8 @@ cd build && cpack -G DEB
 sudo apt install ./sparkapp-core_*.deb ./sparkapp-tui_*.deb
 # 图形
 sudo apt install ./sparkapp-core_*.deb ./sparkapp-gtk_*.deb
+# Qt 图形
+sudo apt install ./sparkapp-core_*.deb ./sparkapp-qt_*.deb
 # 论坛页面（可选，由插件仓库构建）
 sudo apt install ./sparkapp-extension-forum_*.deb
 ```
@@ -528,6 +557,40 @@ sudo apt install ./sparkapp-extension-forum_*.deb
   这样 TUI 不会带进 GTK、GUI 不会带进 FTXUI；
 - 需要完全手写依赖时可以加 `-DSPARK_TUI_DEB_SHLIBDEPS=OFF`。
 
+## Windows Qt 版
+
+Windows 没有 GTK 栈，图形前端用 Qt 6（官方 MSVC 2022 构建）。CI 在
+`windows-qt-amd64` / `windows-qt-arm64` 里用 `aqtinstall` 安装 Qt 6.9.3，
+vcpkg 用 `*-windows-static-md`（`/MD`），然后：
+
+```powershell
+cmake -S . -B build-qt -A x64 `
+  -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL `
+  -DSPARK_TUI_BUILD_QT=ON -DCMAKE_PREFIX_PATH=C:/Qt/6.9.3/msvc2022_64
+```
+
+**Qt 一律动态链接**（`/DELAYLOAD:Qt6Core.dll` 等），不会把 Qt 静态库链进
+exe，因此用户可以自行替换 `lib/` 下的 Qt DLL，不构成静态链接的衍生作品。
+
+zip 结构：
+
+```
+spark-qt.exe            # 启动器（不导入 Qt），根目录
+lib/sparkqt.dll         # 真正的前端
+lib/Qt6Core|Gui|Widgets.dll、插件
+vcruntime140*.dll / msvcp140*.dll（和 exe 同层）
+qt.conf                 # Plugins = lib/plugins
+LICENSES/LGPL-3.0.txt
+QT-NOTICE.md
+README.md / LICENSE
+```
+
+Qt 的数据导入（`QWidget::staticMetaObject` 等）不能被 `/DELAYLOAD` 延迟，
+所以 exe 只是一层不带 Qt 的启动器：它先
+`SetDllDirectoryW("<exe目录>/lib")`，再 `LoadLibrary` 同目录的
+`lib/sparkqt.dll` 并在同一进程里进入 `main`。`qt.conf` 把插件目录指到
+`lib/plugins`。exe 与 `lib/` 必须保持在同一个解压目录里。
+
 ## 目录结构
 
 ```
@@ -537,6 +600,8 @@ sudo apt install ./sparkapp-extension-forum_*.deb
 │   ├── api/          # Spark ORG API 客户端与模型
 │   ├── forum/        # Flarum JSON:API 客户端、解析与文本渲染
 │   ├── ui/           # FTXUI 界面与线程池
+│   ├── gtk/          # GTK4 / libadwaita 前端
+│   ├── qt/           # Qt 6 前端（Linux 可选，Windows 默认）
 │   ├── config.*      # TOML 配置与令牌存储
 │   ├── topbar.*      # 顶栏条目的合并、顺序与持久化
 │   ├── plugin/       # 可选插件的 C ABI、SDK 与加载器
@@ -556,7 +621,8 @@ sudo apt install ./sparkapp-extension-forum_*.deb
 `spark_core`，不要把 API / 配置 / 服务源逻辑复制到界面层。
 
 GTK / GNOME 前端设计、GUI/TUI 启动检测、libadwaita 主题和打包方式见
-[`dev-docs/GTK.md`](dev-docs/GTK.md)。
+[`dev-docs/GTK.md`](dev-docs/GTK.md)；Qt 前端的目录、构建、Windows `lib/`
+布局与 LGPL 合规见 [`dev-docs/QT.md`](dev-docs/QT.md)。
 
 可选插件（新闻管理、论坛管理等）以 `sparkapp-plugin-*` 独立包安装，论坛页面
 以 `sparkapp-extension-forum` 安装，运行时都由 `spark_core` 的 C ABI 动态

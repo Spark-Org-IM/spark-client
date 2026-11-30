@@ -1,9 +1,4 @@
 #include <QApplication>
-#include <QString>
-
-#ifdef _WIN32
-#include <windows.h>
-#endif
 
 #include <iostream>
 #include <optional>
@@ -15,11 +10,26 @@
 #include "qt/application.h"
 #include "util.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+// On Windows the frontend is built as lib/sparkqt.dll so the launcher at the
+// archive root can point the DLL loader at lib/ before Qt is loaded (native
+// imports are resolved before main(), and Qt cannot be delay-loaded because of
+// its data imports). Everywhere else this file provides plain main().
+#if defined(_WIN32) && defined(SPARK_QT_BUILD_DLL)
+#define SPARK_QT_API __declspec(dllexport)
+#else
+#define SPARK_QT_API
+#endif
+
+namespace spark::qt {
 namespace {
 
 bool ApplyUrl(const std::string& raw, std::optional<std::string>& target,
               std::string& error) {
-  const auto normalized = spark::NormalizeUrl(raw);
+  const auto normalized = NormalizeUrl(raw);
   if (!normalized) {
     error = "无效地址: " + raw;
     return false;
@@ -28,8 +38,7 @@ bool ApplyUrl(const std::string& raw, std::optional<std::string>& target,
   return true;
 }
 
-bool ApplyOptions(const spark::Options& opts, spark::Config& config,
-                  std::string& error) {
+bool ApplyOptions(const Options& opts, Config& config, std::string& error) {
   if (!opts.baseUrl.empty() &&
       !ApplyUrl(opts.baseUrl, config.instance.mainOverride, error)) {
     return false;
@@ -43,7 +52,7 @@ bool ApplyOptions(const spark::Options& opts, spark::Config& config,
     return false;
   }
   if (!opts.syncUrl.empty()) {
-    const auto sync = spark::NormalizeUrl(opts.syncUrl);
+    const auto sync = NormalizeUrl(opts.syncUrl);
     if (!sync) {
       error = "无效同步源地址: " + opts.syncUrl;
       return false;
@@ -56,16 +65,13 @@ bool ApplyOptions(const spark::Options& opts, spark::Config& config,
 }
 
 #ifdef _WIN32
-// The release archive keeps Qt in <exe>/lib instead of next to the exe.
-// The Qt DLLs are delay-loaded (CMake /DELAYLOAD), so pointing the loader at
-// that directory before the first Qt call makes the DLLs and their runtime
-// dependencies resolve from lib/. Qt's own plugins come from qt.conf
-// (Plugins=lib/plugins).
+// When the DLL is loaded directly (for example by a debugger) the launcher has
+// not run yet. Point the loader at <exe>/lib so Qt and its plugins resolve.
 void PointLoaderAtLibDir() {
   wchar_t buffer[MAX_PATH];
   const DWORD length = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
   if (length == 0 || length >= MAX_PATH) return;
-  std::wstring path(buffer, length);
+  const std::wstring path(buffer, length);
   const std::wstring::size_type slash = path.find_last_of(L"\\/");
   if (slash == std::wstring::npos) return;
   const std::wstring dir = path.substr(0, slash + 1) + L"lib";
@@ -77,10 +83,10 @@ void PointLoaderAtLibDir() {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  spark::Options opts = spark::ParseOptions(argc, argv);
+int Run(int argc, char** argv) {
+  Options opts = ParseOptions(argc, argv);
   if (opts.showHelp) {
-    std::cout << spark::Usage();
+    std::cout << Usage();
     return 0;
   }
   if (opts.showVersion) {
@@ -89,8 +95,8 @@ int main(int argc, char** argv) {
   }
 
   const std::string config_path =
-      opts.configPath.empty() ? spark::DefaultConfigPath() : opts.configPath;
-  spark::Config config = spark::Config::Load(config_path);
+      opts.configPath.empty() ? DefaultConfigPath() : opts.configPath;
+  Config config = Config::Load(config_path);
   std::string error;
   if (!ApplyOptions(opts, config, error)) {
     std::cerr << error << "\n";
@@ -107,7 +113,17 @@ int main(int argc, char** argv) {
   app.setApplicationDisplayName("Spark ORG");
   app.setDesktopFileName("spark-qt");
 
-  spark::qt::Application application(std::move(config));
+  Application application(std::move(config));
   application.Activate();
   return app.exec();
 }
+
+}  // namespace spark::qt
+
+extern "C" SPARK_QT_API int SparkQtMain(int argc, char** argv) {
+  return spark::qt::Run(argc, argv);
+}
+
+#ifdef SPARK_QT_STANDALONE
+int main(int argc, char** argv) { return spark::qt::Run(argc, argv); }
+#endif

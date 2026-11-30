@@ -264,12 +264,15 @@ jobs:
             triplet: x64-windows-static-md
             qt_dir: msvc2022_64
             qt_arch: win64_msvc2022_64
+            host_qt: ""
           - runner: windows-11-arm
             arch: arm64
             generator_arch: arm64
             triplet: arm64-windows-static-md
             qt_dir: msvc2022_arm64
             qt_arch: win64_msvc2022_arm64_cross_compiled
+            # The ARM64 package is cross-compiled and needs x64 host tools.
+            host_qt: msvc2022_64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -284,6 +287,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m aqt install-qt windows desktop 6.9.3 ${{ matrix.qt_arch }} -O C:\Qt --archives qtbase 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'job.log') -Append
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ('${{ matrix.host_qt }}' -ne '') {
+            python -m aqt install-qt windows desktop 6.9.3 win64_msvc2022_64 -O C:\Qt --archives qtbase 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'job.log') -Append
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Cache vcpkg packages
         uses: actions/cache@v6
@@ -312,6 +319,9 @@ jobs:
             '-DCMAKE_PREFIX_PATH=C:/Qt/6.9.3/${{ matrix.qt_dir }}',
             '-DCMAKE_BUILD_TYPE=Release'
           )
+          if ('${{ matrix.host_qt }}' -ne '') {
+            $args += "-DQT_HOST_PATH=C:/Qt/6.9.3/${{ matrix.host_qt }}"
+          }
           cmake @args 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'job.log') -Append
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -331,12 +341,18 @@ jobs:
           $stage = "dist/$name"
           New-Item -ItemType Directory -Force -Path "$stage/lib/plugins/platforms" | Out-Null
           Copy-Item build-qt/Release/spark-qt.exe $stage
+          Copy-Item build-qt/Release/sparkqt.dll "$stage/lib"
           $qt = "C:/Qt/6.9.3/${{ matrix.qt_dir }}"
           & "$qt/bin/windeployqt.exe" --release --no-translations `
             --no-system-d3d-compiler --no-opengl-sw --compiler-runtime `
             --dir "$stage/lib" --plugindir "$stage/lib/plugins" `
-            build-qt/Release/spark-qt.exe
+            "$stage/lib/sparkqt.dll"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The C runtime is imported normally, so it has to be next to the
+          # exe: the loader resolves vcruntime140/msvcp140 before main() runs.
+          Get-ChildItem "$stage/lib" -Filter '*.dll' |
+            Where-Object { $_.Name -match '^(vcruntime|msvcp|concrt|ucrtbase)' } |
+            ForEach-Object { Move-Item $_.FullName $stage -Force }
           # The offscreen plugin is used by the CI smoke test only.
           $offscreen = "$qt/plugins/platforms/qoffscreen.dll"
           if (Test-Path $offscreen) {
@@ -365,7 +381,7 @@ jobs:
           $version = (Get-Content VERSION -TotalCount 1).Trim()
           $stage = "dist/spark-qt_${version}_windows-${{ matrix.arch }}"
           $env:QT_QPA_PLATFORM = 'offscreen'
-          $process = Start-Process -FilePath "$stage/spark-qt.exe" -ArgumentList '-platform','offscreen' -PassThru
+          $process = Start-Process -FilePath "$stage/spark-qt.exe" -PassThru
           Start-Sleep -Seconds 8
           if ($process.HasExited) {
             throw "spark-qt exited immediately (code $($process.ExitCode))"
@@ -459,7 +475,7 @@ jobs:
       - name: Detect Qt frontend
         id: detect
         run: |
-          if [ -f src/qt/main.cpp ] && [ -f src/qt/application.cpp ]; then
+          if [ -f src/qt/entry.cpp ] && [ -f src/qt/application.cpp ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"

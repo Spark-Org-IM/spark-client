@@ -275,40 +275,57 @@ if(SPARK_TUI_BUILD_QT)
 
   find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
 
-  add_executable(spark-qt
-    src/qt/main.cpp
+  set(SPARK_QT_APP_SOURCES
+    src/qt/entry.cpp
     src/qt/application.cpp
     src/qt/extension_page.cpp
     src/qt/me_page.cpp
     src/qt/widgets.cpp
   )
-  target_link_libraries(spark-qt PRIVATE spark_core Qt6::Widgets)
-  target_compile_definitions(spark-qt PRIVATE
-    SPARK_TUI_VERSION="${PROJECT_VERSION}")
-  target_compile_options(spark-qt PRIVATE ${SPARK_TUI_WARNING_FLAGS})
 
-  # Standalone Linux tarballs ship libsparkapp-core.so next to the binaries.
-  if(UNIX AND NOT APPLE)
+  # Qt cannot be delay-loaded (linker LNK1194: its data imports such as
+  # QWidget::staticMetaObject cannot be delayed), so the Windows executable is
+  # a launcher without any Qt import. The real frontend is lib/sparkqt.dll; the
+  # launcher points the DLL loader at <exe>/lib before loading it. This keeps
+  # the archive layout (exe at the root, Qt and the plugins in lib/) while
+  # still linking Qt dynamically.
+  if(WIN32)
+    add_library(spark-qt-app SHARED ${SPARK_QT_APP_SOURCES})
+    set_target_properties(spark-qt-app PROPERTIES
+      OUTPUT_NAME sparkqt
+      PREFIX "")
+    target_link_libraries(spark-qt-app PRIVATE spark_core Qt6::Widgets)
+    target_compile_definitions(spark-qt-app PRIVATE
+      SPARK_TUI_VERSION="${PROJECT_VERSION}"
+      SPARK_QT_BUILD_DLL)
+    target_compile_options(spark-qt-app PRIVATE ${SPARK_TUI_WARNING_FLAGS})
+
+    add_executable(spark-qt src/qt/launcher_win.cpp)
+    target_link_libraries(spark-qt PRIVATE user32)
+    target_compile_options(spark-qt PRIVATE ${SPARK_TUI_WARNING_FLAGS})
+  else()
+    add_executable(spark-qt ${SPARK_QT_APP_SOURCES})
+    target_link_libraries(spark-qt PRIVATE spark_core Qt6::Widgets)
+    target_compile_definitions(spark-qt PRIVATE
+      SPARK_TUI_VERSION="${PROJECT_VERSION}"
+      SPARK_QT_STANDALONE)
+    target_compile_options(spark-qt PRIVATE ${SPARK_TUI_WARNING_FLAGS})
+
+    # Standalone Linux tarballs ship libsparkapp-core.so next to the binaries.
     set_target_properties(spark-qt PROPERTIES
       BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
   endif()
 
-  if(WIN32)
-    # The release archive keeps Qt in lib/. Delay-load the Qt DLLs so main()
-    # can point the loader at <exe>/lib before the first Qt call; Qt then reads
-    # qt.conf (Plugins=lib/plugins) for its platform plugins.
-    target_link_options(spark-qt PRIVATE
-      /DELAYLOAD:Qt6Core.dll
-      /DELAYLOAD:Qt6Gui.dll
-      /DELAYLOAD:Qt6Widgets.dll
-      delayimp.lib)
-  endif()
-
   install(TARGETS spark-qt
           RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT qt)
-  install(FILES packaging/spark-qt.desktop
-          DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
-          COMPONENT qt)
+  if(WIN32)
+    install(TARGETS spark-qt-app
+            RUNTIME DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT qt)
+  else()
+    install(FILES packaging/spark-qt.desktop
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
+            COMPONENT qt)
+  endif()
 endif()
 
 # ---------------------------------------------------------------------------

@@ -6,6 +6,7 @@
 #include <QDialog>
 #include <QEvent>
 #include <QDialogButtonBox>
+#include <QFont>
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -402,7 +403,8 @@ void Application::RebuildSidebar() {
   for (const TopBarItem& item : topbar_) {
     if (!item.visible || !item.collapsed) continue;
     if (!has_collapsed) {
-      auto* header = new QListWidgetItem(Q(T("已折叠", "Collapsed", lang)));
+      auto* header =
+          new QListWidgetItem(Q(Tr("已折叠", "Collapsed", lang)));
       header->setFlags(Qt::NoItemFlags);
       QFont header_font = header->font();
       header_font.setPointSizeF(header_font.pointSizeF() * 0.9);
@@ -1074,7 +1076,11 @@ void Application::ShowTopBarSettings() {
   // The dialog owns the rows but the model lives in topbar_, so every control
   // edits topbar_ in place and then asks for a re-render.
   auto refill = std::make_shared<std::function<void()>>();
-  *refill = [this, rows, refill, ctx]() {
+  // The lambda does not capture refill itself (that would keep the
+  // shared_ptr alive forever); the move buttons below hold the shared_ptr,
+  // which is what keeps this function object alive for the dialog's liftime.
+  std::function<void()>* refill_fn = refill.get();
+  *refill = [this, rows, refill_fn, ctx]() {
     ClearLayout(rows);
     for (int i = 0; i < static_cast<int>(topbar_.size()); ++i) {
       const TopBarItem& entry = topbar_[static_cast<std::size_t>(i)];
@@ -1125,7 +1131,7 @@ void Application::ShowTopBarSettings() {
                   topbar_[static_cast<std::size_t>(target)]);
         SaveTopBarPrefs();
         RebuildSidebar();
-        (*refill)();
+        (*refill_fn)();
       };
       auto* up = new QPushButton("↑");
       up->setEnabled(i > 0);

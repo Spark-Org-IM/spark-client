@@ -1,12 +1,21 @@
 #include "qt/me_page.h"
 
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFont>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QUrl>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <chrono>
+#include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -104,12 +113,16 @@ void MePage::Load() {
   if (ctx_.config == nullptr || ctx_.config->token.Empty()) {
     loading_ = false;
     loaded_ = true;
-    ShowStatus(T(ctx_, "未登录", "Not signed in"),
-               T(ctx_,
-                  "请先在终端运行 spark-tui 并登录；Qt 登录界面将在后续版本"
-                  "接入。",
-                  "Sign in with spark-tui in a terminal first; the Qt sign-in "
-                  "flow is coming in a later version."));
+    auto* sign_in = new QPushButton(Q(T(ctx_, "登录", "Sign in")));
+    sign_in->setMaximumWidth(160);
+    connect(sign_in, &QPushButton::clicked, this,
+            [this] { ShowLoginDialog(); });
+    ShowStatus(
+        T(ctx_, "未登录", "Not signed in"),
+        T(ctx_,
+          "登录会在浏览器里确认，然后回到这个窗口。",
+          "Sign-in is confirmed in your browser and then returns here."),
+        sign_in);
     return;
   }
 
@@ -129,9 +142,14 @@ void MePage::Load() {
             ctx_.config->token = {};
             ctx_.config->Save();
           }
+          auto* sign_in = new QPushButton(Q(T(ctx_, "重新登录", "Sign in")));
+          sign_in->setMaximumWidth(160);
+          connect(sign_in, &QPushButton::clicked, this,
+                  [this] { ShowLoginDialog(); });
           ShowStatus(T(ctx_, "登录已过期", "Session expired"),
-                     T(ctx_, "请重新运行 spark-tui 登录。",
-                        "Sign in again with spark-tui."));
+                     T(ctx_, "令牌已失效，请重新登录。",
+                        "The stored token is no longer valid; sign in again."),
+                     sign_in);
           return;
         }
         ShowError(result.error.ToString());
@@ -206,6 +224,13 @@ void MePage::Load() {
         layout->addWidget(forum);
       }
 
+      auto* actions = new QHBoxLayout;
+      auto* sign_out = new QPushButton(Q(T(ctx_, "退出登录", "Sign out")));
+      connect(sign_out, &QPushButton::clicked, this, [this] { SignOut(); });
+      actions->addWidget(sign_out);
+      actions->addStretch(1);
+      layout->addLayout(actions);
+
       layout->addStretch(1);
 
       QWidget* old = root_->widget(1);
@@ -232,6 +257,206 @@ void MePage::ShowStatus(const std::string& title,
   if (action != nullptr) status_actions_->addWidget(action);
   status_actions_->addStretch(1);
   root_->setCurrentWidget(status_);
+}
+
+void MePage::ShowLoginDialog() {
+  // One dialog at a time: a second click would otherwise leave the first
+  // dialog's poll loop orphaned and clobber login_dialog_.
+  if (login_dialog_ != nullptr) {
+    login_dialog_->raise();
+    login_dialog_->activateWindow();
+    return;
+  }
+  const int generation = ++login_generation_;
+
+  auto* dialog = new QDialog(root_ != nullptr ? root_->window() : nullptr);
+  dialog->setWindowTitle(Q(T(ctx_, "登录", "Sign in")));
+  dialog->setMinimumWidth(460);
+
+  auto* layout = new QVBoxLayout(dialog);
+  layout->setContentsMargins(24, 20, 24, 20);
+  layout->setSpacing(12);
+
+  auto* title = MakeHeading(Q(T(ctx_, "在浏览器中确认登录", "Confirm in your browser")));
+  title->setWordWrap(true);
+  layout->addWidget(title);
+
+  auto* code = MakeLabel(Q(""), true, true);
+  QFont code_font = code->font();
+  code_font.setPointSizeF(code_font.pointSizeF() + 8.0);
+  code_font.setBold(true);
+  code->setFont(code_font);
+  layout->addWidget(code);
+
+  auto* link = new QLabel;
+  link->setTextFormat(Qt::RichText);
+  link->setOpenExternalLinks(true);
+  link->setWordWrap(true);
+  layout->addWidget(link);
+
+  auto* status = MakeDimLabel(Q(T(ctx_, "正在申请设备码…", "Requesting a device code…")), true);
+  layout->addWidget(status);
+
+  auto* open = new QPushButton(Q(T(ctx_, "在浏览器打开", "Open in browser")));
+  open->setEnabled(false);
+  layout->addWidget(open);
+
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+  buttons->button(QDialogButtonBox::Close)->setText(Q(T(ctx_, "关闭", "Close")));
+  layout->addWidget(buttons);
+  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+  // Closing the dialog cancels the poll loop.
+  login_dialog_ = dialog;
+  connect(dialog, &QDialog::finished, this, [this](int) {
+    ++login_generation_;
+    login_dialog_ = nullptr;
+  });
+
+  auto code_ptr = std::make_shared<DeviceCode>();
+  connect(open, &QPushButton::clicked, this, [code_ptr] {
+    const std::string target = code_ptr->verificationUriComplete.empty()
+                                   ? code_ptr->verificationUri
+                                   : code_ptr->verificationUriComplete;
+    if (!target.empty()) QDesktopServices::openUrl(QUrl(Q(target)));
+  });
+  if (ctx_.worker == nullptr || ctx_.api == nullptr) {
+    status->setText(Q(T(ctx_, "后台工作线程不可用。",
+                         "The background worker is not available.")));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->open();
+    return;
+  }
+
+  ctx_.worker->Submit([this, generation, code_ptr, code, link, status, open] {
+    auto result = ctx_.api->StartDeviceCode();
+    PostToMainThread([this, generation, result, code_ptr, code, link, status,
+                      open] {
+      if (generation != login_generation_) return;
+      if (!result.ok) {
+        status->setText(Q(T(ctx_, "申请失败: ", "Request failed: ") +
+                          result.error.ToString()));
+        return;
+      }
+      *code_ptr = result.value;
+      const std::string user_code = code_ptr->userCode;
+      code->setText(Q(user_code));
+      std::string url = code_ptr->verificationUriComplete.empty()
+                            ? code_ptr->verificationUri
+                            : code_ptr->verificationUriComplete;
+      if (url.empty()) url = code_ptr->verificationUri;
+      link->setText(Q("<a href=\"" + url + "\">" + url + "</a>"));
+      status->setText(Q(T(ctx_, "等待浏览器确认…", "Waiting for approval…")));
+      open->setEnabled(!url.empty());
+      PollLogin(*code_ptr, generation);
+    });
+  });
+
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->open();
+}
+
+void MePage::PollLogin(const DeviceCode& code, int generation) {
+  if (ctx_.worker == nullptr || ctx_.api == nullptr) return;
+  ctx_.worker->Submit([this, code, generation] {
+    using namespace std::chrono;
+    const auto deadline = steady_clock::now() + seconds(code.expiresIn);
+    int interval = std::max(1, code.interval);
+
+    while (!ctx_.worker->Stopping() && generation == login_generation_ &&
+           steady_clock::now() < deadline) {
+      for (int i = 0; i < interval * 4; ++i) {
+        if (ctx_.worker->Stopping() || generation != login_generation_) return;
+        std::this_thread::sleep_for(milliseconds(250));
+      }
+      auto result = ctx_.api->PollDeviceToken(code.deviceCode);
+      if (generation != login_generation_) return;
+      if (result.ok) {
+        const DeviceToken token = result.value;
+        PostToMainThread([this, generation, token] {
+          if (generation != login_generation_) return;
+          SaveToken(token);
+        });
+        return;
+      }
+      if (result.error.code == "authorization_pending") continue;
+      if (result.error.code == "slow_down") {
+        interval += 5;
+        continue;
+      }
+      const std::string message = result.error.ToString();
+      PostToMainThread([this, generation, message] {
+        if (generation != login_generation_) return;
+        ++login_generation_;
+        if (login_dialog_ != nullptr) {
+          QDialog* dialog = login_dialog_;
+          login_dialog_ = nullptr;
+          dialog->accept();
+        }
+        ShowStatus(T(ctx_, "登录失败", "Sign-in failed"), message, nullptr);
+      });
+      return;
+    }
+
+    PostToMainThread([this, generation] {
+      if (generation != login_generation_) return;
+      ++login_generation_;
+      if (login_dialog_ != nullptr) {
+        QDialog* dialog = login_dialog_;
+        login_dialog_ = nullptr;
+        dialog->accept();
+      }
+      ShowStatus(T(ctx_, "设备码已过期", "The device code expired"),
+                 T(ctx_, "请重新点击“登录”。", "Choose Sign in again."),
+                 nullptr);
+    });
+  });
+}
+
+void MePage::SaveToken(const DeviceToken& token) {
+  if (ctx_.api != nullptr) ctx_.api->SetToken(token.plaintext);
+  if (ctx_.config != nullptr) {
+    ctx_.config->token.plaintext = token.plaintext;
+    if (token.token.is_object()) {
+      const nlohmann::json& object = token.token;
+      if (object.contains("id")) {
+        ctx_.config->token.id = object.at("id").is_string()
+                                    ? object.at("id").get<std::string>()
+                                    : object.at("id").dump();
+      }
+      if (object.contains("label") && object.at("label").is_string()) {
+        ctx_.config->token.label = object.at("label").get<std::string>();
+      }
+      ctx_.config->token.scopes.clear();
+      if (object.contains("scopes") && object.at("scopes").is_array()) {
+        for (const auto& scope : object.at("scopes")) {
+          if (scope.is_string()) {
+            ctx_.config->token.scopes.push_back(scope.get<std::string>());
+          }
+        }
+      }
+    }
+    ctx_.config->Save();
+  }
+  ++login_generation_;
+  if (login_dialog_ != nullptr) {
+    QDialog* dialog = login_dialog_;
+    login_dialog_ = nullptr;
+    dialog->accept();
+  }
+  loaded_ = false;
+  if (ctx_.refresh) ctx_.refresh("me");
+  Load();
+  if (ctx_.toast) ctx_.toast(T(ctx_, "登录成功", "Signed in"));
+}
+
+void MePage::SignOut() {
+  if (ctx_.api != nullptr) ctx_.api->SetToken("");
+  if (ctx_.config != nullptr) {
+    ctx_.config->token = {};
+    ctx_.config->Save();
+  }
+  loaded_ = false;
+  Load();
 }
 
 void MePage::ShowError(const std::string& message) {

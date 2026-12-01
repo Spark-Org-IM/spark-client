@@ -1,19 +1,23 @@
 #pragma once
 
+#include <QDialog>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QWidget>
 
+#include <atomic>
 #include <string>
 
+#include "api/models.h"
 #include "qt/page.h"
 
 namespace spark::qt {
 
 // Account page: shows /api/v2/me.json for the stored token and the linked
-// forum account. Signing in is still done through the TUI for now.
+// forum account. When no token is stored it can run the RFC 8628 device
+// authorisation flow itself, so the Windows build does not need the TUI.
 class MePage : public Page {
  public:
   explicit MePage(PageContext ctx);
@@ -31,6 +35,10 @@ class MePage : public Page {
   void ShowStatus(const std::string& title, const std::string& description,
                   QWidget* action = nullptr);
   void ShowError(const std::string& message);
+  void ShowLoginDialog();
+  void PollLogin(const DeviceCode& code, int generation);
+  void SaveToken(const DeviceToken& token);
+  void SignOut();
 
   PageContext ctx_;
   QStackedWidget* root_ = nullptr;
@@ -39,7 +47,11 @@ class MePage : public Page {
   QLabel* status_body_ = nullptr;
   QHBoxLayout* status_actions_ = nullptr;
   QScrollArea* content_ = nullptr;
-  int generation_ = 0;
+  // Read from Worker threads as a cancellation token, so both counters are
+  // atomic.
+  std::atomic<int> generation_{0};
+  std::atomic<int> login_generation_{0};
+  QDialog* login_dialog_ = nullptr;
   bool loading_ = false;
   bool loaded_ = false;
 };

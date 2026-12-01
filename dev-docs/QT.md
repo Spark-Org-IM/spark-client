@@ -76,7 +76,15 @@ docs 里的 config.example.toml
 ```
 
 ARM64 使用 `win64_msvc2022_arm64_cross_compiled`（安装目录仍是
-`C:/Qt/6.9.3/msvc2022_arm64`）。
+`C:/Qt/6.9.3/msvc2022_arm64`）。这个包只含目标库、不含 `windeployqt`
+等宿主工具，所以 CI 的做法是：
+
+1. 用 x64 的 `windeployqt` 跑一遍，让它算出**需要哪些文件**；
+2. 按同样的相对路径用目标安装里的文件覆盖（Qt 的 DLL 在 `bin/`，插件在
+   `plugins/`），避免拿到 x64 的 DLL；
+3. 逐个读 PE 头校验 machine（`0x8664` / `0xAA64`），任何不匹配直接失败；
+4. C 运行库不交给 `windeployqt`，而是从 Visual Studio redist 里挑相同架构的
+   `vcruntime140/msvcp140` 拷到 exe 同层。
 
 为什么不是 `/DELAYLOAD`：MSVC 无法延迟加载 Qt 的数据导入
 （`LNK1194: cannot delay-load 'Qt6Widgets.dll' due to import of data symbol
@@ -93,9 +101,9 @@ ARM64 使用 `win64_msvc2022_arm64_cross_compiled`（安装目录仍是
 `windeployqt` 以 `sparkqt.dll` 为输入运行。
 
 C 运行库（`vcruntime140*.dll`、`msvcp140*.dll`）由 exe 和 `sparkqt.dll` 在
-启动时导入，必须和 `spark-qt.exe` 同层；CI 在 `windeployqt` 之后把它们从
-`lib/` 移回根目录。`lib/` 必须和 exe 保持在同一目录，用户可以替换其中的
-Qt DLL（保留 `sparkqt.dll`，见 `QT-NOTICE.md`）。
+启动时导入，必须和 `spark-qt.exe` 同层，CI 直接把它们拷到根目录而不是
+`lib/`。`lib/` 必须和 exe 保持在同一目录，用户可以替换其中的 Qt DLL
+（保留 `sparkqt.dll`，见 `QT-NOTICE.md`）。
 
 ## 4. 打包
 

@@ -381,14 +381,36 @@ std::string Application::FirstVisiblePage() const {
 void Application::RebuildSidebar() {
   if (sidebar_ == nullptr) return;
   sidebar_->clear();
-  for (const TopBarItem& item : topbar_) {
-    if (!item.visible) continue;
+
+  const std::string lang = UiLanguage(config_);
+  const auto add_row = [this](const TopBarItem& item) {
     QString label = Q(item.title);
     if (item.kind == TopBarItem::Kind::PluginAction) {
       if (!item.subtitle.empty()) label += "  ·  " + Q(item.subtitle);
     }
     auto* row = new QListWidgetItem(label, sidebar_);
     row->setData(Qt::UserRole, Q(item.id));
+  };
+
+  // Expanded entries first, then the collapsed ones under a dim, disabled
+  // header, like the GTK "collapsed" group.
+  for (const TopBarItem& item : topbar_) {
+    if (!item.visible || item.collapsed) continue;
+    add_row(item);
+  }
+  bool has_collapsed = false;
+  for (const TopBarItem& item : topbar_) {
+    if (!item.visible || !item.collapsed) continue;
+    if (!has_collapsed) {
+      auto* header = new QListWidgetItem(Q(T("已折叠", "Collapsed", lang)));
+      header->setFlags(Qt::NoItemFlags);
+      QFont header_font = header->font();
+      header_font.setPointSizeF(header_font.pointSizeF() * 0.9);
+      header->setFont(header_font);
+      sidebar_->addItem(header);
+      has_collapsed = true;
+    }
+    add_row(item);
   }
   if (!PageIsVisible(current_page_)) {
     ShowPage(FirstVisiblePage());

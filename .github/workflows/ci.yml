@@ -434,18 +434,40 @@ jobs:
 
       - name: Smoke test packaged Qt frontend
         shell: pwsh
-        continue-on-error: true
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content VERSION -TotalCount 1).Trim()
           $stage = "dist/spark-qt_${version}_windows-${{ matrix.arch }}"
-          # The launcher is a GUI binary, so wait explicitly. --selftest builds
-          # the window and quits: a missing Qt DLL, platform plugin or crash
-          # all produce a non-zero exit code.
+          Write-Host "platform plugins:"
+          Get-ChildItem "$stage/lib/plugins/platforms" |
+            Select-Object -ExpandProperty Name
+          Write-Host "exe directory:"
+          Get-ChildItem $stage -Filter '*.dll' | Select-Object -ExpandProperty Name
+
+          $env:QT_DEBUG_PLUGINS = '1'
+
+          # Probe 1: the launcher loads lib/sparkqt.dll (and therefore every Qt
+          # DLL it imports) and exits before QApplication is created.
+          $probe = Start-Process -FilePath "$stage/spark-qt.exe" `
+            -ArgumentList '--version' -PassThru -Wait
+          if ($probe.ExitCode -ne 0) {
+            throw "spark-qt --version failed (code $($probe.ExitCode))"
+          }
+
+          # Probe 2: --selftest builds the window and quits, which also needs
+          # the platform plugin. The launcher is a GUI binary, so wait
+          # explicitly; stderr is captured for the debug output.
           $env:QT_QPA_PLATFORM = 'offscreen'
+          $log = "$env:RUNNER_TEMP/spark-qt-smoke.txt"
           $process = Start-Process -FilePath "$stage/spark-qt.exe" `
-            -ArgumentList '--selftest' -PassThru -Wait
+            -ArgumentList '--selftest' -PassThru -Wait `
+            -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+          Get-Content $log, "$log.err" -ErrorAction SilentlyContinue
           if ($process.ExitCode -ne 0) {
+            Write-Host "--- Application Error events"
+            Get-WinEvent -FilterHashtable @{LogName = 'Application'; Id = 1000} `
+              -MaxEvents 3 -ErrorAction SilentlyContinue |
+              Select-Object -ExpandProperty Message
             throw "spark-qt --selftest failed (code $($process.ExitCode))"
           }
 

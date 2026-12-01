@@ -1,3 +1,31 @@
+spark-client (0.6.4) trixie; urgency=medium
+
+  * New Qt 6 frontend: sparkapp-qt ships /usr/bin/spark-qt and spark-qt.desktop,
+    built against the distro Qt 6 (libqt6widgets6 or its t64 variant). It
+    depends only on sparkapp-core, never on GTK or FTXUI.
+  * Qt: settings mirror the GTK frontend, including "Edit top bar entries"
+    (visibility, collapsing and order), recent plugin notifications and the
+    global extension shortcut bindings.
+  * Qt: the account page runs the RFC 8628 device authorisation flow itself
+    (browser confirmation, background polling) and can sign out, so the
+    Windows build no longer needs spark-tui to sign in.
+  * Qt: disabled extensions are listed with their state in the settings, and
+    the ones that need it keep their settings and forum sign-in buttons.
+  * Windows: publish spark-qt_<version>_windows-amd64.zip and
+    spark-qt_<version>_windows-arm64.zip. The executable stays on the top
+    level, Qt DLLs and plugins live in lib/, and the Qt 6 runtime is
+    dynamically linked under LGPLv3 with the replaceable-library notice.
+  * Windows: the spark-qt.exe launcher loads lib/sparkqt.dll in the same
+    process, so Qt is never delay-loaded.
+  * CI: new deb-check job builds and inspects all four packages (core, tui,
+    gtk, qt) on every branch push, so packaging breakage no longer waits for
+    a release tag.
+  * Rename the flat Debian repository bundle to
+    spark-client_<version>_apt-repo.tar.gz: it only contains the Debian and
+    source packages for reprepro, not the Windows builds.
+
+ -- Jianyin Li <jianyin@sparkorg.dpdns.org>  Tue, 01 Dec 2026 14:30:00 +0800
+
 spark-client (0.6.3) trixie; urgency=medium
 
   * TUI: Tab / Shift-Tab now switch the top bar page directly, including

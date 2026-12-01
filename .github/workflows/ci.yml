@@ -801,7 +801,7 @@ jobs:
           set -eu
           version="${GITHUB_REF_NAME#v}"
 
-          # Per-architecture Debian packages: core + tui + gui only.
+          # Per-architecture Debian packages: core, tui, gtk and qt.
           for arch in amd64 arm64; do
             folder="spark-client-${version}-linux-${arch}"
             mkdir -p "dist/${folder}"

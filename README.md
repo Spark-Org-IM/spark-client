@@ -368,7 +368,7 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
 
    - `spark-client_<version>_linux-amd64.tar.gz` /
      `spark-client_<version>_linux-arm64.tar.gz`：只包含该架构的 core / tui /
-     gui 三个 `.deb`，以及内部 `SHA256SUMS`；
+     gtk / qt 四个 `.deb`，以及内部 `SHA256SUMS`；
    - `spark-client_<version>_apt-repo.tar.gz`：两个架构的 `.deb`、源码包
      `.dsc` / `.tar.xz` / `.changes` / `.buildinfo`，以及 README、LICENSE、
      `SHA256SUMS`，所有文件平铺在 tar 根目录，可直接 `reprepro include`

@@ -364,7 +364,7 @@ jobs:
           # file with the target build's copy (Qt keeps DLLs in bin/).
           $deploy = "$qt/bin/windeployqt.exe"
           $deployArgs = @('--release', '--no-translations',
-            '--no-system-d3d-compiler', '--no-opengl-sw',
+            '--no-system-d3d-compiler', '--no-opengl-sw', '--compiler-runtime',
             '--dir', $libRoot, '--plugindir', "$libRoot/plugins")
           if (-not (Test-Path $deploy)) {
             Write-Host "no windeployqt in $qt/bin; using the x64 one for the file list"
@@ -394,18 +394,23 @@ jobs:
           }
 
           # The C runtime is imported normally, so it has to be next to the exe:
-          # the loader resolves vcruntime140/msvcp140 before main() runs. Take
-          # the target architecture copies from the Visual Studio redist.
+          # the loader resolves vcruntime140/msvcp140 before main() runs. It must
+          # be at least as new as the compiler's own redist (an older 14.29
+          # runtime next to a 14.4x build crashes at exit), so take the newest
+          # matching-architecture copy from the Visual Studio redist.
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           if (Test-Path $vswhere) {
             $vs = & $vswhere -latest -products * -property installationPath
             $crt = Get-ChildItem "$vs/VC/Redist/MSVC" -Recurse -Filter 'vcruntime140.dll' `
               -ErrorAction SilentlyContinue |
               Where-Object { (Get-PeMachine $_.FullName) -eq $want } |
+              Sort-Object { [version]($_.Directory.Parent.Parent.Name) } -Descending |
               Select-Object -First 1
             if ($crt) {
               Write-Host "C runtime from $($crt.Directory.FullName)"
-              Copy-Item "$($crt.Directory.FullName)/*.dll" $stage -Force
+              Get-ChildItem "$($crt.Directory.FullName)/*.dll" |
+                Where-Object { (Get-PeMachine $_.FullName) -eq $want } |
+                ForEach-Object { Copy-Item $_.FullName $stage -Force }
             } else {
               Write-Host "no matching C runtime in the Visual Studio redist"
             }

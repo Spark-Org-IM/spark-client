@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "config.h"
 #include "options.h"
@@ -86,13 +87,22 @@ void PointLoaderAtLibDir() {
 
 int Run(int argc, char** argv) {
   // Hidden CI check: build the window, then quit. It proves the launcher, the
-  // frontend DLL, the Qt platform plugin and the window code all work.
+  // frontend DLL, the Qt platform plugin and the window code all work. The
+  // flag is stripped before ParseOptions(), which rejects unknown arguments.
   bool selftest = false;
-  for (int i = 1; i < argc; ++i) {
-    if (std::string(argv[i]) == "--selftest") selftest = true;
+  std::vector<char*> args;
+  args.reserve(static_cast<std::size_t>(argc) + 1);
+  for (int i = 0; i < argc; ++i) {
+    if (std::string(argv[i]) == "--selftest") {
+      selftest = true;
+      continue;
+    }
+    args.push_back(argv[i]);
   }
+  args.push_back(nullptr);
+  const int filtered_argc = static_cast<int>(args.size()) - 1;
 
-  Options opts = ParseOptions(argc, argv);
+  Options opts = ParseOptions(filtered_argc, args.data());
   if (opts.showHelp) {
     std::cout << Usage();
     return 0;
@@ -115,7 +125,7 @@ int Run(int argc, char** argv) {
   PointLoaderAtLibDir();
 #endif
 
-  QApplication app(argc, argv);
+  QApplication app(filtered_argc, args.data());
   app.setApplicationName("Spark ORG");
   app.setApplicationVersion(SPARK_TUI_VERSION);
   app.setApplicationDisplayName("Spark ORG");

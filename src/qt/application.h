@@ -5,6 +5,8 @@
 #include <QObject>
 #include <QStackedWidget>
 
+class QVBoxLayout;
+
 #include <atomic>
 #include <memory>
 #include <string>
@@ -45,6 +47,7 @@ class Application : public QObject {
   void ShowExtensionSettings(const std::string& pluginId);
   void ShowExtensionLogin(const std::string& pluginId);
   void ShowTopBarSettings();
+  void FillTopBarRows(QVBoxLayout* rows);
   void SaveTopBarPrefs();
   void RunGlobalShortcut(const std::string& shortcutId);
 

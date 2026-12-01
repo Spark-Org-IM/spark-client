@@ -25,7 +25,6 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -1073,82 +1072,7 @@ void Application::ShowTopBarSettings() {
   body_layout->addLayout(rows);
   body_layout->addStretch(1);
 
-  // The dialog owns the rows but the model lives in topbar_, so every control
-  // edits topbar_ in place and then asks for a re-render.
-  auto refill = std::make_shared<std::function<void()>>();
-  // The lambda does not capture refill itself (that would keep the
-  // shared_ptr alive forever); the move buttons below hold the shared_ptr,
-  // which is what keeps this function object alive for the dialog's liftime.
-  std::function<void()>* refill_fn = refill.get();
-  *refill = [this, rows, refill_fn, ctx]() {
-    ClearLayout(rows);
-    for (int i = 0; i < static_cast<int>(topbar_.size()); ++i) {
-      const TopBarItem& entry = topbar_[static_cast<std::size_t>(i)];
-      auto* row = new QWidget;
-      auto* row_layout = new QVBoxLayout(row);
-      row_layout->setContentsMargins(0, 0, 0, 0);
-      row_layout->setSpacing(6);
-
-      auto* head = new QHBoxLayout;
-      head->addWidget(MakeLabel(Q(entry.title), false, true));
-      std::string kind = T(ctx, "页面", "Page");
-      if (entry.kind == TopBarItem::Kind::PluginAction) {
-        kind = T(ctx, "插件", "Plugin");
-        if (!entry.subtitle.empty()) kind += " · " + entry.subtitle;
-      }
-      head->addWidget(MakeDimLabel(Q(kind), false));
-      head->addStretch(1);
-      row_layout->addLayout(head);
-
-      auto* controls = new QHBoxLayout;
-      auto* shown = new QCheckBox(Q(T(ctx, "显示", "Shown")));
-      shown->setChecked(entry.visible);
-      connect(shown, &QCheckBox::toggled, this, [this, i](bool checked) {
-        if (i >= static_cast<int>(topbar_.size())) return;
-        topbar_[static_cast<std::size_t>(i)].visible = checked;
-        SaveTopBarPrefs();
-        RebuildSidebar();
-      });
-      auto* collapsed = new QCheckBox(Q(T(ctx, "折叠", "Collapsed")));
-      collapsed->setChecked(entry.collapsed);
-      connect(collapsed, &QCheckBox::toggled, this, [this, i](bool checked) {
-        if (i >= static_cast<int>(topbar_.size())) return;
-        topbar_[static_cast<std::size_t>(i)].collapsed = checked;
-        SaveTopBarPrefs();
-        RebuildSidebar();
-      });
-      controls->addWidget(shown);
-      controls->addWidget(collapsed);
-      controls->addStretch(1);
-
-      const auto move = [this, refill](int index, int delta) {
-        const int target = index + delta;
-        if (index < 0 || index >= static_cast<int>(topbar_.size()) ||
-            target < 0 || target >= static_cast<int>(topbar_.size())) {
-          return;
-        }
-        std::swap(topbar_[static_cast<std::size_t>(index)],
-                  topbar_[static_cast<std::size_t>(target)]);
-        SaveTopBarPrefs();
-        RebuildSidebar();
-        (*refill_fn)();
-      };
-      auto* up = new QPushButton("↑");
-      up->setEnabled(i > 0);
-      connect(up, &QPushButton::clicked, this,
-              [move, i] { move(i, -1); });
-      auto* down = new QPushButton("↓");
-      down->setEnabled(i + 1 < static_cast<int>(topbar_.size()));
-      connect(down, &QPushButton::clicked, this,
-              [move, i] { move(i, 1); });
-      controls->addWidget(up);
-      controls->addWidget(down);
-      row_layout->addLayout(controls);
-
-      rows->addWidget(row);
-    }
-  };
-  (*refill)();
+  FillTopBarRows(rows);
 
   scroll->setWidget(body);
   outer->addWidget(scroll, 1);
@@ -1160,6 +1084,77 @@ void Application::ShowTopBarSettings() {
 
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->open();
+}
+
+void Application::FillTopBarRows(QVBoxLayout* rows) {
+  const PageContext ctx = MakeContext();
+  ClearLayout(rows);
+  for (int i = 0; i < static_cast<int>(topbar_.size()); ++i) {
+    const TopBarItem& entry = topbar_[static_cast<std::size_t>(i)];
+    auto* row = new QWidget;
+    auto* row_layout = new QVBoxLayout(row);
+    row_layout->setContentsMargins(0, 0, 0, 0);
+    row_layout->setSpacing(6);
+
+    auto* head = new QHBoxLayout;
+    head->addWidget(MakeLabel(Q(entry.title), false, true));
+    std::string kind = T(ctx, "页面", "Page");
+    if (entry.kind == TopBarItem::Kind::PluginAction) {
+      kind = T(ctx, "插件", "Plugin");
+      if (!entry.subtitle.empty()) kind += " · " + entry.subtitle;
+    }
+    head->addWidget(MakeDimLabel(Q(kind), false));
+    head->addStretch(1);
+    row_layout->addLayout(head);
+
+    auto* controls = new QHBoxLayout;
+    auto* shown = new QCheckBox(Q(T(ctx, "显示", "Shown")));
+    shown->setChecked(entry.visible);
+    connect(shown, &QCheckBox::toggled, this, [this, i](bool checked) {
+      if (i >= static_cast<int>(topbar_.size())) return;
+      topbar_[static_cast<std::size_t>(i)].visible = checked;
+      SaveTopBarPrefs();
+      RebuildSidebar();
+    });
+    auto* collapsed = new QCheckBox(Q(T(ctx, "折叠", "Collapsed")));
+    collapsed->setChecked(entry.collapsed);
+    connect(collapsed, &QCheckBox::toggled, this, [this, i](bool checked) {
+      if (i >= static_cast<int>(topbar_.size())) return;
+      topbar_[static_cast<std::size_t>(i)].collapsed = checked;
+      SaveTopBarPrefs();
+      RebuildSidebar();
+    });
+    controls->addWidget(shown);
+    controls->addWidget(collapsed);
+    controls->addStretch(1);
+
+    // Moving swaps the model and rebuilds the list. The rows are children of
+    // the dialog, so `rows` stays valid for as long as any of these buttons
+    // exist; ClearLayout() only schedules the old widget for deletion.
+    const auto move = [this, rows](int index, int delta) {
+      const int target = index + delta;
+      if (index < 0 || index >= static_cast<int>(topbar_.size()) ||
+          target < 0 || target >= static_cast<int>(topbar_.size())) {
+        return;
+      }
+      std::swap(topbar_[static_cast<std::size_t>(index)],
+                topbar_[static_cast<std::size_t>(target)]);
+      SaveTopBarPrefs();
+      RebuildSidebar();
+      FillTopBarRows(rows);
+    };
+    auto* up = new QPushButton("↑");
+    up->setEnabled(i > 0);
+    connect(up, &QPushButton::clicked, this, [move, i] { move(i, -1); });
+    auto* down = new QPushButton("↓");
+    down->setEnabled(i + 1 < static_cast<int>(topbar_.size()));
+    connect(down, &QPushButton::clicked, this, [move, i] { move(i, 1); });
+    controls->addWidget(up);
+    controls->addWidget(down);
+    row_layout->addLayout(controls);
+
+    rows->addWidget(row);
+  }
 }
 
 void Application::RunGlobalShortcut(const std::string& shortcutId) {

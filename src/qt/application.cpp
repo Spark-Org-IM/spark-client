@@ -24,6 +24,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -800,6 +801,21 @@ void Application::ShowSettings() {
   appearance->addRow(Q(T(ctx, "详情显示底层数据", "Show raw detail data")), raw);
   layout->addLayout(appearance);
 
+  add_section(T(ctx, "顶栏", "Top bar"));
+  auto* topbar_row = new QWidget;
+  auto* topbar_layout = new QHBoxLayout(topbar_row);
+  topbar_layout->setContentsMargins(0, 0, 0, 0);
+  topbar_layout->setSpacing(8);
+  topbar_layout->addWidget(MakeDimLabel(
+      T(ctx, "可见性、折叠与顺序", "Visibility, collapsing and order"), false),
+      1);
+  auto* edit_topbar =
+      new QPushButton(Q(T(ctx, "编辑顶栏元素", "Edit top bar entries")));
+  connect(edit_topbar, &QPushButton::clicked, this,
+          [this] { ShowTopBarSettings(); });
+  topbar_layout->addWidget(edit_topbar);
+  layout->addWidget(topbar_row);
+
   add_section(T(ctx, "扩展", "Extensions"));
   layout->addWidget(MakeDimLabel(
       T(ctx,
@@ -857,6 +873,35 @@ void Application::ShowSettings() {
       row_layout->addWidget(login);
     }
     layout->addWidget(row);
+  }
+
+  const std::vector<PluginNotification> notifications = plugins_.Notifications();
+  if (!notifications.empty()) {
+    add_section(T(ctx, "最近通知", "Recent notifications"));
+    const std::size_t count = std::min<std::size_t>(notifications.size(), 10);
+    for (std::size_t i = 0; i < count; ++i) {
+      const PluginNotification& notification =
+          notifications[notifications.size() - 1 - i];
+      std::string name = notification.pluginId;
+      for (const PluginInfo& info : plugins_.Plugins()) {
+        if (info.id == notification.pluginId) {
+          name = info.name.empty() ? info.id : info.name;
+          break;
+        }
+      }
+      const std::string label =
+          (notification.level >= 2 ? T(ctx, "[错误] ", "[error] ")
+           : notification.level == 1 ? T(ctx, "[警告] ", "[warn] ")
+                                     : std::string{}) +
+          name;
+      auto* row = new QWidget;
+      auto* row_layout = new QVBoxLayout(row);
+      row_layout->setContentsMargins(0, 0, 0, 0);
+      row_layout->setSpacing(2);
+      row_layout->addWidget(MakeLabel(Q(label), false));
+      row_layout->addWidget(MakeDimLabel(Q(notification.message), true));
+      layout->addWidget(row);
+    }
   }
 
   const std::vector<PluginShortcut> shortcuts = plugins_.Shortcuts();
@@ -955,6 +1000,128 @@ void Application::ShowSettings() {
   layout->addLayout(accounts);
 
   layout->addStretch(1);
+  scroll->setWidget(body);
+  outer->addWidget(scroll, 1);
+
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+  buttons->button(QDialogButtonBox::Close)->setText(Q(T(ctx, "关闭", "Close")));
+  outer->addWidget(buttons);
+  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->open();
+}
+
+void Application::SaveTopBarPrefs() {
+  std::vector<TopBarState> states;
+  states.reserve(topbar_.size());
+  for (const TopBarItem& item : topbar_) {
+    states.push_back(TopBarState{item.id, item.visible, item.collapsed});
+  }
+  config_.topBar = TopBarPrefsFromStates(states);
+  config_.Save();
+}
+
+void Application::ShowTopBarSettings() {
+  const PageContext ctx = MakeContext();
+
+  auto* dialog = new QDialog(window_);
+  dialog->setWindowTitle(Q(T(ctx, "顶栏元素", "Top bar entries")));
+  dialog->resize(640, 620);
+
+  auto* outer = new QVBoxLayout(dialog);
+  auto* scroll = new QScrollArea;
+  scroll->setWidgetResizable(true);
+  scroll->setFrameShape(QFrame::NoFrame);
+  auto* body = new QWidget;
+  auto* body_layout = new QVBoxLayout(body);
+  body_layout->setContentsMargins(16, 16, 16, 16);
+  body_layout->setSpacing(10);
+  body_layout->addWidget(MakeDimLabel(
+      T(ctx,
+        "列表顺序就是顶栏顺序；折叠的元素收进“已折叠”。",
+        "List order is top bar order; collapsed entries go into the "
+        "collapsed group."),
+      true));
+
+  auto* rows = new QVBoxLayout;
+  rows->setSpacing(8);
+  body_layout->addLayout(rows);
+  body_layout->addStretch(1);
+
+  // The dialog owns the rows but the model lives in topbar_, so every control
+  // edits topbar_ in place and then asks for a re-render.
+  auto refill = std::make_shared<std::function<void()>>();
+  *refill = [this, rows, refill, ctx]() {
+    ClearLayout(rows);
+    for (int i = 0; i < static_cast<int>(topbar_.size()); ++i) {
+      const TopBarItem& entry = topbar_[static_cast<std::size_t>(i)];
+      auto* row = new QWidget;
+      auto* row_layout = new QVBoxLayout(row);
+      row_layout->setContentsMargins(0, 0, 0, 0);
+      row_layout->setSpacing(6);
+
+      auto* head = new QHBoxLayout;
+      head->addWidget(MakeLabel(Q(entry.title), false, true));
+      std::string kind = T(ctx, "页面", "Page");
+      if (entry.kind == TopBarItem::Kind::PluginAction) {
+        kind = T(ctx, "插件", "Plugin");
+        if (!entry.subtitle.empty()) kind += " · " + entry.subtitle;
+      }
+      head->addWidget(MakeDimLabel(Q(kind), false));
+      head->addStretch(1);
+      row_layout->addLayout(head);
+
+      auto* controls = new QHBoxLayout;
+      auto* shown = new QCheckBox(Q(T(ctx, "显示", "Shown")));
+      shown->setChecked(entry.visible);
+      connect(shown, &QCheckBox::toggled, this, [this, i](bool checked) {
+        if (i >= static_cast<int>(topbar_.size())) return;
+        topbar_[static_cast<std::size_t>(i)].visible = checked;
+        SaveTopBarPrefs();
+        RebuildSidebar();
+      });
+      auto* collapsed = new QCheckBox(Q(T(ctx, "折叠", "Collapsed")));
+      collapsed->setChecked(entry.collapsed);
+      connect(collapsed, &QCheckBox::toggled, this, [this, i](bool checked) {
+        if (i >= static_cast<int>(topbar_.size())) return;
+        topbar_[static_cast<std::size_t>(i)].collapsed = checked;
+        SaveTopBarPrefs();
+        RebuildSidebar();
+      });
+      controls->addWidget(shown);
+      controls->addWidget(collapsed);
+      controls->addStretch(1);
+
+      const auto move = [this, refill](int index, int delta) {
+        const int target = index + delta;
+        if (index < 0 || index >= static_cast<int>(topbar_.size()) ||
+            target < 0 || target >= static_cast<int>(topbar_.size())) {
+          return;
+        }
+        std::swap(topbar_[static_cast<std::size_t>(index)],
+                  topbar_[static_cast<std::size_t>(target)]);
+        SaveTopBarPrefs();
+        RebuildSidebar();
+        (*refill)();
+      };
+      auto* up = new QPushButton("↑");
+      up->setEnabled(i > 0);
+      connect(up, &QPushButton::clicked, this,
+              [move, i] { move(i, -1); });
+      auto* down = new QPushButton("↓");
+      down->setEnabled(i + 1 < static_cast<int>(topbar_.size()));
+      connect(down, &QPushButton::clicked, this,
+              [move, i] { move(i, 1); });
+      controls->addWidget(up);
+      controls->addWidget(down);
+      row_layout->addLayout(controls);
+
+      rows->addWidget(row);
+    }
+  };
+  (*refill)();
+
   scroll->setWidget(body);
   outer->addWidget(scroll, 1);
 

@@ -513,6 +513,106 @@ jobs:
           retention-days: 14
 
 
+  deb:
+    name: deb-check
+    # Branch pushes build and inspect the whole .deb set, sparkapp-qt included,
+    # so packaging breakage shows up before a release tag. Tag builds do the
+    # real packaging and publishing in the linux jobs.
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install packaging dependencies
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build libssl-dev libsqlite3-dev \
+            dpkg-dev libgtk-4-dev libadwaita-1-dev qt6-base-dev pkg-config
+
+      - name: Configure with every frontend
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSPARK_TUI_BUILD_GTK=ON -DSPARK_TUI_BUILD_QT=ON \
+            -DSPARK_TUI_BUILD_TESTS=ON \
+            -DCMAKE_INSTALL_LIBDIR=lib/x86_64-linux-gnu
+
+      - name: Build
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
+          cmake --build build --parallel 4
+
+      - name: Package and inspect .deb
+        run: |
+          set -eu
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
+          cd build
+          cpack -G DEB
+          ls -l ./*.deb
+          for pkg in sparkapp-core sparkapp-tui sparkapp-gtk sparkapp-qt; do
+            deb="$(ls "${pkg}"_*.deb 2>/dev/null | head -n 1)"
+            if [ -z "$deb" ]; then
+              echo "missing package: ${pkg}" >&2
+              exit 1
+            fi
+            files="$(dpkg-deb -c "$deb")"
+            deps="$(dpkg-deb -f "$deb" Depends)"
+            echo "== ${deb}"
+            echo "   Depends: ${deps}"
+            case "$pkg" in
+              sparkapp-core)
+                echo "$files" | grep -q '\./usr/bin/spark-client'
+                echo "$files" | grep -q 'libsparkapp-core\.so' ;;
+              sparkapp-tui)
+                echo "$files" | grep -q '\./usr/bin/spark-tui'
+                case "$deps" in
+                  *libgtk*|*qt6*)
+                    echo "sparkapp-tui must not depend on a GUI toolkit" >&2
+                    exit 1 ;;
+                esac ;;
+              sparkapp-gtk)
+                echo "$files" | grep -q '\./usr/bin/spark-gtk'
+                case "$deps" in
+                  *qt6*)
+                    echo "sparkapp-gtk must not depend on Qt" >&2
+                    exit 1 ;;
+                esac ;;
+              sparkapp-qt)
+                echo "$files" | grep -q '\./usr/bin/spark-qt'
+                echo "$files" | grep -q 'spark-qt\.desktop'
+                case "$deps" in
+                  *libgtk*|*ftxui*)
+                    echo "sparkapp-qt must not depend on GTK or FTXUI" >&2
+                    exit 1 ;;
+                  *libqt6*) ;;
+                  *)
+                    echo "sparkapp-qt is missing its Qt 6 dependency" >&2
+                    exit 1 ;;
+                esac ;;
+            esac
+          done
+
+      - name: Upload .deb set
+        uses: actions/upload-artifact@v7
+        with:
+          name: deb-check-packages
+          path: build/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ github.job }}
+          path: ${{ runner.temp }}/job.log
+          if-no-files-found: warn
+          retention-days: 14
+
   gtk:
     name: gtk-framework
     # Tag builds compile the GUI inside the linux packaging jobs; this job is
@@ -715,7 +815,9 @@ jobs:
           done
 
           # Everything in one flat directory, ready to be imported into a
-          # Debian repository: no nested architecture or source folders.
+          # Debian repository (reprepro) with no nested architecture or source
+          # folders. This is *not* an "all architecture" archive: the Windows
+          # builds are published separately and must not be imported.
           all_dir="$(mktemp -d)"
           cp dist/*.deb dist/*.dsc dist/*.tar.xz dist/*.changes \
              dist/*.buildinfo README.md LICENSE "$all_dir/"
@@ -724,7 +826,7 @@ jobs:
             find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' \
               | sort | xargs -r sha256sum > SHA256SUMS
           )
-          out="$PWD/dist/spark-client_${version}_all.tar.gz"
+          out="$PWD/dist/spark-client_${version}_apt-repo.tar.gz"
           ( cd "$all_dir" && tar -czf "$out" * )
           rm -rf "$all_dir"
 

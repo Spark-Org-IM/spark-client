@@ -369,9 +369,10 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    - `spark-client_<version>_linux-amd64.tar.gz` /
      `spark-client_<version>_linux-arm64.tar.gz`：只包含该架构的 core / tui /
      gui 三个 `.deb`，以及内部 `SHA256SUMS`；
-   - `spark-client_<version>_all.tar.gz`：两个架构的 `.deb`、源码包
+   - `spark-client_<version>_apt-repo.tar.gz`：两个架构的 `.deb`、源码包
      `.dsc` / `.tar.xz` / `.changes` / `.buildinfo`，以及 README、LICENSE、
-     `SHA256SUMS`，所有文件平铺在 tar 根目录，便于直接导入 deb 源；
+     `SHA256SUMS`，所有文件平铺在 tar 根目录，可直接 `reprepro include`
+     导入 deb 源。它只装 Debian 产物，不含 Windows 的 zip；
    - `spark-client_<version>_windows-amd64.zip` /
      `spark-client_<version>_windows-arm64.zip`（TUI）；
    - `spark-qt_<version>_windows-amd64.zip` /
@@ -382,7 +383,7 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    git push origin v0.4.2
    ```
    同一个 workflow 会创建 GitHub Release，并附上各架构的 Debian 包 tar、
-   源码 all tar 和 Windows zip。
+   `apt-repo` tar（含源码包）和 Windows zip。
 5. 用户从 Release 页面下载后校验并安装：
    ```bash
    sha256sum -c SHA256SUMS
@@ -398,7 +399,7 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    sudo apt install ./sparkapp-core_0.4.2_amd64.deb \
                     ./sparkapp-tui_0.4.2_amd64.deb
    sudo apt install ./sparkapp-core_0.4.2_amd64.deb \
-                    ./sparkapp-gui_0.4.2_amd64.deb
+                    ./sparkapp-gtk_0.4.2_amd64.deb
 
    # 统一入口：按会话自动启动 spark-gtk 或 spark-tui
    spark-client
@@ -408,7 +409,7 @@ Flarum 2.x 的置顶 / 锁定 / 隐藏 / 重命名 / 标签通过
    解压 `spark-qt_0.4.2_windows-amd64.zip` / `..._windows-arm64.zip` 后运行
    根目录的 `spark-qt.exe`（依赖在 `lib/`，不要移动 exe）。
 
-   `spark-client_0.4.2_all.tar.gz` 解压后文件平铺在当前目录，包含两个
+   `spark-client_0.4.2_apt-repo.tar.gz` 解压后文件平铺在当前目录，包含两个
    架构的 `.deb`、源码包和校验和，可以直接作为手动导入 deb 源的目录。
 
    二进制包拆分为：

@@ -401,14 +401,24 @@ jobs:
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           if (Test-Path $vswhere) {
             $vs = & $vswhere -latest -products * -property installationPath
-            $crt = Get-ChildItem "$vs/VC/Redist/MSVC" -Recurse -Filter 'vcruntime140.dll' `
-              -ErrorAction SilentlyContinue |
-              Where-Object { (Get-PeMachine $_.FullName) -eq $want } |
-              Sort-Object { [version]($_.Directory.Parent.Parent.Name) } -Descending |
+            $crt = @(
+              Get-ChildItem "$vs/VC/Redist/MSVC" -Recurse -Filter 'vcruntime140.dll' `
+                -ErrorAction SilentlyContinue
+              Get-ChildItem "$vs/VC/Tools/MSVC" -Recurse -Depth 4 -Filter 'vcruntime140.dll' `
+                -ErrorAction SilentlyContinue
+            ) | Where-Object { (Get-PeMachine $_.FullName) -eq $want } |
+              ForEach-Object {
+                # .../Redist/MSVC/<version>/[onecore/]<arch>/Microsoft.VC14x.CRT
+                $ver = $_.FullName -split '\\' |
+                  Where-Object { $_ -match '^\d+\.\d+\.\d+$' } |
+                  Select-Object -First 1
+                [pscustomobject]@{ Dir = $_.Directory.FullName; Version = [version]$ver }
+              } |
+              Sort-Object Version -Descending |
               Select-Object -First 1
             if ($crt) {
-              Write-Host "C runtime from $($crt.Directory.FullName)"
-              Get-ChildItem "$($crt.Directory.FullName)/*.dll" |
+              Write-Host "C runtime $($crt.Version) from $($crt.Dir)"
+              Get-ChildItem "$($crt.Dir)/*.dll" |
                 Where-Object { (Get-PeMachine $_.FullName) -eq $want } |
                 ForEach-Object { Copy-Item $_.FullName $stage -Force }
             } else {

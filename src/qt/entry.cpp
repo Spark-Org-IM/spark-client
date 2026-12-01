@@ -100,7 +100,7 @@ int Run(int argc, char** argv) {
     args.push_back(argv[i]);
   }
   args.push_back(nullptr);
-  const int filtered_argc = static_cast<int>(args.size()) - 1;
+  int filtered_argc = static_cast<int>(args.size()) - 1;
 
   Options opts = ParseOptions(filtered_argc, args.data());
   if (opts.showHelp) {

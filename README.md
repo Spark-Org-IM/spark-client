@@ -569,8 +569,9 @@ cmake -S . -B build-qt -A x64 `
   -DSPARK_TUI_BUILD_QT=ON -DCMAKE_PREFIX_PATH=C:/Qt/6.9.3/msvc2022_64
 ```
 
-**Qt 一律动态链接**（`/DELAYLOAD:Qt6Core.dll` 等），不会把 Qt 静态库链进
-exe，因此用户可以自行替换 `lib/` 下的 Qt DLL，不构成静态链接的衍生作品。
+**Qt 一律动态链接**（`Qt6Core/Gui/Widgets.dll` 作为导入库），不会把 Qt 静态库
+链进 exe 或 `lib/sparkqt.dll`，因此用户可以自行替换 `lib/` 下的 Qt DLL，
+不构成静态链接的衍生作品。
 
 zip 结构：
 

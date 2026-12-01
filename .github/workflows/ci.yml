@@ -343,11 +343,43 @@ jobs:
           Copy-Item build-qt/Release/spark-qt.exe $stage
           Copy-Item build-qt/Release/sparkqt.dll "$stage/lib"
           $qt = "C:/Qt/6.9.3/${{ matrix.qt_dir }}"
-          & "$qt/bin/windeployqt.exe" --release --no-translations `
-            --no-system-d3d-compiler --no-opengl-sw --compiler-runtime `
-            --dir "$stage/lib" --plugindir "$stage/lib/plugins" `
-            "$stage/lib/sparkqt.dll"
+          $hostQt = "C:/Qt/6.9.3/msvc2022_64"
+          # The cross-compiled ARM64 package ships no host tools, so fall back
+          # to the x64 windeployqt and point it at the target installation.
+          $deploy = "$qt/bin/windeployqt.exe"
+          $deployArgs = @('--release', '--no-translations',
+            '--no-system-d3d-compiler', '--no-opengl-sw', '--compiler-runtime',
+            '--dir', "$stage/lib", '--plugindir', "$stage/lib/plugins")
+          if (-not (Test-Path $deploy)) {
+            Write-Host "no windeployqt in $qt/bin, using $hostQt/bin/windeployqt.exe"
+            $deploy = "$hostQt/bin/windeployqt.exe"
+            if (Test-Path "$qt/bin/qtpaths.exe") {
+              $deployArgs += @('--qtpaths', "$qt/bin/qtpaths.exe")
+            }
+          }
+          $deployArgs += "$stage/lib/sparkqt.dll"
+          & $deploy @deployArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Deploying for the wrong architecture "succeeds" silently, so check
+          # the PE machine field of what actually landed in lib/.
+          function Get-PeMachine([string]$path) {
+            $fs = [System.IO.File]::OpenRead($path)
+            try {
+              $br = [System.IO.BinaryReader]::new($fs)
+              $fs.Position = 0x3C
+              $pe = $br.ReadInt32()
+              $fs.Position = $pe + 4
+              return $br.ReadUInt16()
+            } finally { $fs.Dispose() }
+          }
+          $want = if ('${{ matrix.arch }}' -eq 'arm64') { 0xAA64 } else { 0x8664 }
+          foreach ($dll in @('sparkqt.dll', 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll')) {
+            $machine = Get-PeMachine "$stage/lib/$dll"
+            if ($machine -ne $want) {
+              throw ("$dll has PE machine 0x{0:x4}, expected 0x{1:x4}" -f $machine, $want)
+            }
+          }
           # The C runtime is imported normally, so it has to be next to the
           # exe: the loader resolves vcruntime140/msvcp140 before main() runs.
           Get-ChildItem "$stage/lib" -Filter '*.dll' |

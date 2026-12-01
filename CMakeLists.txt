@@ -300,10 +300,12 @@ if(SPARK_TUI_BUILD_QT)
       SPARK_QT_BUILD_DLL)
     target_compile_options(spark-qt-app PRIVATE ${SPARK_TUI_WARNING_FLAGS})
 
+    # WIN32 = no console window; /ENTRY:mainCRTStartup keeps a plain main().
     add_executable(spark-qt WIN32 src/qt/launcher_win.cpp)
     # `--target spark-qt` must produce the DLL the exe loads.
     add_dependencies(spark-qt spark-qt-app)
     target_link_libraries(spark-qt PRIVATE user32)
+    target_link_options(spark-qt PRIVATE /ENTRY:mainCRTStartup)
     target_compile_options(spark-qt PRIVATE ${SPARK_TUI_WARNING_FLAGS})
   else()
     add_executable(spark-qt ${SPARK_QT_APP_SOURCES})

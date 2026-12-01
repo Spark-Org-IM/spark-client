@@ -344,25 +344,8 @@ jobs:
           Copy-Item build-qt/Release/sparkqt.dll "$stage/lib"
           $qt = "C:/Qt/6.9.3/${{ matrix.qt_dir }}"
           $hostQt = "C:/Qt/6.9.3/msvc2022_64"
-          # The cross-compiled ARM64 package ships no host tools, so fall back
-          # to the x64 windeployqt and point it at the target installation.
-          $deploy = "$qt/bin/windeployqt.exe"
-          $deployArgs = @('--release', '--no-translations',
-            '--no-system-d3d-compiler', '--no-opengl-sw', '--compiler-runtime',
-            '--dir', "$stage/lib", '--plugindir', "$stage/lib/plugins")
-          if (-not (Test-Path $deploy)) {
-            Write-Host "no windeployqt in $qt/bin, using $hostQt/bin/windeployqt.exe"
-            $deploy = "$hostQt/bin/windeployqt.exe"
-            if (Test-Path "$qt/bin/qtpaths.exe") {
-              $deployArgs += @('--qtpaths', "$qt/bin/qtpaths.exe")
-            }
-          }
-          $deployArgs += "$stage/lib/sparkqt.dll"
-          & $deploy @deployArgs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $libRoot = (New-Item -ItemType Directory -Force -Path "$stage/lib").FullName
 
-          # Deploying for the wrong architecture "succeeds" silently, so check
-          # the PE machine field of what actually landed in lib/.
           function Get-PeMachine([string]$path) {
             $fs = [System.IO.File]::OpenRead($path)
             try {
@@ -374,17 +357,61 @@ jobs:
             } finally { $fs.Dispose() }
           }
           $want = if ('${{ matrix.arch }}' -eq 'arm64') { 0xAA64 } else { 0x8664 }
-          foreach ($dll in @('sparkqt.dll', 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll')) {
-            $machine = Get-PeMachine "$stage/lib/$dll"
-            if ($machine -ne $want) {
-              throw ("$dll has PE machine 0x{0:x4}, expected 0x{1:x4}" -f $machine, $want)
-            }
+
+          # windeployqt decides *which* files are needed. The cross-compiled
+          # ARM64 package ships no host windeployqt, and the x64 one silently
+          # deploys x64 DLLs, so run it for the file list and then replace every
+          # file with the target build's copy (Qt keeps DLLs in bin/).
+          $deploy = "$qt/bin/windeployqt.exe"
+          $deployArgs = @('--release', '--no-translations',
+            '--no-system-d3d-compiler', '--no-opengl-sw',
+            '--dir', $libRoot, '--plugindir', "$libRoot/plugins")
+          if (-not (Test-Path $deploy)) {
+            Write-Host "no windeployqt in $qt/bin; using the x64 one for the file list"
+            $deploy = "$hostQt/bin/windeployqt.exe"
           }
-          # The C runtime is imported normally, so it has to be next to the
-          # exe: the loader resolves vcruntime140/msvcp140 before main() runs.
-          Get-ChildItem "$stage/lib" -Filter '*.dll' |
-            Where-Object { $_.Name -match '^(vcruntime|msvcp|concrt|ucrtbase)' } |
-            ForEach-Object { Move-Item $_.FullName $stage -Force }
+          $deployArgs += "$libRoot/sparkqt.dll"
+          & $deploy @deployArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Get-ChildItem -Recurse -File $libRoot -Filter '*.dll' | ForEach-Object {
+            $rel = $_.FullName.Substring($libRoot.Length + 1) -replace '\\', '/'
+            if ($rel.StartsWith('plugins/')) { $src = "$qt/$rel" } else { $src = "$qt/bin/$rel" }
+            if (Test-Path $src) { Copy-Item $src $_.FullName -Force }
+          }
+
+          # Deploying for the wrong architecture "succeeds" silently, so verify
+          # the PE machine field of everything that landed in lib/.
+          $crtPattern = '^(vcruntime|msvcp|concrt|ucrtbase)'
+          Get-ChildItem -Recurse -File $libRoot -Filter '*.dll' | ForEach-Object {
+            if ((Get-PeMachine $_.FullName) -eq $want) { return }
+            if ($_.Name -match $crtPattern) {
+              Write-Host "dropping wrong-arch C runtime $($_.Name); the system copy is used"
+              Remove-Item $_.FullName -Force
+              return
+            }
+            throw ("{0} is not the target architecture (expected PE machine 0x{1:x4})" -f $_.Name, $want)
+          }
+
+          # The C runtime is imported normally, so it has to be next to the exe:
+          # the loader resolves vcruntime140/msvcp140 before main() runs. Take
+          # the target architecture copies from the Visual Studio redist.
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vswhere) {
+            $vs = & $vswhere -latest -products * -property installationPath
+            $crt = Get-ChildItem "$vs/VC/Redist/MSVC" -Recurse -Filter 'vcruntime140.dll' `
+              -ErrorAction SilentlyContinue |
+              Where-Object { (Get-PeMachine $_.FullName) -eq $want } |
+              Select-Object -First 1
+            if ($crt) {
+              Write-Host "C runtime from $($crt.Directory.FullName)"
+              Copy-Item "$($crt.Directory.FullName)/*.dll" $stage -Force
+            } else {
+              Write-Host "no matching C runtime in the Visual Studio redist"
+            }
+          } else {
+            Write-Host "vswhere.exe not found; the system C runtime will be used"
+          }
           # The offscreen plugin is used by the CI smoke test only.
           $offscreen = "$qt/plugins/platforms/qoffscreen.dll"
           if (Test-Path $offscreen) {

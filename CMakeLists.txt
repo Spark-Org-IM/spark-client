@@ -292,6 +292,7 @@ if(SPARK_TUI_BUILD_QT)
     src/qt/extension_page.cpp
     src/qt/icons/icons.qrc
     src/qt/me_page.cpp
+    src/qt/plugins_page.cpp
     src/qt/widgets.cpp
   )
 

@@ -22,10 +22,11 @@ src/qt/
 ├── async.h             # PostToMainThread()（工作线程 → GUI 线程）
 ├── widgets.h/.cpp      # QLabel/QString 小工具、滚动区、clamp
 ├── extension_page.h/.cpp # ABI 2 扩展页渲染（list/detail/text/error/form）
+├── plugins_page.h/.cpp # 插件动作总览（扩展声明的 action 不固定到侧栏时从这里进）
 └── me_page.h/.cpp      # “我的”页面（/api/v2/me.json + 论坛账号）
 ```
 
-布局与 GTK 版保持一致：顶部标题栏（标题 / 刷新 / ☰ 菜单），左侧是
+布局与 GTK 版保持一致：顶部标题栏（标题 / 侧栏开关 / 刷新 / ☰ 菜单），左侧是
 `QListWidget` 侧栏（来自 `topbar.*` 的可见条目），右侧是 `QStackedWidget`
 内容区。扩展页和“我的”页各是一个 `Page`，数据在工作线程拉取，通过
 `PostToMainThread()` 回到 GUI 线程。
@@ -125,3 +126,6 @@ C 运行库（`vcruntime140*.dll`、`msvcp140*.dll`）由 exe 和 `sparkqt.dll` 
   声明的全局快捷键。
 - 扩展页渲染器只理解 `dev-docs/PLUGINS.md` 里的视图文档，新扩展不需要写
   Qt 代码。
+- 扩展声明的页和动作同样由插件宿主提供：有可用动作时多一个“插件”页，
+  动作默认不进侧栏，可以在顶栏设置里固定；侧栏可以用标题栏按钮收起。
+  ☰ 菜单里的“刷新”和标题栏按钮等价。

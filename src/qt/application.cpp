@@ -37,6 +37,7 @@
 #include "qt/async.h"
 #include "qt/extension_page.h"
 #include "qt/me_page.h"
+#include "qt/plugins_page.h"
 #include "qt/widgets.h"
 #include "shortcut.h"
 #include "topbar.h"
@@ -190,12 +191,6 @@ PageContext Application::MakeContext() {
 
 void Application::BuildPages() {
   const PageContext ctx = MakeContext();
-  // Content is contributed by extensions now; the window only owns the
-  // extension pages and the account page.
-  for (const PluginPage& page : plugins_.Pages()) {
-    pages_.push_back(std::make_unique<ExtensionPage>(ctx, page));
-  }
-  pages_.push_back(std::make_unique<MePage>(ctx));
 
   pluginActions_.clear();
   for (const PluginAction& action : plugins_.Actions()) {
@@ -203,6 +198,21 @@ void Application::BuildPages() {
       pluginActions_.push_back(action);
     }
   }
+
+  // Content is contributed by extensions now; the window only owns the
+  // extension pages, the plugin-action overview and the account page. An
+  // action may be hidden from the sidebar (the default), in which case this
+  // page is the only way to discover it — the GTK frontend does the same.
+  for (const PluginPage& page : plugins_.Pages()) {
+    pages_.push_back(std::make_unique<ExtensionPage>(ctx, page));
+  }
+  if (!pluginActions_.empty()) {
+    pages_.push_back(std::make_unique<PluginsPage>(
+        ctx, pluginActions_, [this](const PluginAction& action) {
+          ShowPluginActionDialog(action);
+        }));
+  }
+  pages_.push_back(std::make_unique<MePage>(ctx));
   RebuildTopBarItems();
 }
 
@@ -231,19 +241,32 @@ void Application::BuildWindow() {
   header_layout->addWidget(title);
   header_layout->addStretch(1);
 
-  auto* refresh = new QPushButton(Q(T(MakeContext(), "刷新", "Refresh")));
-  connect(refresh, &QPushButton::clicked, this, [this] {
+  // The sidebar can be hidden to give the content the full width; the button
+  // stays in the header so it can always be brought back.
+  auto* sidebar_toggle =
+      new QPushButton(Q(T(MakeContext(), "侧栏", "Sidebar")));
+  sidebar_toggle->setCheckable(true);
+  sidebar_toggle->setChecked(true);
+  connect(sidebar_toggle, &QPushButton::toggled, this, [this](bool on) {
+    if (sidebar_ != nullptr) sidebar_->setVisible(on);
+  });
+  header_layout->addWidget(sidebar_toggle);
+
+  const auto refresh_page = [this] {
     if (Page* page = CurrentPage()) {
       page->Refresh();
       Toast(T(MakeContext(), "正在刷新…", "Refreshing…"));
     }
-  });
+  };
+  auto* refresh = new QPushButton(Q(T(MakeContext(), "刷新", "Refresh")));
+  connect(refresh, &QPushButton::clicked, this, refresh_page);
   header_layout->addWidget(refresh);
 
   auto* menu_button = new QToolButton;
   menu_button->setText("☰");
   menu_button->setPopupMode(QToolButton::InstantPopup);
   auto* menu = new QMenu(menu_button);
+  menu->addAction(Q(T(MakeContext(), "刷新", "Refresh")), this, refresh_page);
   menu->addAction(Q(T(MakeContext(), "设置", "Settings")), this,
                   [this] { ShowSettings(); });
   menu->addAction(Q(T(MakeContext(), "关于 Spark ORG", "About Spark ORG")),
@@ -807,12 +830,20 @@ void Application::ShowAbout() {
   QMessageBox::about(
       window_, Q(T(ctx, "关于 Spark ORG", "About Spark ORG")),
       Q(T(ctx,
-          "Spark ORG 客户端\n\n版本 " SPARK_TUI_VERSION
-          "\n\nQt 前端（动态链接 Qt，LGPLv3）\n"
-          "https://sparkorg.dpdns.org",
-          "Spark ORG client\n\nVersion " SPARK_TUI_VERSION
-          "\n\nQt frontend (dynamically linked Qt, LGPLv3)\n"
-          "https://sparkorg.dpdns.org")));
+          "Spark ORG 客户端\n版本 " SPARK_TUI_VERSION
+          "\n\nQt 前端（动态链接 Qt，LGPLv3）\n\n"
+          "主页: https://sparkorg.dpdns.org\n"
+          "问题反馈: https://github.com/Spark-Org-IM/spark-client/issues\n"
+          "许可证: MIT\n"
+          "开发者: Spark ORG, Jianyin Li\n\n"
+          "© 2026 Spark ORG",
+          "Spark ORG client\nVersion " SPARK_TUI_VERSION
+          "\n\nQt frontend (dynamically linked Qt, LGPLv3)\n\n"
+          "Website: https://sparkorg.dpdns.org\n"
+          "Issues: https://github.com/Spark-Org-IM/spark-client/issues\n"
+          "License: MIT\n"
+          "Developers: Spark ORG, Jianyin Li\n\n"
+          "© 2026 Spark ORG")));
 }
 
 void Application::ShowSettings() {

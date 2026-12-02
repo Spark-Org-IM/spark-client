@@ -1,3 +1,12 @@
+spark-client (0.6.5) trixie; urgency=medium
+
+  * 侧栏图标改用安卓客户端同一套 Material 图标（Apache-2.0）：GTK 装进
+    hicolor/scalable/actions 并优先用 spark-<页面>-symbolic，缺失时退回系统
+    主题；Qt 把 PNG 蒙版编进资源、按调色板上色，Windows 包不带外部图标文件。
+    通知、成员等扩展页也有对应图标。
+
+ -- Jianyin Li <jianyin@sparkorg.dpdns.org>  Wed, 02 Dec 2026 21:30:06 +0800
+
 spark-client (0.6.4) trixie; urgency=medium
 
   * New Qt 6 frontend: sparkapp-qt ships /usr/bin/spark-qt and spark-qt.desktop,

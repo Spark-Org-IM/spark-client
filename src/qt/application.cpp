@@ -20,7 +20,9 @@
 #include <QPlainTextEdit>
 #include <QPixmap>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTextEdit>
@@ -47,6 +49,9 @@ namespace spark::qt {
 namespace {
 
 constexpr const char* kWindowTitle = "Spark ORG";
+// Same threshold as the GTK frontend's AdwBreakpoint ("max-width: 700sp"):
+// below it the sidebar starts hidden and the header button brings it back.
+constexpr int kNarrowWidth = 700;
 
 QString PluginName(const std::vector<PluginInfo>& plugins,
                    const std::string& pluginId) {
@@ -242,16 +247,16 @@ void Application::BuildWindow() {
   header_layout->addWidget(title);
   header_layout->addStretch(1);
 
-  // The sidebar can be hidden to give the content the full width; the button
-  // stays in the header so it can always be brought back.
-  auto* sidebar_toggle =
+  // The sidebar can be hidden to give the content the full width. Below the
+  // narrow breakpoint it starts hidden, like GTK's collapsed split view.
+  sidebar_toggle_ =
       new QPushButton(Q(T(MakeContext(), "侧栏", "Sidebar")));
-  sidebar_toggle->setCheckable(true);
-  sidebar_toggle->setChecked(true);
-  connect(sidebar_toggle, &QPushButton::toggled, this, [this](bool on) {
-    if (sidebar_ != nullptr) sidebar_->setVisible(on);
+  sidebar_toggle_->setCheckable(true);
+  sidebar_toggle_->setChecked(true);
+  connect(sidebar_toggle_, &QPushButton::toggled, this, [this](bool on) {
+    if (sidebar_stack_ != nullptr) sidebar_stack_->setVisible(on);
   });
-  header_layout->addWidget(sidebar_toggle);
+  header_layout->addWidget(sidebar_toggle_);
 
   const auto refresh_page = [this] {
     if (Page* page = CurrentPage()) {
@@ -285,16 +290,52 @@ void Application::BuildWindow() {
   for (const auto& page : pages_) stack_->addWidget(page->Widget());
 
   sidebar_ = new QListWidget;
-  sidebar_->setMaximumWidth(260);
-  sidebar_->setMinimumWidth(180);
   connect(sidebar_, &QListWidget::itemClicked, this,
           [this](QListWidgetItem* item) {
             if (item == nullptr) return;
-            ActivateTopBarId(S(item->data(Qt::UserRole).toString()));
+            const std::string id = S(item->data(Qt::UserRole).toString());
+            if (id == "collapse") {
+              ShowCollapsedList(true);
+              return;
+            }
+            ActivateTopBarId(id);
           });
 
+  // "Collapsed" sub-page: a back row plus the collapsed entries, mirroring
+  // the GTK sidebar. Clicking an entry runs it and returns to the main list.
+  collapsed_page_ = new QWidget;
+  auto* collapsed_layout = new QVBoxLayout(collapsed_page_);
+  collapsed_layout->setContentsMargins(0, 0, 0, 0);
+  collapsed_layout->setSpacing(0);
+  auto* back_row = new QHBoxLayout;
+  back_row->setContentsMargins(8, 8, 8, 4);
+  auto* back = new QPushButton(
+      Q("‹ " + T(MakeContext(), "返回", "Back")));
+  back->setFlat(true);
+  connect(back, &QPushButton::clicked, this,
+          [this] { ShowCollapsedList(false); });
+  back_row->addWidget(back);
+  back_row->addStretch(1);
+  collapsed_layout->addLayout(back_row);
+  collapsed_list_ = new QListWidget;
+  connect(collapsed_list_, &QListWidget::itemClicked, this,
+          [this](QListWidgetItem* item) {
+            if (item == nullptr) return;
+            last_collapsed_id_ = S(item->data(Qt::UserRole).toString());
+            ShowCollapsedList(false);
+            ActivateTopBarId(last_collapsed_id_);
+            UpdateCollapsedLabel();
+          });
+  collapsed_layout->addWidget(collapsed_list_, 1);
+
+  sidebar_stack_ = new QStackedWidget;
+  sidebar_stack_->setMaximumWidth(260);
+  sidebar_stack_->setMinimumWidth(180);
+  sidebar_stack_->addWidget(sidebar_);
+  sidebar_stack_->addWidget(collapsed_page_);
+
   auto* split = new QSplitter;
-  split->addWidget(sidebar_);
+  split->addWidget(sidebar_stack_);
   split->addWidget(stack_);
   split->setStretchFactor(0, 0);
   split->setStretchFactor(1, 1);
@@ -306,6 +347,7 @@ void Application::BuildWindow() {
 
   RebuildSidebar();
   ShowPage(FirstVisiblePage());
+  ApplyWindowWidth(window_->width());
 
   qApp->installEventFilter(this);
 }
@@ -331,6 +373,15 @@ void Application::ShowPage(const std::string& id) {
   stack_->setCurrentWidget(target->Widget());
   current_page_ = id;
   window_->setWindowTitle(Q(target->Title()) + " — " + kWindowTitle);
+  // A page opened from the collapsed group (a shortcut, for example) keeps
+  // that group's row labelled with the page name, like GTK.
+  for (const TopBarItem& item : topbar_) {
+    if (item.id == "page:" + id && item.visible && item.collapsed) {
+      last_collapsed_id_ = item.id;
+      UpdateCollapsedLabel();
+      break;
+    }
+  }
   SelectSidebarPage(id);
   target->OnShown();
 }
@@ -456,45 +507,96 @@ std::string Application::FirstVisiblePage() const {
 }
 
 void Application::RebuildSidebar() {
-  if (sidebar_ == nullptr) return;
+  if (sidebar_ == nullptr || collapsed_list_ == nullptr) return;
   sidebar_->clear();
+  collapsed_list_->clear();
 
-  const std::string lang = UiLanguage(config_);
-  const auto add_row = [this](const TopBarItem& item) {
+  const auto add_row = [](QListWidget* list, const TopBarItem& item) {
     QString label = Q(item.title);
     if (item.kind == TopBarItem::Kind::PluginAction) {
       if (!item.subtitle.empty()) label += "  ·  " + Q(item.subtitle);
     }
-    auto* row = new QListWidgetItem(label, sidebar_);
+    auto* row = new QListWidgetItem(label, list);
     row->setData(Qt::UserRole, Q(item.id));
-    if (item.kind == TopBarItem::Kind::Page) row->setIcon(PageIcon(item.id));
+    if (item.kind == TopBarItem::Kind::Page) {
+      row->setIcon(PageIcon(item.pageId));
+    }
   };
 
-  // Expanded entries first, then the collapsed ones under a dim, disabled
-  // header, like the GTK "collapsed" group.
-  for (const TopBarItem& item : topbar_) {
-    if (!item.visible || item.collapsed) continue;
-    add_row(item);
-  }
   bool has_collapsed = false;
   for (const TopBarItem& item : topbar_) {
-    if (!item.visible || !item.collapsed) continue;
-    if (!has_collapsed) {
-      auto* header =
-          new QListWidgetItem(Q(Tr("已折叠", "Collapsed", lang)));
-      header->setFlags(Qt::NoItemFlags);
-      QFont header_font = header->font();
-      header_font.setPointSizeF(header_font.pointSizeF() * 0.9);
-      header->setFont(header_font);
-      sidebar_->addItem(header);
+    if (!item.visible) continue;
+    if (item.collapsed) {
       has_collapsed = true;
+      add_row(collapsed_list_, item);
+    } else {
+      add_row(sidebar_, item);
     }
-    add_row(item);
   }
+
+  // The last row opens the collapsed sub-list instead of showing every
+  // collapsed entry inline. Its label tracks the entry opened most recently.
+  if (has_collapsed) {
+    auto* row = new QListWidgetItem(Q(""), sidebar_);
+    row->setData(Qt::UserRole, Q("collapse"));
+    const bool remembered = std::any_of(
+        topbar_.begin(), topbar_.end(), [this](const TopBarItem& item) {
+          return item.id == last_collapsed_id_ && item.visible &&
+                 item.collapsed;
+        });
+    if (!remembered) last_collapsed_id_.clear();
+  } else if (sidebar_stack_ != nullptr &&
+             sidebar_stack_->currentWidget() == collapsed_page_) {
+    ShowCollapsedList(false);
+  }
+  UpdateCollapsedLabel();
+
   if (!PageIsVisible(current_page_)) {
     ShowPage(FirstVisiblePage());
   } else {
     SelectSidebarPage(current_page_);
+  }
+}
+
+void Application::UpdateCollapsedLabel() {
+  if (sidebar_ == nullptr) return;
+  QListWidgetItem* row = nullptr;
+  for (int i = 0; i < sidebar_->count(); ++i) {
+    QListWidgetItem* candidate = sidebar_->item(i);
+    if (candidate != nullptr &&
+        candidate->data(Qt::UserRole).toString() == Q("collapse")) {
+      row = candidate;
+      break;
+    }
+  }
+  if (row == nullptr) return;
+
+  const std::string lang = UiLanguage(config_);
+  QString label = Q(Tr("已折叠", "Collapsed", lang)) + Q("  ▾");
+  if (!last_collapsed_id_.empty()) {
+    for (const TopBarItem& item : topbar_) {
+      if (item.id != last_collapsed_id_ || !item.visible || !item.collapsed) {
+        continue;
+      }
+      label = Q(item.title) + Q("  ▾");
+      break;
+    }
+  }
+  row->setText(label);
+}
+
+void Application::ShowCollapsedList(bool show) {
+  if (sidebar_stack_ == nullptr || collapsed_page_ == nullptr) return;
+  sidebar_stack_->setCurrentWidget(show ? collapsed_page_
+                                        : static_cast<QWidget*>(sidebar_));
+  if (!show || collapsed_list_ == nullptr || last_collapsed_id_.empty()) return;
+  for (int i = 0; i < collapsed_list_->count(); ++i) {
+    QListWidgetItem* item = collapsed_list_->item(i);
+    if (item != nullptr &&
+        item->data(Qt::UserRole).toString() == Q(last_collapsed_id_)) {
+      collapsed_list_->setCurrentItem(item);
+      break;
+    }
   }
 }
 
@@ -508,7 +610,39 @@ void Application::SelectSidebarPage(const std::string& pageId) {
       return;
     }
   }
+  // Collapsed pages are not rows in the main list; select the group row that
+  // leads to them instead.
+  for (const TopBarItem& item : topbar_) {
+    if (item.id != target || !item.visible || !item.collapsed) continue;
+    for (int i = 0; i < sidebar_->count(); ++i) {
+      QListWidgetItem* row = sidebar_->item(i);
+      if (row != nullptr &&
+          row->data(Qt::UserRole).toString() == Q("collapse")) {
+        sidebar_->setCurrentItem(row);
+        return;
+      }
+    }
+    break;
+  }
   sidebar_->clearSelection();
+}
+
+void Application::SetSidebarVisible(bool visible) {
+  if (sidebar_stack_ != nullptr) sidebar_stack_->setVisible(visible);
+  if (sidebar_toggle_ != nullptr &&
+      sidebar_toggle_->isChecked() != visible) {
+    const QSignalBlocker blocker(sidebar_toggle_);
+    sidebar_toggle_->setChecked(visible);
+  }
+}
+
+void Application::ApplyWindowWidth(int width) {
+  const bool narrow = width < kNarrowWidth;
+  if (narrow == narrow_) return;
+  narrow_ = narrow;
+  // Entering the narrow layout hides the sidebar; leaving it shows the
+  // sidebar again, like an AdwNavigationSplitView that is no longer collapsed.
+  SetSidebarVisible(!narrow);
 }
 
 void Application::ActivateTopBarId(const std::string& id) {
@@ -848,11 +982,26 @@ void Application::ShowAbout() {
 }
 
 void Application::ShowSettings() {
+  // Only one settings window, like the GTK preferences window: re-opening the
+  // menu entry raises the existing dialog instead of stacking a second copy.
+  if (settings_dialog_ != nullptr) {
+    settings_dialog_->show();
+    settings_dialog_->raise();
+    settings_dialog_->activateWindow();
+    return;
+  }
   const PageContext ctx = MakeContext();
 
   auto* dialog = new QDialog(window_);
   dialog->setWindowTitle(Q(T(ctx, "设置", "Settings")));
   dialog->resize(680, 640);
+  settings_dialog_ = dialog;
+  connect(dialog, &QObject::destroyed, this, [this, dialog] {
+    if (settings_dialog_ == dialog) settings_dialog_ = nullptr;
+  });
+  connect(dialog, &QDialog::finished, this, [this, dialog] {
+    if (settings_dialog_ == dialog) settings_dialog_ = nullptr;
+  });
 
   auto* outer = new QVBoxLayout(dialog);
   auto* scroll = new QScrollArea;
@@ -1117,8 +1266,12 @@ void Application::ShowSettings() {
   outer->addWidget(buttons);
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
 
+  // GTK's preferences window is a normal top-level window, not a modal
+  // dialog: it stays open while the app is used and re-opening it only
+  // raises the existing instance.
   dialog->setAttribute(Qt::WA_DeleteOnClose);
-  dialog->open();
+  dialog->setWindowModality(Qt::NonModal);
+  dialog->show();
 }
 
 void Application::SaveTopBarPrefs() {
@@ -1134,7 +1287,12 @@ void Application::SaveTopBarPrefs() {
 void Application::ShowTopBarSettings() {
   const PageContext ctx = MakeContext();
 
-  auto* dialog = new QDialog(window_);
+  // Open on top of the settings window when it is the caller, like GTK
+  // presenting the dialog with the preferences window as its parent.
+  QWidget* dialog_parent =
+      settings_dialog_ != nullptr ? static_cast<QWidget*>(settings_dialog_)
+                                 : static_cast<QWidget*>(window_);
+  auto* dialog = new QDialog(dialog_parent);
   dialog->setWindowTitle(Q(T(ctx, "顶栏元素", "Top bar entries")));
   dialog->resize(640, 620);
 
@@ -1272,10 +1430,20 @@ void Application::RunGlobalShortcut(const std::string& shortcutId) {
 }
 
 bool Application::eventFilter(QObject* watched, QEvent* event) {
+  if (window_ != nullptr && watched == window_ &&
+      event->type() == QEvent::Resize) {
+    ApplyWindowWidth(static_cast<QResizeEvent*>(event)->size().width());
+    return QObject::eventFilter(watched, event);
+  }
   if (event->type() != QEvent::KeyPress || window_ == nullptr) {
     return QObject::eventFilter(watched, event);
   }
   if (QApplication::activeModalWidget() != nullptr) {
+    return QObject::eventFilter(watched, event);
+  }
+  // GTK attaches its key controller to the main window, so shortcuts do not
+  // fire while another window (for example the settings window) has focus.
+  if (!window_->isActiveWindow()) {
     return QObject::eventFilter(watched, event);
   }
   auto* key = static_cast<QKeyEvent*>(event);

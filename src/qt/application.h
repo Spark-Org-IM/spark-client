@@ -1,10 +1,12 @@
 #pragma once
 
+#include <QDialog>
 #include <QListWidget>
 #include <QMainWindow>
 #include <QObject>
 #include <QStackedWidget>
 
+class QPushButton;
 class QVBoxLayout;
 
 #include <atomic>
@@ -65,6 +67,10 @@ class Application : public QObject {
 
   void RebuildTopBarItems();
   void RebuildSidebar();
+  void ShowCollapsedList(bool show);
+  void UpdateCollapsedLabel();
+  void SetSidebarVisible(bool visible);
+  void ApplyWindowWidth(int width);
   void SelectSidebarPage(const std::string& pageId);
   void ActivateTopBarId(const std::string& id);
   bool PageIsVisible(const std::string& pageId) const;
@@ -81,7 +87,19 @@ class Application : public QObject {
 
   QMainWindow* window_ = nullptr;
   QStackedWidget* stack_ = nullptr;
+  // The sidebar is a stack: the regular list, and the "Collapsed" sub-list
+  // with its back row. Hiding the stack hides the whole navigation column.
+  QStackedWidget* sidebar_stack_ = nullptr;
   QListWidget* sidebar_ = nullptr;
+  QListWidget* collapsed_list_ = nullptr;
+  QWidget* collapsed_page_ = nullptr;
+  QPushButton* sidebar_toggle_ = nullptr;
+  QDialog* settings_dialog_ = nullptr;
+  // Title of the collapsed entry last opened, shown on the "Collapsed" row.
+  std::string last_collapsed_id_;
+  // True while the window is narrower than the breakpoint; only used to
+  // detect crossings so a manual toggle is not undone on every resize.
+  bool narrow_ = false;
   std::string current_page_ = "me";
 };
 

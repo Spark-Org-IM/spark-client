@@ -613,7 +613,7 @@ void Application::SelectSidebarPage(const std::string& pageId) {
   // Collapsed pages are not rows in the main list; select the group row that
   // leads to them instead.
   for (const TopBarItem& item : topbar_) {
-    if (item.id != target || !item.visible || !item.collapsed) continue;
+    if (Q(item.id) != target || !item.visible || !item.collapsed) continue;
     for (int i = 0; i < sidebar_->count(); ++i) {
       QListWidgetItem* row = sidebar_->item(i);
       if (row != nullptr &&

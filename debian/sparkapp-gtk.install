@@ -1,2 +1,3 @@
 usr/bin/spark-gtk
 usr/share/applications/spark-gtk.desktop
+usr/share/icons/hicolor/scalable/actions/spark-*-symbolic.svg

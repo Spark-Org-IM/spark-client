@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Material Design icon, Apache-2.0; copied from the Spark ORG Android app
+     (app/src/main/res/drawable/ic_news.xml) so both clients show the same
+     navigation glyphs. See packaging/icons/README.md. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"
+     viewBox="0 0 24 24">
+  <path fill="#2e3436" d="M20,2H4C2.9,2 2,2.9 2,4v16c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V4C22,2.9 21.1,2 20,2zM20,20H4V4h16V20zM6,7h12v2H6V7zM6,11h12v2H6V11zM6,15h8v2H6V15z" />
+</svg>

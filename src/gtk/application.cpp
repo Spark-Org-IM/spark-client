@@ -4,6 +4,7 @@
 #include <gdk/gdkkeysyms.h>
 
 #include <algorithm>
+#include <map>
 #include <string>
 #include <utility>
 
@@ -32,15 +33,36 @@ void AddCss() {
   g_object_unref(provider);
 }
 
+// Page glyphs first, theme icons second. The SVGs ship in
+// packaging/icons/ and are installed into hicolor/scalable/actions; they are
+// the same Material shapes the Android client uses, so both clients look
+// alike. A missing icon package (running from a build tree, or an older
+// install) falls back to the theme name instead of showing a broken image.
 const char* IconFor(const std::string& id) {
-  if (id == "home") return "go-home-symbolic";
-  if (id == "news") return "x-office-document-symbolic";
-  if (id == "contact") return "system-users-symbolic";
-  if (id == "platform") return "network-workgroup-symbolic";
-  if (id == "forum") return "chat-message-new-symbolic";
-  if (id == "me") return "avatar-default-symbolic";
-  if (id == "plugins") return "application-x-addon-symbolic";
-  return "application-x-executable-symbolic";
+  static const std::map<std::string, std::pair<const char*, const char*>> kIcons = {
+      {"home", {"spark-home-symbolic", "go-home-symbolic"}},
+      {"news", {"spark-news-symbolic", "x-office-document-symbolic"}},
+      {"contact", {"spark-contact-symbolic", "system-users-symbolic"}},
+      {"members", {"spark-members-symbolic", "system-users-symbolic"}},
+      {"platform", {nullptr, "network-workgroup-symbolic"}},
+      {"forum", {"spark-forum-symbolic", "chat-message-new-symbolic"}},
+      {"search", {"spark-search-symbolic", "system-search-symbolic"}},
+      {"notices", {"spark-notices-symbolic",
+                   "preferences-system-notifications-symbolic"}},
+      {"me", {"spark-me-symbolic", "avatar-default-symbolic"}},
+      {"plugins", {nullptr, "application-x-addon-symbolic"}},
+  };
+  const auto it = kIcons.find(id);
+  if (it == kIcons.end()) return "application-x-executable-symbolic";
+  const char* custom = it->second.first;
+  if (custom != nullptr) {
+    GtkIconTheme* theme = gtk_icon_theme_get_for_display(
+        gdk_display_get_default());
+    if (theme != nullptr && gtk_icon_theme_has_icon(theme, custom)) {
+      return custom;
+    }
+  }
+  return it->second.second;
 }
 
 // Picks a label from a plugin-provided {"zh-cn":"..","en-us":".."} object.

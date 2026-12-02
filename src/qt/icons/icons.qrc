@@ -1,0 +1,36 @@
+<RCC>
+  <qresource prefix="/spark/icons">
+    <file>spark-contact-symbolic-16.png</file>
+    <file>spark-contact-symbolic-22.png</file>
+    <file>spark-contact-symbolic-32.png</file>
+    <file>spark-contact-symbolic-48.png</file>
+    <file>spark-forum-symbolic-16.png</file>
+    <file>spark-forum-symbolic-22.png</file>
+    <file>spark-forum-symbolic-32.png</file>
+    <file>spark-forum-symbolic-48.png</file>
+    <file>spark-home-symbolic-16.png</file>
+    <file>spark-home-symbolic-22.png</file>
+    <file>spark-home-symbolic-32.png</file>
+    <file>spark-home-symbolic-48.png</file>
+    <file>spark-me-symbolic-16.png</file>
+    <file>spark-me-symbolic-22.png</file>
+    <file>spark-me-symbolic-32.png</file>
+    <file>spark-me-symbolic-48.png</file>
+    <file>spark-members-symbolic-16.png</file>
+    <file>spark-members-symbolic-22.png</file>
+    <file>spark-members-symbolic-32.png</file>
+    <file>spark-members-symbolic-48.png</file>
+    <file>spark-news-symbolic-16.png</file>
+    <file>spark-news-symbolic-22.png</file>
+    <file>spark-news-symbolic-32.png</file>
+    <file>spark-news-symbolic-48.png</file>
+    <file>spark-notices-symbolic-16.png</file>
+    <file>spark-notices-symbolic-22.png</file>
+    <file>spark-notices-symbolic-32.png</file>
+    <file>spark-notices-symbolic-48.png</file>
+    <file>spark-search-symbolic-16.png</file>
+    <file>spark-search-symbolic-22.png</file>
+    <file>spark-search-symbolic-32.png</file>
+    <file>spark-search-symbolic-48.png</file>
+  </qresource>
+</RCC>

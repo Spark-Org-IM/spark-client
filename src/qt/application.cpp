@@ -10,12 +10,15 @@
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPlainTextEdit>
+#include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSplitter>
@@ -25,6 +28,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -51,6 +55,55 @@ QString PluginName(const std::vector<PluginInfo>& plugins,
     }
   }
   return Q(pluginId);
+}
+
+// Navigation glyphs are the Material icons from the Android client, shipped
+// as white-on-transparent PNG masks (packaging/icons/render-qt-icons.py), so
+// Qt can tint them with the palette. Qt has no equivalent of GTK's automatic
+// -symbolic recolouring, and the qsvg plugin is not part of the Windows Qt
+// base install, hence PNG rather than the SVG.
+QPixmap TintedMask(const QString& path, const QColor& color) {
+  const QPixmap mask(path);
+  if (mask.isNull()) return mask;
+  QPixmap tinted(mask.size());
+  tinted.fill(Qt::transparent);
+  QPainter painter(&tinted);
+  painter.drawPixmap(0, 0, mask);
+  painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+  painter.fillRect(tinted.rect(), color);
+  return tinted;
+}
+
+QIcon PageIcon(const std::string& id) {
+  static const std::map<std::string, std::string> kNames = {
+      {"home", "spark-home-symbolic"},
+      {"news", "spark-news-symbolic"},
+      {"contact", "spark-contact-symbolic"},
+      {"members", "spark-members-symbolic"},
+      {"forum", "spark-forum-symbolic"},
+      {"search", "spark-search-symbolic"},
+      {"notices", "spark-notices-symbolic"},
+      {"me", "spark-me-symbolic"},
+  };
+  const auto it = kNames.find(id);
+  if (it == kNames.end()) return QIcon();
+
+  const QPalette palette = QApplication::palette();
+  const QColor normal = palette.color(QPalette::WindowText);
+  const QColor selected = palette.color(QPalette::HighlightedText);
+  const QColor disabled = palette.color(QPalette::Disabled, QPalette::WindowText);
+
+  QIcon icon;
+  const QString base = ":/spark/icons/" + Q(it->second.c_str());
+  for (int size : {16, 22, 32, 48}) {
+    const QString path = base + "-" + QString::number(size) + ".png";
+    // Selected keeps the icon legible on the highlight colour; Disabled dims
+    // the collapsed entries to match their greyed-out labels.
+    icon.addPixmap(TintedMask(path, normal), QIcon::Normal);
+    icon.addPixmap(TintedMask(path, selected), QIcon::Selected);
+    icon.addPixmap(TintedMask(path, disabled), QIcon::Disabled);
+  }
+  return icon;
 }
 
 // Reads a settings value as the string the form widgets use.
@@ -390,6 +443,7 @@ void Application::RebuildSidebar() {
     }
     auto* row = new QListWidgetItem(label, sidebar_);
     row->setData(Qt::UserRole, Q(item.id));
+    if (item.kind == TopBarItem::Kind::Page) row->setIcon(PageIcon(item.id));
   };
 
   // Expanded entries first, then the collapsed ones under a dim, disabled

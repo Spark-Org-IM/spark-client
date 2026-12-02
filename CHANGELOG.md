@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.5
+
+### 变更
+
+- GTK 与 Qt 侧栏改用安卓客户端同一套 Material 页面图标（Apache-2.0）：
+  GTK 装进 `hicolor/scalable/actions/` 并优先使用 `spark-<页面>-symbolic`，
+  找不到时退回系统主题；Qt 把 PNG 蒙版编进资源、按调色板上色，Windows
+  包不需要额外的图标文件。通知、成员等扩展页也有了对应图标。
+
 ## 0.6.0
 
 ### 变更

@@ -252,6 +252,13 @@ if(SPARK_TUI_BUILD_GTK)
   install(FILES packaging/spark-gtk.desktop
           DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
           COMPONENT gtk)
+  # Navigation glyphs shared with the Android client. IconFor() looks these
+  # names up first and falls back to the icon theme when they are absent.
+  file(GLOB SPARK_GTK_ICONS
+       "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons/*.svg")
+  install(FILES ${SPARK_GTK_ICONS}
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/actions"
+          COMPONENT gtk)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -275,10 +282,15 @@ if(SPARK_TUI_BUILD_QT)
 
   find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
 
+  # The navigation glyphs are compiled in (src/qt/icons/icons.qrc) so the
+  # Windows archive needs no external icon files next to the executable.
+  set(CMAKE_AUTORCC ON)
+
   set(SPARK_QT_APP_SOURCES
     src/qt/entry.cpp
     src/qt/application.cpp
     src/qt/extension_page.cpp
+    src/qt/icons/icons.qrc
     src/qt/me_page.cpp
     src/qt/widgets.cpp
   )

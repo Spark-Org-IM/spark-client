@@ -206,13 +206,14 @@ void Application::BuildPages() {
   for (const PluginPage& page : plugins_.Pages()) {
     pages_.push_back(std::make_unique<ExtensionPage>(ctx, page));
   }
+  pages_.push_back(std::make_unique<MePage>(ctx));
+  // Keep the same sidebar order as GTK: extensions, account, plugin actions.
   if (!pluginActions_.empty()) {
     pages_.push_back(std::make_unique<PluginsPage>(
         ctx, pluginActions_, [this](const PluginAction& action) {
           ShowPluginActionDialog(action);
         }));
   }
-  pages_.push_back(std::make_unique<MePage>(ctx));
   RebuildTopBarItems();
 }
 

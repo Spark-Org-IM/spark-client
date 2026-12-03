@@ -1,3 +1,16 @@
+spark-client (0.6.7) trixie; urgency=medium
+
+  * Qt / GTK：设置 →「实例」新增同步源输入框、「保存同步源」与「立即同步」；
+    启动时按 sync_on_start 自动拉取服务源（--no-sync / SPARK_TUI_NO_SYNC 可
+    跳过）。此前两个 GUI 前端只保存 sync_url、从不发起同步，自定义源实际无效。
+  * 服务源同步的编排下沉到核心（src/instance_sync）：快照、后台拉取、UI 线程
+    合并 auto_*、保存与结果分类统一由核心负责，TUI / Qt / GTK 共用一份实现。
+    地址变更仍提示重启后生效；令牌被拒或新地址不可达时保留原地址。
+  * TUI 启动同步保留 generation 语义：同步在飞行中用户改了地址时，过期结果
+    不再覆盖新值。
+
+ -- Jianyin Li <jianyin@sparkorg.dpdns.org>  Thu, 03 Dec 2026 20:40:00 +0800
+
 spark-client (0.6.6) trixie; urgency=medium
 
   * Qt：侧栏折叠项改成“已折叠”子页，和 GTK 一样真正隐藏折叠的入口；

@@ -1,3 +1,21 @@
+spark-client (0.6.8) trixie; urgency=medium
+
+  * 登录与权限：Qt / GTK 退出登录会先用旧令牌撤销服务端令牌再清本地；
+    GTK 补齐设备码登录与退出，不再需要先在终端运行 spark-tui。登录、
+    登出、401 后立即重建受 scope 限制的插件动作、顶栏与侧栏，权限界面
+    不再陈旧。
+  * 插件登录：`auth_login` / `auth_logout` 不再在 worker 线程直接写配置，
+    凭据交给前端在 UI 线程落盘，避免与设置保存竞争；插件可见的 JSON 不变。
+  * 配置并发：TUI 与 GTK / Qt 同时运行时，保存会加锁并按字段三方合并，
+    另一个前端刚写入的令牌或地址不会被整文件覆盖；临时文件按进程命名。
+  * GTK / Qt 设置：同步结果区分令牌被拒、不可达与地址变更，不再一律报
+    “已是最新”；主服务器变更立即生效；可手动覆盖主站 / 状态页 / 论坛地址，
+    换论坛地址前先用现有令牌探测；设置页可直接登录、退出内置论坛。
+  * 扩展设置 `number` 类型按数值保存（与 TUI 一致）；GTK 是否显示原始
+    JSON 现在跟随 `show_raw_details`。
+
+ -- Jianyin Li <jianyin@sparkorg.dpdns.org>  Thu, 03 Dec 2026 22:45:00 +0800
+
 spark-client (0.6.7) trixie; urgency=medium
 
   * Qt / GTK：设置 →「实例」新增同步源输入框、「保存同步源」与「立即同步」；

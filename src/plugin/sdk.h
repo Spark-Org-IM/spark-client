@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <new>
 #include <string>
 #include <utility>
@@ -10,6 +11,41 @@
 #include "plugin/api.h"
 
 namespace spark::plugin {
+
+namespace detail {
+
+// Minimal JSON string escaping for the header object built by Host::Request.
+// The SDK stays header-only and dependency-free here: plugins already ship
+// their own JSON library, but an installed SDK header must not require one.
+inline std::string JsonString(const std::string& value) {
+  static const char kHex[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(value.size() + 2);
+  out += '"';
+  for (const unsigned char c : value) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20) {
+          out += "\\u00";
+          out += kHex[c >> 4];
+          out += kHex[c & 0x0f];
+        } else {
+          out += static_cast<char>(c);
+        }
+    }
+  }
+  out += '"';
+  return out;
+}
+
+}  // namespace detail
 
 // Convenience wrapper around the host callbacks. Plugins only see this and
 // never the host's Config / ApiClient objects.
@@ -47,6 +83,34 @@ class Host {
     if (service == "forum") return ForumRequest(method, path, body);
     if (service == "api") return ApiRequest(method, path, body);
     return {};
+  }
+
+  // Appended ABI 2 callback: same as Request(), plus request headers such as
+  // {"If-Match": "3"}. Falls back to Request() without headers on an older
+  // host, so callers can treat the conditional write as best effort.
+  std::string Request(const std::string& service, const std::string& method,
+                      const std::string& path, const std::string& body,
+                      const std::map<std::string, std::string>& headers) const {
+    if (headers.empty()) return Request(service, method, path, body);
+    if (api_ == nullptr ||
+        !HasField(&spark_host_api::request_with_headers) ||
+        api_->request_with_headers == nullptr) {
+      return Request(service, method, path, body);
+    }
+    std::string object = "{";
+    bool first = true;
+    for (const auto& header : headers) {
+      if (!first) object += ',';
+      first = false;
+      object += detail::JsonString(header.first);
+      object += ':';
+      object += detail::JsonString(header.second);
+    }
+    object += '}';
+    char* raw = api_->request_with_headers(
+        api_->userdata, service.c_str(), method.c_str(), path.c_str(),
+        object.c_str(), body.empty() ? nullptr : body.c_str());
+    return Take(raw);
   }
 
   std::string Settings() const {

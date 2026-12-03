@@ -25,6 +25,13 @@
 //      server descriptor. Every ABI 2 field is appended to the end of its
 //      struct, so an ABI 1 module keeps working as long as the host only
 //      reads fields covered by the module's `struct_size`.
+//
+// Appended within ABI 2 (no version bump, because every side probes
+// `struct_size`):
+//   * `request_with_headers`: `request` plus a JSON object of extra request
+//     headers, for conditional writes such as `If-Match`. A module built
+//     against a newer SDK simply gets no headers on a host that predates the
+//     field, so the conditional write degrades to an unconditional one.
 
 #define SPARK_PLUGIN_ABI_VERSION 2u
 
@@ -128,6 +135,20 @@ typedef struct spark_host_api {
   // exactly like the built-in contact page did. Returns 1 on success. Only
   // key material, never a file path or command.
   int (*import_pgp)(void* userdata, const char* armored_key);
+
+  // ---- ABI 2, appended after the initial release (append only) ----
+  //
+  // Same transport as `request`, with extra headers for the one request.
+  // `headers_json` is a JSON object of string values, e.g.
+  // {"If-Match":"3"} or {"If-None-Match":"*"}; NULL or "{}" means none.
+  // Header names are validated by the host: hop-by-hop and credential
+  // headers (Authorization, Host, Cookie, Content-Length, ...) are rejected
+  // with {"error":{"code":"invalid_header",...}}, so a module can add
+  // conditional headers but cannot replace the host's credentials.
+  char* (*request_with_headers)(void* userdata, const char* service,
+                                const char* method, const char* path,
+                                const char* headers_json,
+                                const char* body_json);
 } spark_host_api;
 
 // Table exported by the plugin. Modules must keep this layout stable: fields

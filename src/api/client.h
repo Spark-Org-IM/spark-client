@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -38,18 +39,24 @@ class ApiClient {
 
   // Generic authenticated JSON request used by plugins and the extension
   // console. `path` is an absolute API path such as "/api/v2/news/save".
+  // `headers` are extra request headers supplied by a plugin (for example
+  // If-Match); the host validates them before they reach this layer.
   Result<nlohmann::json> RawRequest(const std::string& method,
                                     const std::string& path,
                                     const nlohmann::json& body =
-                                        nlohmann::json::object());
+                                        nlohmann::json::object(),
+                                    const std::map<std::string, std::string>&
+                                        headers = {});
 
  private:
   using Query = std::vector<std::pair<std::string, std::string>>;
 
-  Result<nlohmann::json> GetJson(const std::string& path,
-                                 const Query& query = {});
-  Result<nlohmann::json> PostJson(const std::string& path,
-                                  const nlohmann::json& body);
+  Result<nlohmann::json> GetJson(
+      const std::string& path, const Query& query = {},
+      const std::map<std::string, std::string>& headers = {});
+  Result<nlohmann::json> PostJson(
+      const std::string& path, const nlohmann::json& body,
+      const std::map<std::string, std::string>& headers = {});
   Result<nlohmann::json> HandleResponse(int status, const std::string& body);
   void ApplyBaseUrlLocked();
 

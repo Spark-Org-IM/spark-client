@@ -1,3 +1,21 @@
+spark-client (0.6.6) trixie; urgency=medium
+
+  * Qt：侧栏折叠项改成“已折叠”子页，和 GTK 一样真正隐藏折叠的入口；
+    顺带修正页面图标一直为空的问题（此前用带 "page:" 前缀的 id 查图标）。
+  * Qt：窗口窄于 700 逻辑像素时自动收起侧栏，变宽时自动展开，不覆盖用户
+    手动开关；设置窗口改为单实例非模态，并从设置打开“顶栏元素”时以其为
+    父窗口；全局快捷键只在主窗口激活时生效。
+  * Qt：插件动作总览页、侧栏开关、☰ 刷新、更完整的关于对话框，导航顺序
+    与 GTK 一致（扩展、我的、插件动作）。
+  * 插件代理新增 `request_with_headers`（ABI 2 追加）：扩展可以给单次请求
+    带 `If-Match` 等条件头，方便接服务端的乐观锁；`Authorization`、`Host`
+    等由宿主管理的头会被拒绝。SDK 对应 `Host::Request(..., headers)`，旧
+    宿主没有该回调时自动退回不带头的请求。
+  * 插件代理把 2xx 的空响应体（如 `DELETE` 的 204）当作成功并返回 `{}`，
+    不再报 `invalid_json`。
+
+ -- Jianyin Li <jianyin@sparkorg.dpdns.org>  Thu, 03 Dec 2026 12:30:00 +0800
+
 spark-client (0.6.5) trixie; urgency=medium
 
   * 侧栏图标改用安卓客户端同一套 Material 图标（Apache-2.0）：GTK 装进

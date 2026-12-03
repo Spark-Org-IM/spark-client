@@ -1,6 +1,7 @@
 #include "plugin/host.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -165,6 +166,70 @@ std::optional<std::string> NormalizeVerb(const char* method) {
   return verb;
 }
 
+// Request headers an extension may add. Connection-level and credential
+// headers stay owned by the host: a module may set `If-Match` or an
+// `Accept-Language`, but never replace the user's token or the destination.
+bool IsReservedHeader(const std::string& lower_name) {
+  static const char* const kReserved[] = {
+      "authorization", "cookie",       "set-cookie", "host",
+      "content-length", "content-type", "connection", "transfer-encoding",
+      "upgrade",       "proxy-authorization",
+  };
+  for (const char* reserved : kReserved) {
+    if (lower_name == reserved) return true;
+  }
+  return false;
+}
+
+bool ParseRequestHeaders(const char* headers_json,
+                         std::map<std::string, std::string>& out,
+                         std::string& error) {
+  if (headers_json == nullptr || *headers_json == '\0') return true;
+  const nlohmann::json parsed =
+      nlohmann::json::parse(headers_json, nullptr, false);
+  if (parsed.is_discarded() || !parsed.is_object()) {
+    error = "request headers must be a JSON object";
+    return false;
+  }
+  for (auto it = parsed.begin(); it != parsed.end(); ++it) {
+    const std::string name = it.key();
+    if (name.empty()) {
+      error = "request header name is empty";
+      return false;
+    }
+    for (const char c : name) {
+      if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-') {
+        error = "invalid request header name: " + name;
+        return false;
+      }
+    }
+    std::string lower = name;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+    });
+    if (IsReservedHeader(lower)) {
+      error = "header is managed by the host: " + name;
+      return false;
+    }
+    if (!it.value().is_string()) {
+      error = "request header values must be strings";
+      return false;
+    }
+    out[name] = it.value().get<std::string>();
+  }
+  return true;
+}
+
+httplib::Headers WithExtraHeaders(
+    httplib::Headers headers,
+    const std::map<std::string, std::string>& extra) {
+  for (const auto& [name, value] : extra) {
+    headers.erase(name);
+    headers.emplace(name, value);
+  }
+  return headers;
+}
+
 // Sends one JSON request and turns the response into the same
 // {"error":{"status":..,"code":..,"message":..}} payload every host callback
 // uses. `what` names the backend in human-readable messages.
@@ -223,6 +288,9 @@ std::string HttpJson(const std::string& baseUrl, bool insecure,
          {{"status", res->status}, {"code", code}, {"message", message}}}};
     return error.dump();
   }
+  // DELETE and similar actions answer 204 with no body; an empty 2xx body is
+  // success, not a parse failure. Extensions get an empty object.
+  if (res->body.empty()) return "{}";
   if (parsed.is_discarded()) {
     return ErrorPayload("invalid_json",
                         std::string(what) + " returned invalid JSON");
@@ -423,6 +491,7 @@ int PluginHost::LoadFile(const std::string& path) {
   module->api.plugin_settings_save = &PluginHost::PluginSettingsSaveThunk;
   module->api.open_external = &PluginHost::OpenExternalThunk;
   module->api.import_pgp = &PluginHost::ImportPgpThunk;
+  module->api.request_with_headers = &PluginHost::RequestWithHeadersThunk;
 
   spark_plugin* instance = api->create(&module->api);
   if (instance == nullptr) {
@@ -1131,7 +1200,8 @@ bool PluginHost::Run(const std::string& pluginId, const std::string& action,
 }
 
 std::string PluginHost::RequestJson(const char* service, const char* method,
-                                    const char* path, const char* body) const {
+                                    const char* path, const char* headers_json,
+                                    const char* body) const {
   if (method == nullptr || path == nullptr) {
     return ErrorPayload("invalid_argument", "missing method or path");
   }
@@ -1142,8 +1212,13 @@ std::string PluginHost::RequestJson(const char* service, const char* method,
       return ErrorPayload("invalid_json", "request body is not valid JSON");
     }
   }
+  std::map<std::string, std::string> extra;
+  std::string headerError;
+  if (!ParseRequestHeaders(headers_json, extra, headerError)) {
+    return ErrorPayload("invalid_header", headerError);
+  }
   if (service != nullptr && std::strcmp(service, "forum") == 0) {
-    return ForumRequest(method, path, requestBody);
+    return ForumRequest(method, path, requestBody, extra);
   }
   if (service != nullptr && std::strcmp(service, "api") != 0) {
     return ErrorPayload("no_service",
@@ -1152,7 +1227,7 @@ std::string PluginHost::RequestJson(const char* service, const char* method,
   if (api_ == nullptr) {
     return ErrorPayload("no_api", "API client is not available");
   }
-  auto result = api_->RawRequest(method, path, requestBody);
+  auto result = api_->RawRequest(method, path, requestBody, extra);
   return result.ok ? result.value.dump()
                    : ErrorPayload(result.error.code, result.error.message);
 }
@@ -1160,6 +1235,7 @@ std::string PluginHost::RequestJson(const char* service, const char* method,
 std::string PluginHost::RequestForModule(const Module& module,
                                          const char* service,
                                          const char* method, const char* path,
+                                         const char* headers_json,
                                          const char* body) const {
   // "@self" is resolved through server_json(): the module says which backend
   // it belongs to instead of hard-coding a service name.
@@ -1172,7 +1248,7 @@ std::string PluginHost::RequestForModule(const Module& module,
                             module.id + " declares a host server without a "
                                         "service name");
       }
-      return RequestJson(target.c_str(), method, path, body);
+      return RequestJson(target.c_str(), method, path, headers_json, body);
     }
     if (kind == "custom") {
       if (method == nullptr || path == nullptr) {
@@ -1186,30 +1262,38 @@ std::string PluginHost::RequestForModule(const Module& module,
                               "request body is not valid JSON");
         }
       }
-      return CustomRequest(module, method, path, requestBody);
+      std::map<std::string, std::string> extra;
+      std::string headerError;
+      if (!ParseRequestHeaders(headers_json, extra, headerError)) {
+        return ErrorPayload("invalid_header", headerError);
+      }
+      return CustomRequest(module, method, path, requestBody, extra);
     }
     return ErrorPayload("no_service",
                         module.id + " does not use a server");
   }
-  return RequestJson(service, method, path, body);
+  return RequestJson(service, method, path, headers_json, body);
 }
 
 char* PluginHost::ApiRequestThunk(void* userdata, const char* method,
                                   const char* path, const char* body) {
   auto* module = static_cast<Module*>(userdata);
   if (module == nullptr || module->host == nullptr) return nullptr;
-  return Duplicate(module->host->RequestJson("api", method, path, body));
+  return Duplicate(
+      module->host->RequestJson("api", method, path, nullptr, body));
 }
 
 char* PluginHost::ForumRequestThunk(void* userdata, const char* method,
                                     const char* path, const char* body) {
   auto* module = static_cast<Module*>(userdata);
   if (module == nullptr || module->host == nullptr) return nullptr;
-  return Duplicate(module->host->RequestJson("forum", method, path, body));
+  return Duplicate(
+      module->host->RequestJson("forum", method, path, nullptr, body));
 }
 
-std::string PluginHost::ForumRequest(const char* method, const char* path,
-                                     const nlohmann::json& body) const {
+std::string PluginHost::ForumRequest(
+    const char* method, const char* path, const nlohmann::json& body,
+    const std::map<std::string, std::string>& extra) const {
   if (config_ == nullptr) {
     return ErrorPayload("no_forum", "the forum is not configured");
   }
@@ -1230,13 +1314,14 @@ std::string PluginHost::ForumRequest(const char* method, const char* path,
   if (!config_->forum.token.empty()) {
     headers.emplace("Authorization", "Token " + config_->forum.token);
   }
-  return HttpJson(baseUrl, config_->insecure, headers, *verb, path, body,
-                  "the forum");
+  return HttpJson(baseUrl, config_->insecure, WithExtraHeaders(headers, extra),
+                  *verb, path, body, "the forum");
 }
 
-std::string PluginHost::CustomRequest(const Module& module,
-                                      const char* method, const char* path,
-                                      const nlohmann::json& body) const {
+std::string PluginHost::CustomRequest(
+    const Module& module, const char* method, const char* path,
+    const nlohmann::json& body,
+    const std::map<std::string, std::string>& extra) const {
   const nlohmann::json values = plugin_store::Load(module.id);
   std::string baseUrl =
       values.value("server_url", module.server.value("url", std::string{}));
@@ -1256,8 +1341,9 @@ std::string PluginHost::CustomRequest(const Module& module,
   };
   const std::string token = values.value("token", std::string{});
   if (!token.empty()) headers.emplace("Authorization", "Bearer " + token);
-  return HttpJson(baseUrl, config_ != nullptr && config_->insecure, headers,
-                  *verb, path, body, module.id.c_str());
+  return HttpJson(baseUrl, config_ != nullptr && config_->insecure,
+                  WithExtraHeaders(headers, extra), *verb, path, body,
+                  module.id.c_str());
 }
 
 char* PluginHost::RequestThunk(void* userdata, const char* service,
@@ -1265,8 +1351,18 @@ char* PluginHost::RequestThunk(void* userdata, const char* service,
                                const char* body) {
   auto* module = static_cast<Module*>(userdata);
   if (module == nullptr || module->host == nullptr) return nullptr;
-  return Duplicate(
-      module->host->RequestForModule(*module, service, method, path, body));
+  return Duplicate(module->host->RequestForModule(*module, service, method,
+                                                  path, nullptr, body));
+}
+
+char* PluginHost::RequestWithHeadersThunk(void* userdata, const char* service,
+                                          const char* method, const char* path,
+                                          const char* headers_json,
+                                          const char* body) {
+  auto* module = static_cast<Module*>(userdata);
+  if (module == nullptr || module->host == nullptr) return nullptr;
+  return Duplicate(module->host->RequestForModule(
+      *module, service, method, path, headers_json, body));
 }
 
 char* PluginHost::SettingsThunk(void* userdata) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -220,6 +221,10 @@ class PluginHost {
   static char* RequestThunk(void* userdata, const char* service,
                             const char* method, const char* path,
                             const char* body);
+  static char* RequestWithHeadersThunk(void* userdata, const char* service,
+                                       const char* method, const char* path,
+                                       const char* headers_json,
+                                       const char* body);
   static char* SettingsThunk(void* userdata);
   static void LogThunk(void* userdata, int level, const char* message);
   static void FreeThunk(char* value);
@@ -240,18 +245,21 @@ class PluginHost {
   // `service` is "api" or "forum"; anything else is rejected. "@self" is
   // resolved through the calling module's server descriptor.
   std::string RequestJson(const char* service, const char* method,
-                          const char* path, const char* body) const;
+                          const char* path, const char* headers_json,
+                          const char* body) const;
   std::string RequestForModule(const Module& module, const char* service,
                                const char* method, const char* path,
+                               const char* headers_json,
                                const char* body) const;
   // Proxied Flarum request. The token stays in the host: the extension only
-  // ever sees JSON.
+  // ever sees JSON. `extra` holds caller-supplied headers (If-Match, ...).
   std::string ForumRequest(const char* method, const char* path,
-                           const nlohmann::json& body) const;
+                           const nlohmann::json& body,
+                           const std::map<std::string, std::string>& extra) const;
   // Proxied request to an extension-defined server ("custom" descriptor).
   std::string CustomRequest(const Module& module, const char* method,
-                            const char* path,
-                            const nlohmann::json& body) const;
+                            const char* path, const nlohmann::json& body,
+                            const std::map<std::string, std::string>& extra) const;
 
   ApiClient* api_ = nullptr;
   Config* config_ = nullptr;

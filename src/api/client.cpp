@@ -79,6 +79,20 @@ std::string ApiClient::Token() const {
   return token_;
 }
 
+namespace {
+
+httplib::Headers AddExtraHeaders(
+    httplib::Headers headers,
+    const std::map<std::string, std::string>& extra) {
+  for (const auto& [name, value] : extra) {
+    headers.erase(name);
+    headers.emplace(name, value);
+  }
+  return headers;
+}
+
+}  // namespace
+
 Result<nlohmann::json> ApiClient::HandleResponse(int status,
                                                  const std::string& body) {
   nlohmann::json j = nlohmann::json::parse(body, nullptr, false);
@@ -106,8 +120,9 @@ Result<nlohmann::json> ApiClient::HandleResponse(int status,
   return Result<nlohmann::json>::Ok(std::move(j));
 }
 
-Result<nlohmann::json> ApiClient::GetJson(const std::string& path,
-                                          const Query& query) {
+Result<nlohmann::json> ApiClient::GetJson(
+    const std::string& path, const Query& query,
+    const std::map<std::string, std::string>& extra) {
   std::string origin;
   std::string prefix;
   std::string token;
@@ -132,6 +147,7 @@ Result<nlohmann::json> ApiClient::GetJson(const std::string& path,
   if (!token.empty()) {
     headers.emplace("Authorization", "Bearer " + token);
   }
+  headers = AddExtraHeaders(std::move(headers), extra);
 
   httplib::Params params;
   for (const auto& [key, value] : query) params.emplace(key, value);
@@ -144,8 +160,9 @@ Result<nlohmann::json> ApiClient::GetJson(const std::string& path,
   return HandleResponse(res->status, res->body);
 }
 
-Result<nlohmann::json> ApiClient::PostJson(const std::string& path,
-                                           const nlohmann::json& body) {
+Result<nlohmann::json> ApiClient::PostJson(
+    const std::string& path, const nlohmann::json& body,
+    const std::map<std::string, std::string>& extra) {
   std::string origin;
   std::string prefix;
   std::string token;
@@ -170,6 +187,7 @@ Result<nlohmann::json> ApiClient::PostJson(const std::string& path,
   if (!token.empty()) {
     headers.emplace("Authorization", "Bearer " + token);
   }
+  headers = AddExtraHeaders(std::move(headers), extra);
 
   const std::string full = prefix + path;
   auto res = cli.Post(full.c_str(), headers, body.dump(), "application/json");
@@ -191,17 +209,19 @@ Result<SiteInfo> ApiClient::Site() {
 
 Result<nlohmann::json> ApiClient::Me() { return GetJson("/api/v2/me.json"); }
 
-Result<nlohmann::json> ApiClient::RawRequest(const std::string& method,
-                                             const std::string& path,
-                                             const nlohmann::json& body) {
+Result<nlohmann::json> ApiClient::RawRequest(
+    const std::string& method, const std::string& path,
+    const nlohmann::json& body,
+    const std::map<std::string, std::string>& headers) {
   const std::string normalized = ToLower(Trim(method));
   const std::string target = Trim(path);
   if (target.empty()) {
     return Result<nlohmann::json>::Err({0, "invalid_path", "路径不能为空"});
   }
-  if (normalized == "get") return GetJson(target);
+  if (normalized == "get") return GetJson(target, {}, headers);
   if (normalized == "post") {
-    return PostJson(target, body.is_null() ? nlohmann::json::object() : body);
+    return PostJson(target, body.is_null() ? nlohmann::json::object() : body,
+                    headers);
   }
   return Result<nlohmann::json>::Err(
       {0, "invalid_method", "仅支持 GET / POST"});

@@ -47,6 +47,15 @@ const spark_plugin_api* spark_plugin_entry(uint32_t host_abi_version);
   `"@self"`；未知服务返回 `{"error":{"code":"no_service",...}}`。
   `forum_request` 从 ABI 2 起等价于 `request("forum", ...)`，保留是为了
   ABI 1 插件；
+- `request_with_headers(service, method, path, headers_json, body_json)`
+  （ABI 2 追加，SDK 里是 `Host::Request(..., headers)`）：多带一组请求头，
+  用于 `If-Match` / `If-None-Match` 这类条件写。头名只允许字母、数字和
+  `-`；`Authorization`、`Host`、`Cookie`、`Content-Length` 等由宿主管理的
+  头会被拒绝（`{"error":{"code":"invalid_header",...}}`），插件不能替换
+  用户令牌或改变连接目标。旧宿主没有这个回调时 SDK 自动退回不带头的
+  `request`，条件写退化为普通写；
+- 2xx 的空响应体（例如 `DELETE` 的 204）按成功处理，插件拿到 `{}`，不会
+  因为“不是 JSON”报 `invalid_json`；
 - `settings_json`：实例地址（`main` / `status` / `forum`）、界面语言、插件
   私有数据目录；`forum` 是论坛地址，**不含令牌**；
 - `log`；

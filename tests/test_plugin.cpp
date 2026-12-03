@@ -46,6 +46,10 @@ struct FakeHost {
   int loginCalls = 0;
   std::string lastCredentials;
   std::string settings = "{\"values\":{}}";
+  int plainRequests = 0;
+  int headerRequests = 0;
+  std::string lastHeaders;
+  std::string lastBody;
 };
 
 char* Dup(const std::string& value) {
@@ -74,6 +78,24 @@ char* FakeAuthLogin(void* userdata, const char* credentials) {
 }
 
 char* FakeAuthLogout(void*) { return Dup(R"({"ok":true})"); }
+
+char* FakeRequest(void* userdata, const char*, const char*, const char*,
+                  const char* body) {
+  auto* self = static_cast<FakeHost*>(userdata);
+  ++self->plainRequests;
+  self->lastBody = body == nullptr ? "" : body;
+  return Dup(R"({"ok":true})");
+}
+
+char* FakeRequestWithHeaders(void* userdata, const char*, const char*,
+                             const char*, const char* headers_json,
+                             const char* body) {
+  auto* self = static_cast<FakeHost*>(userdata);
+  ++self->headerRequests;
+  self->lastHeaders = headers_json == nullptr ? "" : headers_json;
+  self->lastBody = body == nullptr ? "" : body;
+  return Dup(R"({"ok":true})");
+}
 
 char* FakePluginSettings(void* userdata) {
   auto* self = static_cast<FakeHost*>(userdata);
@@ -214,6 +236,60 @@ int main() {
             R"({"page_size":"30"})" ||
         fake.settings != R"({"page_size":"30"})") {
       return Fail("plugin settings save was not forwarded to the host");
+    }
+  }
+
+  // Appended ABI 2 field: a host that has request_with_headers must forward
+  // the headers as a JSON object; an older host silently degrades to the
+  // plain request so a conditional write still works (unconditionally).
+  {
+    FakeHost fake;
+    spark_host_api full{};
+    full.struct_size = sizeof(spark_host_api);
+    full.abi_version = SPARK_PLUGIN_ABI_VERSION;
+    full.userdata = &fake;
+    full.request = &FakeRequest;
+    full.request_with_headers = &FakeRequestWithHeaders;
+    spark::plugin::Host sdk(&full);
+
+    const std::string reply =
+        sdk.Request("api", "POST", "/api/v2/news/save", R"({"slug":"x"})",
+                    {{"If-Match", "W/\"3\""}, {"Accept-Language", "zh-cn"}});
+    if (reply != R"({"ok":true})" || fake.headerRequests != 1 ||
+        fake.plainRequests != 0) {
+      return Fail("request_with_headers was not used");
+    }
+    const nlohmann::json headers =
+        nlohmann::json::parse(fake.lastHeaders, nullptr, false);
+    if (!headers.is_object() ||
+        headers.value("If-Match", std::string{}) != "W/\"3\"" ||
+        headers.value("Accept-Language", std::string{}) != "zh-cn") {
+      return Fail("request headers were not forwarded as JSON");
+    }
+    if (fake.lastBody != R"({"slug":"x"})") {
+      return Fail("request body was not forwarded");
+    }
+    sdk.Request("api", "GET", "/api/v2/site.json");
+    if (fake.plainRequests != 1 || fake.headerRequests != 1) {
+      return Fail("a request without headers must use the plain callback");
+    }
+  }
+  {
+    FakeHost fake;
+    spark_host_api legacy{};
+    legacy.struct_size =
+        offsetof(spark_host_api, request_with_headers);
+    legacy.abi_version = SPARK_PLUGIN_ABI_VERSION;
+    legacy.userdata = &fake;
+    legacy.request = &FakeRequest;
+    spark::plugin::Host sdk(&legacy);
+
+    const std::string reply =
+        sdk.Request("api", "POST", "/api/v2/news/save", "{}",
+                    {{"If-Match", "3"}});
+    if (reply != R"({"ok":true})" || fake.headerRequests != 0 ||
+        fake.plainRequests != 1) {
+      return Fail("headers must degrade to the plain request on an old host");
     }
   }
 

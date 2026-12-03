@@ -30,10 +30,15 @@ struct InstanceSyncApply {
 // auto_* values on the UI thread and saves the config when the sync succeeded.
 // `done` is posted back through the worker, so frontends may touch widgets.
 //
+// `still_current` is optional. It runs on the UI thread right before the merge
+// and lets a frontend drop a result that a newer user action has superseded;
+// when it returns false nothing is written and `done` is not called.
+//
 // Call on the UI thread. Callers own the "sync in progress" state and are
 // expected to ignore overlapping calls; the sync never mutates `cfg` on a
 // worker thread.
 void StartInstanceSync(Config& cfg, Worker& worker,
-                       std::function<void(const InstanceSyncApply&)> done);
+                       std::function<void(const InstanceSyncApply&)> done,
+                       std::function<bool()> still_current = nullptr);
 
 }  // namespace spark

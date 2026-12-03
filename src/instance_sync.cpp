@@ -7,15 +7,20 @@
 namespace spark {
 
 void StartInstanceSync(Config& cfg, Worker& worker,
-                       std::function<void(const InstanceSyncApply&)> done) {
+                       std::function<void(const InstanceSyncApply&)> done,
+                       std::function<bool()> still_current) {
   const Config snapshot = cfg;
-  worker.Submit([&cfg, &worker, snapshot, done = std::move(done)]() mutable {
+  worker.Submit([&cfg, &worker, snapshot, done = std::move(done),
+                  still_current = std::move(still_current)]() mutable {
     Config working = snapshot;
     const SyncOutcome outcome = SyncInstanceConfig(working);
-    worker.Post([&cfg, working, outcome,
-                 done = std::move(done)]() mutable {
+    worker.Post([&cfg, working, outcome, done = std::move(done),
+                 still_current = std::move(still_current)]() mutable {
       InstanceSyncApply applied;
       applied.error = outcome.error;
+      // A newer user action may have changed the addresses while the sync was
+      // in flight; in that case both the result and the error are stale.
+      if (still_current && !still_current()) return;
       if (!outcome.success) {
         if (done) done(applied);
         return;

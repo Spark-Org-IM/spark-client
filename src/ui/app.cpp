@@ -601,50 +601,46 @@ void App::StartStartupSync() {
   const int generation = instanceGeneration_;
   const std::string oldMain = cfg_.EffectiveMain();
   SetStatus(T("正在同步服务源…", "Syncing service source…"));
-  StartInstanceSync(cfg_, worker_,
-                    [this, generation, oldMain](
-                        const InstanceSyncApply& applied) {
-                      if (generation != instanceGeneration_) return;
-                      if (!applied.ok) {
-                        SetStatus(T("服务源同步失败: ",
-                                    "Service source sync failed: ") +
-                                  applied.error);
-                        return;
-                      }
-                      if (applied.mainChanged) {
-                        ApplyInstanceChange();
-                        SetStatus(T("主服务器已更新: ",
-                                    "Main server updated: ") +
-                                  applied.mainUrl);
-                      } else if (applied.mainRejected) {
-                        SetStatus(
-                            T("新主服务器不接受旧令牌，已保留 ",
-                              "The new main server rejected the old token; "
-                              "kept ") +
-                            oldMain +
-                            T("；请在设置中退出登录后再切换",
-                              "; sign out in Settings before switching"));
-                      } else if (applied.mainHeld) {
-                        SetStatus(T("服务源已同步；新主服务器不可达，保留 ",
-                                    "Service source synced; new main server "
-                                    "unreachable, kept ") +
-                                  oldMain);
-                      } else if (applied.forumRejected) {
-                        SetStatus(T("新论坛服务器不接受旧令牌，已保留原论坛地址",
-                                    "The new forum server rejected the old "
-                                    "token; kept the old forum address"));
-                      } else if (applied.forumHeld) {
-                        SetStatus(T("新论坛服务器不可达，已保留原论坛地址",
-                                    "The new forum server is unreachable; kept "
-                                    "the old forum address"));
-                      } else if (applied.forumChanged) {
-                        SetStatus(T("论坛地址已更新: ",
-                                    "Forum address updated: ") +
-                                  applied.forumUrl);
-                      } else {
-                        status_.clear();
-                      }
-                    });
+  StartInstanceSync(
+      cfg_, worker_,
+      [this, oldMain](const InstanceSyncApply& applied) {
+        if (!applied.ok) {
+          SetStatus(T("服务源同步失败: ", "Service source sync failed: ") +
+                    applied.error);
+          return;
+        }
+        if (applied.mainChanged) {
+          ApplyInstanceChange();
+          SetStatus(T("主服务器已更新: ", "Main server updated: ") +
+                    applied.mainUrl);
+        } else if (applied.mainRejected) {
+          SetStatus(
+              T("新主服务器不接受旧令牌，已保留 ",
+                "The new main server rejected the old token; kept ") +
+              oldMain +
+              T("；请在设置中退出登录后再切换",
+                "; sign out in Settings before switching"));
+        } else if (applied.mainHeld) {
+          SetStatus(T("服务源已同步；新主服务器不可达，保留 ",
+                      "Service source synced; new main server unreachable, "
+                      "kept ") +
+                    oldMain);
+        } else if (applied.forumRejected) {
+          SetStatus(T("新论坛服务器不接受旧令牌，已保留原论坛地址",
+                      "The new forum server rejected the old token; kept the "
+                      "old forum address"));
+        } else if (applied.forumHeld) {
+          SetStatus(T("新论坛服务器不可达，已保留原论坛地址",
+                      "The new forum server is unreachable; kept the old "
+                      "forum address"));
+        } else if (applied.forumChanged) {
+          SetStatus(T("论坛地址已更新: ", "Forum address updated: ") +
+                    applied.forumUrl);
+        } else {
+          status_.clear();
+        }
+      },
+      [this, generation] { return generation == instanceGeneration_; });
 }
 
 void App::OpenSettings() {

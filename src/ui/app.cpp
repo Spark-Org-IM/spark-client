@@ -12,6 +12,7 @@
 #include <ftxui/component/component.hpp>
 
 #include "instance_sync.h"
+#include "service_source.h"
 #include "plugin/store.h"
 #include "shortcut.h"
 #include "i18n.h"

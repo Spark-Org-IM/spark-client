@@ -14,15 +14,14 @@ namespace spark::plugin {
 
 namespace detail {
 
-// Minimal JSON string escaping for the header object built by Host::Request.
-// The SDK stays header-only and dependency-free here: plugins already ship
+// JSON string escaping shared by the plugin metadata and the request-header
+// object. The SDK stays header-only and dependency-free: plugins already use
 // their own JSON library, but an installed SDK header must not require one.
-inline std::string JsonString(const std::string& value) {
+inline std::string Escape(const std::string& text) {
   static const char kHex[] = "0123456789abcdef";
   std::string out;
-  out.reserve(value.size() + 2);
-  out += '"';
-  for (const unsigned char c : value) {
+  out.reserve(text.size() + 8);
+  for (const unsigned char c : text) {
     switch (c) {
       case '"': out += "\\\""; break;
       case '\\': out += "\\\\"; break;
@@ -41,8 +40,11 @@ inline std::string JsonString(const std::string& value) {
         }
     }
   }
-  out += '"';
   return out;
+}
+
+inline std::string Quote(const std::string& text) {
+  return "\"" + Escape(text) + "\"";
 }
 
 }  // namespace detail
@@ -102,9 +104,9 @@ class Host {
     for (const auto& header : headers) {
       if (!first) object += ',';
       first = false;
-      object += detail::JsonString(header.first);
+      object += detail::Quote(header.first);
       object += ':';
-      object += detail::JsonString(header.second);
+      object += detail::Quote(header.second);
     }
     object += '}';
     char* raw = api_->request_with_headers(
@@ -238,38 +240,6 @@ class Host {
 
   const spark_host_api* api_ = nullptr;
 };
-
-namespace detail {
-
-inline std::string Escape(const std::string& text) {
-  std::string out;
-  out.reserve(text.size() + 8);
-  for (char c : text) {
-    switch (c) {
-      case '"':
-        out += "\\\"";
-        break;
-      case '\\':
-        out += "\\\\";
-        break;
-      case '\n':
-        out += "\\n";
-        break;
-      case '\r':
-        out += "\\r";
-        break;
-      case '\t':
-        out += "\\t";
-        break;
-      default:
-        out += c;
-        break;
-    }
-  }
-  return out;
-}
-
-}  // namespace detail
 
 // Base class for plugin authors. The SDK adapter below turns it into the C
 // ABI table, so implementations keep using idiomatic C++ inside the module.

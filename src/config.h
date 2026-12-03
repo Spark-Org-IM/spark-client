@@ -97,9 +97,15 @@ struct Config {
   // Not serialised; where this config was loaded from / is saved to.
   std::string configPath;
 
+  // Internal: text of the file as this process last saw it, used to merge
+  // concurrent writes from another frontend. Do not edit by hand.
+  mutable std::string savedSnapshot;
+
   // Loads TOML. A missing file yields a default Config; nothing is migrated
   // from older config.json / config.toml files.
   static Config Load(const std::string& path);
+  // Writes the file. If another process changed it since it was loaded, the
+  // fields it changed are kept (three-way merge) instead of being overwritten.
   bool Save() const;
 
   std::string EffectiveMain() const { return instance.EffectiveMain(); }

@@ -4,11 +4,21 @@
 #include <sys/stat.h>
 #endif
 
+#include <atomic>
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <set>
 #include <sstream>
 #include <string_view>
 #include <utility>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
 
 #include <toml++/toml.hpp>
 
@@ -71,6 +81,17 @@ Config Config::Load(const std::string& path) {
     root = toml::parse_file(path);
   } catch (const std::exception&) {
     return cfg;
+  }
+
+  // Keep the raw text: Save() merges fields another frontend may have changed
+  // since this process loaded the file.
+  {
+    std::ifstream snapshot(path);
+    if (snapshot) {
+      std::ostringstream buffer;
+      buffer << snapshot.rdbuf();
+      cfg.savedSnapshot = buffer.str();
+    }
   }
 
   if (const toml::table* instance = root["instance"].as_table()) {
@@ -184,55 +205,69 @@ Config Config::Load(const std::string& path) {
   return cfg;
 }
 
-bool Config::Save() const {
+namespace {
+
+constexpr char kConfigHeader[] =
+    "# spark-client configuration\n"
+    "#\n"
+    "# [instance] sync_url is the services.json source. `main` / `status`\n"
+    "# / `forum` are manual overrides; omit them to follow the sync source.\n"
+    "# auto_main / auto_status / auto_forum are maintained automatically.\n"
+    "\n";
+
+toml::table BuildRoot(const Config& cfg) {
   toml::table instance;
-  instance.insert_or_assign("sync_url", this->instance.syncUrl);
-  instance.insert_or_assign("sync_on_start", syncOnStart);
-  if (this->instance.mainOverride) {
-    instance.insert_or_assign("main", *this->instance.mainOverride);
+  instance.insert_or_assign("sync_url", cfg.instance.syncUrl);
+  instance.insert_or_assign("sync_on_start", cfg.syncOnStart);
+  if (cfg.instance.mainOverride) {
+    instance.insert_or_assign("main", *cfg.instance.mainOverride);
   }
-  if (this->instance.statusOverride) {
-    instance.insert_or_assign("status", *this->instance.statusOverride);
+  if (cfg.instance.statusOverride) {
+    instance.insert_or_assign("status", *cfg.instance.statusOverride);
   }
-  if (this->instance.forumOverride) {
-    instance.insert_or_assign("forum", *this->instance.forumOverride);
+  if (cfg.instance.forumOverride) {
+    instance.insert_or_assign("forum", *cfg.instance.forumOverride);
   }
-  if (this->instance.autoMain) {
-    instance.insert_or_assign("auto_main", *this->instance.autoMain);
+  if (cfg.instance.autoMain) {
+    instance.insert_or_assign("auto_main", *cfg.instance.autoMain);
   }
-  if (this->instance.autoStatus) {
-    instance.insert_or_assign("auto_status", *this->instance.autoStatus);
+  if (cfg.instance.autoStatus) {
+    instance.insert_or_assign("auto_status", *cfg.instance.autoStatus);
   }
-  if (this->instance.autoForum) {
-    instance.insert_or_assign("auto_forum", *this->instance.autoForum);
+  if (cfg.instance.autoForum) {
+    instance.insert_or_assign("auto_forum", *cfg.instance.autoForum);
   }
 
   toml::table ui;
-  if (!language.empty()) ui.insert_or_assign("language", language);
-  ui.insert_or_assign("insecure", insecure);
-  ui.insert_or_assign("show_raw_details", showRawDetails);
+  if (!cfg.language.empty()) ui.insert_or_assign("language", cfg.language);
+  ui.insert_or_assign("insecure", cfg.insecure);
+  ui.insert_or_assign("show_raw_details", cfg.showRawDetails);
 
   toml::table root;
   root.insert_or_assign("instance", std::move(instance));
   root.insert_or_assign("ui", std::move(ui));
 
-  if (!token.Empty()) {
+  if (!cfg.token.Empty()) {
     toml::table auth;
-    auth.insert_or_assign("token", token.plaintext);
-    if (!token.id.empty()) auth.insert_or_assign("token_id", token.id);
-    if (!token.label.empty()) auth.insert_or_assign("token_label", token.label);
-    if (!token.username.empty()) auth.insert_or_assign("username", token.username);
-    if (!token.scopes.empty()) {
+    auth.insert_or_assign("token", cfg.token.plaintext);
+    if (!cfg.token.id.empty()) auth.insert_or_assign("token_id", cfg.token.id);
+    if (!cfg.token.label.empty()) {
+      auth.insert_or_assign("token_label", cfg.token.label);
+    }
+    if (!cfg.token.username.empty()) {
+      auth.insert_or_assign("username", cfg.token.username);
+    }
+    if (!cfg.token.scopes.empty()) {
       toml::array scopes;
-      for (const std::string& scope : token.scopes) scopes.push_back(scope);
+      for (const std::string& scope : cfg.token.scopes) scopes.push_back(scope);
       auth.insert_or_assign("scopes", std::move(scopes));
     }
     root.insert_or_assign("auth", std::move(auth));
   }
 
-  if (!shortcuts.empty()) {
+  if (!cfg.shortcuts.empty()) {
     toml::array bindings;
-    for (const ShortcutBinding& binding : shortcuts) {
+    for (const ShortcutBinding& binding : cfg.shortcuts) {
       toml::table item;
       item.insert_or_assign("id", binding.id);
       item.insert_or_assign("key", binding.key);
@@ -243,17 +278,17 @@ bool Config::Save() const {
     root.insert_or_assign("shortcuts", std::move(shortcuts_table));
   }
 
-  if (!pluginsDisabled.empty()) {
+  if (!cfg.pluginsDisabled.empty()) {
     toml::array disabled;
-    for (const std::string& id : pluginsDisabled) disabled.push_back(id);
+    for (const std::string& id : cfg.pluginsDisabled) disabled.push_back(id);
     toml::table plugins;
     plugins.insert_or_assign("disabled", std::move(disabled));
     root.insert_or_assign("plugins", std::move(plugins));
   }
 
-  if (!topBar.empty()) {
+  if (!cfg.topBar.empty()) {
     toml::array items;
-    for (const TopBarPref& pref : topBar) {
+    for (const TopBarPref& pref : cfg.topBar) {
       toml::table item;
       item.insert_or_assign("id", pref.id);
       item.insert_or_assign("visible", pref.visible);
@@ -265,40 +300,168 @@ bool Config::Save() const {
     root.insert_or_assign("topbar", std::move(topbar));
   }
 
-  if (!forum.Empty()) {
+  if (!cfg.forum.Empty()) {
     toml::table forum_table;
-    forum_table.insert_or_assign("token", forum.token);
-    if (!forum.userId.empty()) {
-      forum_table.insert_or_assign("user_id", forum.userId);
+    forum_table.insert_or_assign("token", cfg.forum.token);
+    if (!cfg.forum.userId.empty()) {
+      forum_table.insert_or_assign("user_id", cfg.forum.userId);
     }
-    if (!forum.username.empty()) {
-      forum_table.insert_or_assign("username", forum.username);
+    if (!cfg.forum.username.empty()) {
+      forum_table.insert_or_assign("username", cfg.forum.username);
     }
-    if (!forum.displayName.empty()) {
-      forum_table.insert_or_assign("display_name", forum.displayName);
+    if (!cfg.forum.displayName.empty()) {
+      forum_table.insert_or_assign("display_name", cfg.forum.displayName);
     }
     root.insert_or_assign("forum", std::move(forum_table));
   }
 
-  std::ostringstream text;
-  text << "# spark-client configuration\n"
-       << "#\n"
-       << "# [instance] sync_url is the services.json source. `main` / `status`\n"
-       << "# / `forum` are manual overrides; omit them to follow the sync source.\n"
-       << "# auto_main / auto_status / auto_forum are maintained automatically.\n"
-       << "\n"
-       << root << "\n";
+  return root;
+}
+
+bool NodeEqual(const toml::node* lhs, const toml::node* rhs) {
+  if (lhs == nullptr || rhs == nullptr) return lhs == rhs;
+  return toml::node_view<const toml::node>(lhs) ==
+         toml::node_view<const toml::node>(rhs);
+}
+
+std::set<std::string> KeysOf(const toml::table& table) {
+  std::set<std::string> keys;
+  for (const auto& entry : table) keys.emplace(entry.first.str());
+  return keys;
+}
+
+// Three-way merge: keep fields another frontend changed since we loaded the
+// file, take our value for everything else. Tables merge recursively so a
+// concurrent token update does not drop our address change (and vice versa).
+toml::table MergeTables(const toml::table& base, const toml::table& disk,
+                        const toml::table& mine) {
+  toml::table merged;
+  std::set<std::string> keys = KeysOf(base);
+  for (const std::string& key : KeysOf(disk)) keys.insert(key);
+  for (const std::string& key : KeysOf(mine)) keys.insert(key);
+
+  const toml::table empty;
+  for (const std::string& key : keys) {
+    const toml::node* b = base.get(key);
+    const toml::node* d = disk.get(key);
+    const toml::node* m = mine.get(key);
+    const toml::table* dt = d == nullptr ? nullptr : d->as_table();
+    const toml::table* mt = m == nullptr ? nullptr : m->as_table();
+    if (dt != nullptr && mt != nullptr) {
+      const toml::table* bt = b == nullptr ? nullptr : b->as_table();
+      merged.insert_or_assign(
+          key, MergeTables(bt == nullptr ? empty : *bt, *dt, *mt));
+      continue;
+    }
+    if (d != nullptr && !NodeEqual(b, d)) {
+      merged.insert_or_assign(key, *d);
+    } else if (m != nullptr) {
+      merged.insert_or_assign(key, *m);
+    }
+  }
+  return merged;
+}
+
+std::string ReadTextFile(const std::string& path) {
+  std::ifstream in(path);
+  if (!in) return {};
+  std::ostringstream buffer;
+  buffer << in.rdbuf();
+  return buffer.str();
+}
+
+// Serialises saves between processes (and frontends) sharing the config file.
+class FileLock {
+ public:
+  explicit FileLock(const std::string& path) {
+#ifndef _WIN32
+    fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd_ >= 0) {
+      while (::flock(fd_, LOCK_EX) != 0 && errno == EINTR) {
+      }
+    }
+#endif
+  }
+  ~FileLock() {
+#ifndef _WIN32
+    if (fd_ >= 0) {
+      ::flock(fd_, LOCK_UN);
+      ::close(fd_);
+    }
+#endif
+  }
+
+  FileLock(const FileLock&) = delete;
+  FileLock& operator=(const FileLock&) = delete;
+
+ private:
+#ifndef _WIN32
+  int fd_ = -1;
+#endif
+};
+
+std::string UniqueTempPath(const std::string& path) {
+  static std::atomic<unsigned long> counter{0};
+  std::string temp = path + ".tmp." + std::to_string(counter.fetch_add(1));
+#ifndef _WIN32
+  temp += "." + std::to_string(static_cast<long>(::getpid()));
+#endif
+  return temp;
+}
+
+}  // namespace
+
+bool Config::Save() const {
+  // Two threads of one frontend (UI + worker) may save at the same time; the
+  // file lock below only covers other processes.
+  static std::mutex save_mutex;
+  std::lock_guard<std::mutex> guard(save_mutex);
+
+  const toml::table mine = BuildRoot(*this);
 
   const std::filesystem::path target(configPath);
   const std::filesystem::path dir = target.parent_path();
   if (!dir.empty() && !EnsureDirectory(dir.string())) return false;
 
-  const std::string tmp = configPath + ".tmp";
+  // Hold the lock across read-merge-write so a concurrent frontend cannot
+  // rename a new file in between.
+  FileLock lock(configPath + ".lock");
+
+  const std::string disk_text = ReadTextFile(configPath);
+  toml::table merged = mine;
+  if (!disk_text.empty() && disk_text != savedSnapshot) {
+    toml::table disk;
+    try {
+      disk = toml::parse(disk_text);
+    } catch (const std::exception&) {
+      disk = toml::table{};
+    }
+    if (!disk.empty()) {
+      toml::table base;
+      if (!savedSnapshot.empty()) {
+        try {
+          base = toml::parse(savedSnapshot);
+        } catch (const std::exception&) {
+        }
+      }
+      merged = MergeTables(base, disk, mine);
+    }
+  }
+
+  std::ostringstream text;
+  text << kConfigHeader << merged << "\n";
+
+  const std::string tmp = UniqueTempPath(configPath);
   {
     std::ofstream out(tmp, std::ios::trunc);
     if (!out) return false;
     out << text.str();
-    if (!out) return false;
+    if (!out) {
+      out.close();
+      std::error_code ignored;
+      std::filesystem::remove(tmp, ignored);
+      return false;
+    }
   }
 #ifdef _WIN32
   // Windows has no POSIX mode bits; keep the file writable by the owner.
@@ -316,6 +479,7 @@ bool Config::Save() const {
     std::filesystem::remove(tmp, ec);
     return false;
   }
+  savedSnapshot = text.str();
   return true;
 }
 

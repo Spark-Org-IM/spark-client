@@ -100,7 +100,8 @@ SPARK_TUI_NO_SYNC=1 \
 ## 配置
 
 默认配置文件：`~/.config/spark-client/main.toml`（可用 `--config` 或
-`SPARK_TUI_CONFIG` 覆盖）。
+`SPARK_TUI_CONFIG` 覆盖）。TUI 与 GTK / Qt 同时运行时，保存会加锁并按字段
+三方合并：另一个前端刚写入的令牌、地址或设置不会被整文件覆盖。
 
 Windows 下使用 `%APPDATA%\spark-client\main.toml`；外部编辑器默认
 `notepad`，可用 `EDITOR` / `VISUAL` 覆盖。导入 PGP 公钥需要 `gpg`

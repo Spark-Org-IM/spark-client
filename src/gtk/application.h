@@ -18,7 +18,7 @@ namespace spark::gtk {
 
 class Application {
  public:
-  Application(AdwApplication* app, Config config);
+  Application(AdwApplication* app, Config config, bool startup_sync = true);
   ~Application();
 
   Application(const Application&) = delete;
@@ -38,6 +38,7 @@ class Application {
   // Shows the messages extensions queued through the host.
   void DrainPluginNotifications();
   void ShowSettings();
+  void StartStartupSync();
   void ShowAbout();
   void ShowTopBarSettings();
 
@@ -93,6 +94,8 @@ class Application {
   static void OnLanguageChanged(GObject* object, GParamSpec* spec,
                                 gpointer data);
   static void OnRawToggled(GObject* object, GParamSpec* spec, gpointer data);
+  static void OnSaveSyncSource(GtkButton* button, gpointer data);
+  static void OnSyncNow(GtkButton* button, gpointer data);
   static void OnExtensionToggled(GObject* object, GParamSpec* spec,
                                  gpointer data);
   void ShowExtensionSettings(const std::string& pluginId);
@@ -114,6 +117,8 @@ class Application {
   std::vector<TopBarItem> topbar_;
   std::unique_ptr<Worker> worker_;
   std::atomic<bool> running_{true};
+  bool startup_sync_ = true;
+  bool syncing_ = false;
 
   GtkWidget* window_ = nullptr;
   GtkWidget* navigation_ = nullptr;

@@ -24,7 +24,9 @@ namespace spark::qt {
 
 class Application : public QObject {
  public:
-  explicit Application(Config config);
+  // `startup_sync` mirrors --no-sync: when false the service source is not
+  // fetched on launch, but the settings page can still sync on demand.
+  explicit Application(Config config, bool startup_sync = true);
   ~Application() override;
 
   Application(const Application&) = delete;
@@ -44,6 +46,7 @@ class Application : public QObject {
   void Toast(const std::string& message);
   void DrainPluginNotifications();
   void ShowSettings();
+  void StartStartupSync();
   void ShowAbout();
   void ShowPluginActionDialog(const PluginAction& action);
   void ShowExtensionSettings(const std::string& pluginId);
@@ -83,6 +86,8 @@ class Application : public QObject {
   std::vector<PluginAction> pluginActions_;
   std::vector<TopBarItem> topbar_;
   std::unique_ptr<Worker> worker_;
+  bool startup_sync_ = true;
+  bool syncing_ = false;
   std::atomic<bool> running_{true};
 
   QMainWindow* window_ = nullptr;

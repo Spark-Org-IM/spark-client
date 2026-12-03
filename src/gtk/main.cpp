@@ -83,7 +83,8 @@ int main(int argc, char** argv) {
   {
     // The Application owns the worker pool and every page. Destroy it before
     // dropping the GApplication so widgets are torn down in a known order.
-    spark::gtk::Application application(app, std::move(config));
+    spark::gtk::Application application(app, std::move(config),
+                                        !opts.noSync);
     g_signal_connect(app, "activate", G_CALLBACK(OnActivate), &application);
     // Our options are already applied above; GTK would reject them as
     // unknown, so hand the application only the program name.

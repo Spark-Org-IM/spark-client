@@ -19,6 +19,7 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPixmap>
+#include <QPointer>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
@@ -41,6 +42,7 @@
 #include "qt/me_page.h"
 #include "qt/plugins_page.h"
 #include "qt/widgets.h"
+#include "service_source.h"
 #include "shortcut.h"
 #include "topbar.h"
 #include "util.h"
@@ -152,10 +154,11 @@ bool TextInputHasFocus() {
 
 }  // namespace
 
-Application::Application(Config config)
+Application::Application(Config config, bool startup_sync)
     : config_(std::move(config)),
       api_(config_.EffectiveMain(), config_.insecure, config_.token.plaintext),
       plugins_(&api_, &config_) {
+  startup_sync_ = startup_sync;
   plugins_.LoadAll();
   worker_ = std::make_unique<Worker>([this] {
     PostToMainThread([this] {
@@ -172,10 +175,41 @@ Application::~Application() {
 }
 
 void Application::Activate() {
-  if (window_ == nullptr) BuildWindow();
+  if (window_ == nullptr) {
+    BuildWindow();
+    StartStartupSync();
+  }
   window_->show();
   window_->raise();
   window_->activateWindow();
+}
+
+void Application::StartStartupSync() {
+  if (!startup_sync_ || !config_.syncOnStart || syncing_) return;
+  syncing_ = true;
+  const Config snapshot = config_;
+  const PageContext ctx = MakeContext();
+  worker_->Submit([this, snapshot, ctx] {
+    Config working = snapshot;
+    const SyncOutcome outcome = SyncInstanceConfig(working);
+    PostToMainThread([this, working, outcome, ctx] {
+      syncing_ = false;
+      if (!outcome.success) return;
+      const std::string oldMain = config_.EffectiveMain();
+      const std::string oldForum = config_.EffectiveForum();
+      config_.instance.autoMain = working.instance.autoMain;
+      config_.instance.autoStatus = working.instance.autoStatus;
+      config_.instance.autoForum = working.instance.autoForum;
+      config_.Save();
+      const bool changed = config_.EffectiveMain() != oldMain ||
+                           config_.EffectiveForum() != oldForum;
+      if (changed) {
+        Toast(T(ctx, "服务源已同步；地址变更将在重启后生效",
+                 "Service source synced; address changes take effect after a "
+                 "restart"));
+      }
+    });
+  });
 }
 
 PageContext Application::MakeContext() {
@@ -1018,6 +1052,9 @@ void Application::ShowSettings() {
 
   add_section(T(ctx, "实例", "Instances"));
   auto* instances = new QFormLayout;
+  auto* sync_edit = new QLineEdit(Q(config_.instance.syncUrl));
+  sync_edit->setPlaceholderText(Q(kDefaultSyncUrl));
+  instances->addRow(Q(T(ctx, "同步源", "Sync source")), sync_edit);
   instances->addRow(Q(T(ctx, "主服务器", "Main server")),
                     MakeLabel(Q(config_.EffectiveMain()), true, true));
   instances->addRow(Q(T(ctx, "状态服务器", "Status server")),
@@ -1025,6 +1062,93 @@ void Application::ShowSettings() {
   instances->addRow(Q(T(ctx, "论坛", "Forum")),
                     MakeLabel(Q(config_.EffectiveForum()), true, true));
   layout->addLayout(instances);
+
+  auto* source_row = new QWidget;
+  auto* source_layout = new QHBoxLayout(source_row);
+  source_layout->setContentsMargins(0, 0, 0, 0);
+  source_layout->setSpacing(8);
+  auto* save_source = new QPushButton(Q(T(ctx, "保存同步源", "Save source")));
+  auto* sync_now = new QPushButton(Q(T(ctx, "立即同步", "Sync now")));
+  source_layout->addWidget(save_source);
+  source_layout->addWidget(sync_now);
+  source_layout->addStretch(1);
+  layout->addWidget(source_row);
+  layout->addWidget(MakeDimLabel(
+      T(ctx,
+        "同步源给出主站 / 状态页 / 论坛地址；地址变更后需重启客户端生效。",
+        "The sync source provides the main, status and forum addresses; "
+        "changes take effect after a restart."),
+      true));
+
+  const QPointer<QLineEdit> sync_edit_ptr(sync_edit);
+  const QPointer<QPushButton> sync_now_ptr(sync_now);
+  connect(save_source, &QPushButton::clicked, this,
+          [this, ctx, sync_edit_ptr] {
+            if (sync_edit_ptr == nullptr) return;
+            const auto url =
+                NormalizeUrl(Trim(sync_edit_ptr->text().toStdString()));
+            if (!url) {
+              Toast(T(ctx, "同步源地址无效", "Invalid sync source URL"));
+              return;
+            }
+            if (*url == config_.instance.syncUrl) {
+              Toast(T(ctx, "同步源未变化", "The sync source is unchanged"));
+              return;
+            }
+            config_.instance.syncUrl = *url;
+            config_.Save();
+            Toast(T(ctx, "同步源已保存，重启后生效",
+                     "Sync source saved; takes effect after a restart"));
+          });
+  connect(sync_now, &QPushButton::clicked, this,
+          [this, ctx, sync_edit_ptr, sync_now_ptr] {
+            if (sync_edit_ptr == nullptr) return;
+            const auto url =
+                NormalizeUrl(Trim(sync_edit_ptr->text().toStdString()));
+            if (!url) {
+              Toast(T(ctx, "同步源地址无效", "Invalid sync source URL"));
+              return;
+            }
+            if (syncing_) {
+              Toast(T(ctx, "同步进行中，请稍候",
+                       "A sync is already running"));
+              return;
+            }
+            config_.instance.syncUrl = *url;
+            config_.Save();
+            syncing_ = true;
+            if (sync_now_ptr != nullptr) sync_now_ptr->setEnabled(false);
+            const Config snapshot = config_;
+            worker_->Submit([this, snapshot, ctx, sync_now_ptr] {
+              Config working = snapshot;
+              const SyncOutcome outcome = SyncInstanceConfig(working);
+              PostToMainThread([this, working, outcome, ctx, sync_now_ptr] {
+                syncing_ = false;
+                if (sync_now_ptr != nullptr) sync_now_ptr->setEnabled(true);
+                if (!outcome.success) {
+                  Toast(T(ctx, "同步失败: ", "Sync failed: ") + outcome.error);
+                  return;
+                }
+                const std::string oldMain = config_.EffectiveMain();
+                const std::string oldForum = config_.EffectiveForum();
+                config_.instance.syncUrl = working.instance.syncUrl;
+                config_.instance.autoMain = working.instance.autoMain;
+                config_.instance.autoStatus = working.instance.autoStatus;
+                config_.instance.autoForum = working.instance.autoForum;
+                config_.Save();
+                if (config_.EffectiveMain() != oldMain ||
+                    config_.EffectiveForum() != oldForum) {
+                  Toast(T(ctx,
+                          "服务源已同步；地址变更将在重启后生效",
+                          "Service source synced; address changes take effect "
+                          "after a restart"));
+                } else {
+                  Toast(T(ctx, "服务源已是最新",
+                           "The service source is up to date"));
+                }
+              });
+            });
+          });
 
   add_section(T(ctx, "外观", "Appearance"));
   auto* appearance = new QFormLayout;

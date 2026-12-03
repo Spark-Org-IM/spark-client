@@ -131,7 +131,7 @@ int Run(int argc, char** argv) {
   app.setApplicationDisplayName("Spark ORG");
   app.setDesktopFileName("spark-qt");
 
-  Application application(std::move(config));
+  Application application(std::move(config), !opts.noSync);
   application.Activate();
   if (selftest) QTimer::singleShot(1500, &app, &QCoreApplication::quit);
   return app.exec();

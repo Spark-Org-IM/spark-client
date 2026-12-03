@@ -14,6 +14,7 @@
 #include "gtk/pages/plugins_page.h"
 #include "gtk/widgets.h"
 #include "i18n.h"
+#include "service_source.h"
 #include "shortcut.h"
 #include "util.h"
 
@@ -126,13 +127,21 @@ void AddInfoRow(GtkWidget* group, const std::string& title,
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), row);
 }
 
+// Shared by the "save" and "sync now" buttons in the instance settings.
+struct SourceSettingsData {
+  Application* app = nullptr;
+  GtkWidget* entry = nullptr;
+};
+
 }  // namespace
 
-Application::Application(AdwApplication* app, Config config)
+Application::Application(AdwApplication* app, Config config,
+                         bool startup_sync)
     : app_(app),
       config_(std::move(config)),
       api_(config_.EffectiveMain(), config_.insecure, config_.token.plaintext),
       plugins_(&api_, &config_) {
+  startup_sync_ = startup_sync;
   plugins_.LoadAll();
   worker_ = std::make_unique<Worker>([this] {
     if (!running_.load()) return;
@@ -149,8 +158,39 @@ Application::~Application() {
 }
 
 void Application::Activate() {
-  if (window_ == nullptr) BuildWindow();
+  if (window_ == nullptr) {
+    BuildWindow();
+    StartStartupSync();
+  }
   gtk_window_present(GTK_WINDOW(window_));
+}
+
+void Application::StartStartupSync() {
+  if (!startup_sync_ || !config_.syncOnStart || syncing_) return;
+  syncing_ = true;
+  const Config snapshot = config_;
+  worker_->Submit([this, snapshot] {
+    Config working = snapshot;
+    const SyncOutcome outcome = SyncInstanceConfig(working);
+    PostToMainThread([this, working, outcome] {
+      syncing_ = false;
+      if (!outcome.success) return;
+      const std::string oldMain = config_.EffectiveMain();
+      const std::string oldForum = config_.EffectiveForum();
+      config_.instance.autoMain = working.instance.autoMain;
+      config_.instance.autoStatus = working.instance.autoStatus;
+      config_.instance.autoForum = working.instance.autoForum;
+      config_.Save();
+      const bool changed = config_.EffectiveMain() != oldMain ||
+                           config_.EffectiveForum() != oldForum;
+      if (changed) {
+        Toast(Tr("服务源已同步；地址变更将在重启后生效",
+                 "Service source synced; address changes take effect after a "
+                 "restart",
+                 UiLanguage(config_)));
+      }
+    });
+  });
 }
 
 PageContext Application::MakeContext() {
@@ -1054,6 +1094,52 @@ void Application::ShowSettings() {
   GtkWidget* instances = adw_preferences_group_new();
   adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(instances),
                                   T(ctx, "实例", "Instances").c_str());
+  adw_preferences_group_set_description(
+      ADW_PREFERENCES_GROUP(instances),
+      T(ctx,
+        "同步源给出主站 / 状态页 / 论坛地址；地址变更后需重启客户端生效。",
+        "The sync source provides the main, status and forum addresses; "
+        "changes take effect after a restart.")
+          .c_str());
+
+  GtkWidget* sync_row = adw_entry_row_new();
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(sync_row),
+                                T(ctx, "同步源", "Sync source").c_str());
+  gtk_editable_set_text(GTK_EDITABLE(sync_row),
+                        config_.instance.syncUrl.c_str());
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(instances), sync_row);
+
+  auto* source_data = g_new0(SourceSettingsData, 1);
+  source_data->app = this;
+  source_data->entry = sync_row;
+  g_object_set_data_full(G_OBJECT(preferences), "spark-source-settings",
+                         source_data, g_free);
+
+  GtkWidget* save_row = adw_action_row_new();
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(save_row),
+                                T(ctx, "保存同步源", "Save source").c_str());
+  GtkWidget* save_button =
+      gtk_button_new_with_label(T(ctx, "保存", "Save").c_str());
+  gtk_widget_set_valign(save_button, GTK_ALIGN_CENTER);
+  adw_action_row_add_suffix(ADW_ACTION_ROW(save_row), save_button);
+  g_signal_connect_data(save_button, "clicked",
+                        G_CALLBACK(&Application::OnSaveSyncSource),
+                        source_data, nullptr, G_CONNECT_DEFAULT);
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(instances), save_row);
+
+  GtkWidget* sync_button_row = adw_action_row_new();
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(sync_button_row),
+                                T(ctx, "立即同步", "Sync now").c_str());
+  GtkWidget* sync_button =
+      gtk_button_new_with_label(T(ctx, "同步", "Sync").c_str());
+  gtk_widget_set_valign(sync_button, GTK_ALIGN_CENTER);
+  adw_action_row_add_suffix(ADW_ACTION_ROW(sync_button_row), sync_button);
+  g_signal_connect_data(sync_button, "clicked",
+                        G_CALLBACK(&Application::OnSyncNow), source_data,
+                        nullptr, G_CONNECT_DEFAULT);
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(instances),
+                            sync_button_row);
+
   AddInfoRow(instances, T(ctx, "主服务器", "Main server"),
              config_.EffectiveMain());
   AddInfoRow(instances, T(ctx, "状态服务器", "Status server"),
@@ -1603,6 +1689,79 @@ void Application::OnRawToggled(GObject* object, GParamSpec*, gpointer data) {
   auto* self = static_cast<Application*>(data);
   self->config_.showRawDetails = adw_switch_row_get_active(ADW_SWITCH_ROW(object));
   self->config_.Save();
+}
+
+void Application::OnSaveSyncSource(GtkButton*, gpointer data) {
+  auto* shared = static_cast<SourceSettingsData*>(data);
+  if (shared == nullptr || shared->app == nullptr || shared->entry == nullptr) {
+    return;
+  }
+  auto* app = shared->app;
+  const PageContext ctx = app->MakeContext();
+  const auto url = NormalizeUrl(
+      Trim(gtk_editable_get_text(GTK_EDITABLE(shared->entry))));
+  if (!url) {
+    app->Toast(T(ctx, "同步源地址无效", "Invalid sync source URL"));
+    return;
+  }
+  if (*url == app->config_.instance.syncUrl) {
+    app->Toast(T(ctx, "同步源未变化", "The sync source is unchanged"));
+    return;
+  }
+  app->config_.instance.syncUrl = *url;
+  app->config_.Save();
+  app->Toast(T(ctx, "同步源已保存，重启后生效",
+               "Sync source saved; takes effect after a restart"));
+}
+
+void Application::OnSyncNow(GtkButton*, gpointer data) {
+  auto* shared = static_cast<SourceSettingsData*>(data);
+  if (shared == nullptr || shared->app == nullptr || shared->entry == nullptr) {
+    return;
+  }
+  auto* app = shared->app;
+  const PageContext ctx = app->MakeContext();
+  const auto url = NormalizeUrl(
+      Trim(gtk_editable_get_text(GTK_EDITABLE(shared->entry))));
+  if (!url) {
+    app->Toast(T(ctx, "同步源地址无效", "Invalid sync source URL"));
+    return;
+  }
+  if (app->syncing_) {
+    app->Toast(T(ctx, "同步进行中，请稍候", "A sync is already running"));
+    return;
+  }
+  app->config_.instance.syncUrl = *url;
+  app->config_.Save();
+  app->syncing_ = true;
+  const Config snapshot = app->config_;
+  app->worker_->Submit([app, snapshot, ctx] {
+    Config working = snapshot;
+    const SyncOutcome outcome = SyncInstanceConfig(working);
+    PostToMainThread([app, working, outcome, ctx] {
+      app->syncing_ = false;
+      if (!outcome.success) {
+        app->Toast(T(ctx, "同步失败: ", "Sync failed: ") + outcome.error);
+        return;
+      }
+      const std::string oldMain = app->config_.EffectiveMain();
+      const std::string oldForum = app->config_.EffectiveForum();
+      app->config_.instance.syncUrl = working.instance.syncUrl;
+      app->config_.instance.autoMain = working.instance.autoMain;
+      app->config_.instance.autoStatus = working.instance.autoStatus;
+      app->config_.instance.autoForum = working.instance.autoForum;
+      app->config_.Save();
+      if (app->config_.EffectiveMain() != oldMain ||
+          app->config_.EffectiveForum() != oldForum) {
+        app->Toast(T(ctx, "服务源已同步；地址变更将在重启后生效",
+                     "Service source synced; address changes take effect "
+                     "after a restart"));
+      } else {
+        app->Toast(
+            T(ctx, "服务源已是最新", "The service source is up to date"));
+      }
+    });
+  });
 }
 
 namespace {

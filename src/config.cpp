@@ -362,14 +362,6 @@ toml::table MergeTables(const toml::table& base, const toml::table& disk,
   return merged;
 }
 
-std::string ReadTextFile(const std::string& path) {
-  std::ifstream in(path);
-  if (!in) return {};
-  std::ostringstream buffer;
-  buffer << in.rdbuf();
-  return buffer.str();
-}
-
 // Serialises saves between processes (and frontends) sharing the config file.
 class FileLock {
  public:

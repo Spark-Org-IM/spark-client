@@ -186,7 +186,9 @@ GtkWidget* BuildMeDetail(const PageContext& ctx, const nlohmann::json& data) {
                      ctx.config->forum.displayName);
   }
 
-  builder.AddRaw(data);
+  if (ctx.config != nullptr && ctx.config->showRawDetails) {
+    builder.AddRaw(data);
+  }
   return builder.Build();
 }
 

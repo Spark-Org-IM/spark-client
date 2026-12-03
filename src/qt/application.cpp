@@ -33,10 +33,13 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "forum/auth.h"
 #include "instance_sync.h"
 #include "qt/async.h"
 #include "qt/extension_page.h"
@@ -188,17 +191,120 @@ void Application::StartStartupSync() {
   if (!startup_sync_ || !config_.syncOnStart || syncing_) return;
   syncing_ = true;
   const PageContext ctx = MakeContext();
+  const std::string old_main = config_.EffectiveMain();
   StartInstanceSync(
-      config_, *worker_, [this, ctx](const InstanceSyncApply& applied) {
+      config_, *worker_, [this, ctx, old_main](const InstanceSyncApply& applied) {
         syncing_ = false;
         if (!applied.ok) return;
-        if (applied.mainChanged || applied.statusChanged ||
-            applied.forumChanged) {
-          Toast(T(ctx, "服务源已同步；地址变更将在重启后生效",
-                   "Service source synced; address changes take effect after "
-                   "a restart"));
+        if (applied.mainChanged) {
+          ApplyInstanceChange();
+          Toast(T(ctx, "主服务器已更新: ", "Main server updated: ") +
+                applied.mainUrl);
+        } else if (applied.mainRejected) {
+          Toast(T(ctx, "新主服务器不接受旧令牌，已保留 ",
+                   "The new main server rejected the old token; kept ") +
+                old_main +
+                T(ctx, "；请在设置中退出登录后再切换",
+                  "; sign out in Settings before switching"));
+        } else if (applied.mainHeld) {
+          Toast(T(ctx, "服务源已同步；新主服务器不可达，保留 ",
+                   "Service source synced; new main server unreachable, kept ") +
+                old_main);
+        } else if (applied.forumRejected) {
+          Toast(T(ctx, "新论坛服务器不接受旧令牌，已保留原论坛地址",
+                   "The new forum server rejected the old token; kept the old "
+                   "forum address"));
+        } else if (applied.forumHeld) {
+          Toast(T(ctx, "新论坛服务器不可达，已保留原论坛地址",
+                   "The new forum server is unreachable; kept the old forum "
+                   "address"));
+        } else if (applied.forumChanged) {
+          RefreshPages();
+          Toast(T(ctx, "论坛地址已更新: ", "Forum address updated: ") +
+                applied.forumUrl);
         }
       });
+}
+
+// Applies a new effective main server immediately instead of asking for a
+// restart: ApiClient::SetBaseUrl is safe while workers are requesting, and
+// every page is reloaded against the new origin.
+void Application::ApplyInstanceChange() {
+  api_.SetBaseUrl(config_.EffectiveMain());
+  RefreshPages();
+}
+
+void Application::RefreshPages() {
+  for (const auto& page : pages_) page->Refresh();
+}
+
+void Application::SaveInstanceOverrides(std::optional<std::string> main,
+                                        std::optional<std::string> status,
+                                        std::optional<std::string> forum) {
+  Config pending = config_;
+  pending.instance.mainOverride = std::move(main);
+  pending.instance.statusOverride = std::move(status);
+  pending.instance.forumOverride = std::move(forum);
+
+  const PageContext ctx = MakeContext();
+  const bool main_changed = pending.EffectiveMain() != config_.EffectiveMain();
+  const bool status_changed =
+      pending.EffectiveStatus() != config_.EffectiveStatus();
+  const bool forum_changed =
+      pending.EffectiveForum() != config_.EffectiveForum();
+  if (!main_changed && !status_changed && !forum_changed) {
+    Toast(T(ctx, "没有变更", "No changes"));
+    return;
+  }
+
+  // A forum token issued by the old server may not be accepted by the new
+  // one; probe it first so a rejected save never leaves the token dangling.
+  if (forum_changed && !config_.forum.Empty()) {
+    const std::string forum_url = pending.EffectiveForum();
+    const bool insecure = config_.insecure;
+    const std::string token = config_.forum.token;
+    worker_->Submit([this, ctx, pending, forum_url, insecure, token] {
+      std::string error;
+      const bool ok = ForumTokenWorks(forum_url, insecure, token, error);
+      PostToMainThread([this, ctx, pending, ok] {
+        if (!ok) {
+          Toast(T(ctx,
+                  "新论坛地址不接受现有论坛令牌，请先退出论坛登录",
+                  "The new forum address rejected the current forum token; "
+                  "sign out of the forum first"));
+          return;
+        }
+        CommitInstanceOverrides(pending);
+      });
+    });
+    return;
+  }
+  CommitInstanceOverrides(pending);
+}
+
+void Application::CommitInstanceOverrides(const Config& pending) {
+  const PageContext ctx = MakeContext();
+  const bool main_changed = pending.EffectiveMain() != config_.EffectiveMain();
+  config_.instance.mainOverride = pending.instance.mainOverride;
+  config_.instance.statusOverride = pending.instance.statusOverride;
+  config_.instance.forumOverride = pending.instance.forumOverride;
+  config_.Save();
+
+  if (main_changed) {
+    ApplyInstanceChange();
+  } else {
+    RefreshPages();
+  }
+  Toast(T(ctx, "地址已保存", "Addresses saved"));
+}
+
+void Application::RefreshSettings() {
+  if (settings_dialog_ != nullptr) {
+    QDialog* dialog = settings_dialog_;
+    settings_dialog_ = nullptr;
+    dialog->close();
+  }
+  ShowSettings();
 }
 
 PageContext Application::MakeContext() {
@@ -893,6 +999,14 @@ void Application::ShowExtensionSettings(const std::string& pluginId) {
       } else if (field.type == "choice") {
         updated[field.key] =
             S(qobject_cast<QComboBox*>(inputs[i])->currentText());
+      } else if (field.type == "number") {
+        const std::string raw =
+            S(qobject_cast<QLineEdit*>(inputs[i])->text());
+        try {
+          updated[field.key] = std::stoll(raw);
+        } catch (const std::exception&) {
+          updated[field.key] = raw;
+        }
       } else {
         updated[field.key] = S(qobject_cast<QLineEdit*>(inputs[i])->text());
       }
@@ -1044,12 +1158,21 @@ void Application::ShowSettings() {
   auto* sync_edit = new QLineEdit(Q(config_.instance.syncUrl));
   sync_edit->setPlaceholderText(Q(kDefaultSyncUrl));
   instances->addRow(Q(T(ctx, "同步源", "Sync source")), sync_edit);
-  instances->addRow(Q(T(ctx, "主服务器", "Main server")),
-                    MakeLabel(Q(config_.EffectiveMain()), true, true));
-  instances->addRow(Q(T(ctx, "状态服务器", "Status server")),
-                    MakeLabel(Q(config_.EffectiveStatus()), true, true));
-  instances->addRow(Q(T(ctx, "论坛", "Forum")),
-                    MakeLabel(Q(config_.EffectiveForum()), true, true));
+  auto* main_edit =
+      new QLineEdit(Q(config_.instance.mainOverride.value_or("")));
+  main_edit->setPlaceholderText(Q(config_.instance.autoMain.value_or(
+      kDefaultMainUrl)));
+  instances->addRow(Q(T(ctx, "主服务器", "Main server")), main_edit);
+  auto* status_edit =
+      new QLineEdit(Q(config_.instance.statusOverride.value_or("")));
+  status_edit->setPlaceholderText(Q(config_.instance.autoStatus.value_or(
+      kDefaultStatusUrl)));
+  instances->addRow(Q(T(ctx, "状态服务器", "Status server")), status_edit);
+  auto* forum_edit =
+      new QLineEdit(Q(config_.instance.forumOverride.value_or("")));
+  forum_edit->setPlaceholderText(Q(config_.instance.autoForum.value_or(
+      kDefaultForumUrl)));
+  instances->addRow(Q(T(ctx, "论坛", "Forum")), forum_edit);
   layout->addLayout(instances);
 
   auto* source_row = new QWidget;
@@ -1058,18 +1181,24 @@ void Application::ShowSettings() {
   source_layout->setSpacing(8);
   auto* save_source = new QPushButton(Q(T(ctx, "保存同步源", "Save source")));
   auto* sync_now = new QPushButton(Q(T(ctx, "立即同步", "Sync now")));
+  auto* save_address = new QPushButton(Q(T(ctx, "保存地址", "Save addresses")));
   source_layout->addWidget(save_source);
   source_layout->addWidget(sync_now);
+  source_layout->addWidget(save_address);
   source_layout->addStretch(1);
   layout->addWidget(source_row);
   layout->addWidget(MakeDimLabel(
       T(ctx,
-        "同步源给出主站 / 状态页 / 论坛地址；地址变更后需重启客户端生效。",
-        "The sync source provides the main, status and forum addresses; "
-        "changes take effect after a restart."),
+        "主服务器 / 状态服务器 / 论坛留空表示使用同步值或默认值；"
+        "地址变更立即生效。",
+        "Leave main, status or forum empty to use the synced or default "
+        "address; changes take effect immediately."),
       true));
 
   const QPointer<QLineEdit> sync_edit_ptr(sync_edit);
+  const QPointer<QLineEdit> main_edit_ptr(main_edit);
+  const QPointer<QLineEdit> status_edit_ptr(status_edit);
+  const QPointer<QLineEdit> forum_edit_ptr(forum_edit);
   const QPointer<QPushButton> sync_now_ptr(sync_now);
   connect(save_source, &QPushButton::clicked, this,
           [this, ctx, sync_edit_ptr] {
@@ -1086,8 +1215,44 @@ void Application::ShowSettings() {
             }
             config_.instance.syncUrl = *url;
             config_.Save();
-            Toast(T(ctx, "同步源已保存，重启后生效",
-                     "Sync source saved; takes effect after a restart"));
+            Toast(T(ctx, "同步源已保存", "Sync source saved"));
+          });
+  connect(save_address, &QPushButton::clicked, this,
+          [this, ctx, main_edit_ptr, status_edit_ptr, forum_edit_ptr] {
+            if (main_edit_ptr == nullptr || status_edit_ptr == nullptr ||
+                forum_edit_ptr == nullptr) {
+              return;
+            }
+            std::optional<std::string> main;
+            std::optional<std::string> status;
+            std::optional<std::string> forum;
+            const std::string main_text = Trim(S(main_edit_ptr->text()));
+            if (!main_text.empty()) {
+              main = NormalizeUrl(main_text);
+              if (!main) {
+                Toast(T(ctx, "主服务器地址无效", "Invalid main server URL"));
+                return;
+              }
+            }
+            const std::string status_text = Trim(S(status_edit_ptr->text()));
+            if (!status_text.empty()) {
+              status = NormalizeUrl(status_text);
+              if (!status) {
+                Toast(
+                    T(ctx, "状态服务器地址无效", "Invalid status server URL"));
+                return;
+              }
+            }
+            const std::string forum_text = Trim(S(forum_edit_ptr->text()));
+            if (!forum_text.empty()) {
+              forum = NormalizeUrl(forum_text);
+              if (!forum) {
+                Toast(T(ctx, "论坛服务器地址无效", "Invalid forum server URL"));
+                return;
+              }
+            }
+            SaveInstanceOverrides(std::move(main), std::move(status),
+                                  std::move(forum));
           });
   connect(sync_now, &QPushButton::clicked, this,
           [this, ctx, sync_edit_ptr, sync_now_ptr] {
@@ -1119,12 +1284,39 @@ void Application::ShowSettings() {
                           applied.error);
                     return;
                   }
-                  if (applied.mainChanged || applied.statusChanged ||
-                      applied.forumChanged) {
+                  if (applied.mainChanged) {
+                    ApplyInstanceChange();
+                    Toast(T(ctx, "已同步；主服务器: ",
+                             "Synced; main server: ") +
+                          applied.mainUrl);
+                  } else if (applied.mainRejected) {
                     Toast(T(ctx,
-                            "服务源已同步；地址变更将在重启后生效",
-                            "Service source synced; address changes take "
-                            "effect after a restart"));
+                            "已同步；新主服务器不接受旧令牌，已保留原地址。"
+                            "请先在设置中退出登录",
+                            "Synced; the new main server rejected the old "
+                            "token. Sign out in Settings first"));
+                  } else if (applied.mainHeld) {
+                    Toast(T(ctx, "已同步；新主服务器不可达，保留原地址",
+                             "Synced; new main server unreachable, kept the "
+                             "old address"));
+                  } else if (applied.forumRejected) {
+                    Toast(T(ctx,
+                            "已同步；新论坛服务器不接受旧令牌，已保留原论坛地址",
+                            "Synced; the new forum server rejected the old "
+                            "token; kept the old forum address"));
+                  } else if (applied.forumHeld) {
+                    Toast(T(ctx,
+                            "已同步；新论坛服务器不可达，已保留原论坛地址",
+                            "Synced; the new forum server is unreachable; "
+                            "kept the old forum address"));
+                  } else if (applied.forumChanged) {
+                    RefreshPages();
+                    Toast(T(ctx, "已同步；论坛: ", "Synced; forum: ") +
+                          applied.forumUrl);
+                  } else if (applied.statusChanged) {
+                    Toast(T(ctx, "已同步；状态服务器: ",
+                             "Synced; status server: ") +
+                          applied.statusUrl);
                   } else {
                     Toast(T(ctx, "服务源已是最新",
                              "The service source is up to date"));
@@ -1361,6 +1553,137 @@ void Application::ShowSettings() {
                            ? config_.forum.username
                            : config_.forum.displayName),
                 false, true));
+  if (config_.forum.Empty()) {
+    auto* forum_user = new QLineEdit(Q(config_.forum.username));
+    forum_user->setPlaceholderText(
+        Q(T(ctx, "用户名或邮箱", "Username or email")));
+    auto* forum_pass = new QLineEdit;
+    forum_pass->setEchoMode(QLineEdit::Password);
+    accounts->addRow(Q(T(ctx, "论坛用户名", "Forum username")), forum_user);
+    accounts->addRow(Q(T(ctx, "论坛密码", "Forum password")), forum_pass);
+
+    auto* forum_row = new QWidget;
+    auto* forum_layout = new QHBoxLayout(forum_row);
+    forum_layout->setContentsMargins(0, 0, 0, 0);
+    auto* forum_status = MakeDimLabel(Q(""), true);
+    auto* sign_in =
+        new QPushButton(Q(T(ctx, "登录论坛", "Sign in to forum")));
+    forum_layout->addWidget(forum_status, 1);
+    forum_layout->addWidget(sign_in);
+    accounts->addRow(forum_row);
+
+    const QPointer<QDialog> settings(dialog);
+    connect(sign_in, &QPushButton::clicked, this,
+            [this, ctx, forum_user, forum_pass, forum_status, sign_in,
+             settings] {
+              const std::string username = Trim(S(forum_user->text()));
+              const std::string password = S(forum_pass->text());
+              if (username.empty()) {
+                forum_status->setText(
+                    Q(T(ctx, "请输入用户名或邮箱",
+                        "Enter a username or email")));
+                forum_user->setFocus();
+                return;
+              }
+              if (password.empty()) {
+                forum_status->setText(
+                    Q(T(ctx, "请输入密码", "Enter your password")));
+                forum_pass->setFocus();
+                return;
+              }
+              sign_in->setEnabled(false);
+              forum_status->setText(
+                  Q(T(ctx, "正在登录论坛…", "Signing in to the forum…")));
+              const std::string forum_url = config_.EffectiveForum();
+              const bool insecure = config_.insecure;
+              const QPointer<QPushButton> sign_in_ptr(sign_in);
+              const QPointer<QLabel> status_ptr(forum_status);
+              worker_->Submit([this, ctx, forum_url, insecure, username,
+                               password, settings, sign_in_ptr, status_ptr] {
+                auto auth =
+                    ForumSignIn(forum_url, insecure, username, password);
+                if (auth.ok && !auth.value.userId.empty()) {
+                  auto who = ForumWhoAmI(forum_url, insecure, auth.value.token,
+                                         auth.value.userId);
+                  if (who.ok) {
+                    if (!who.value.username.empty()) {
+                      auth.value.username = who.value.username;
+                    }
+                    if (!who.value.displayName.empty()) {
+                      auth.value.displayName = who.value.displayName;
+                    }
+                  }
+                }
+                PostToMainThread(
+                    [this, ctx, auth, username, settings, sign_in_ptr,
+                     status_ptr] {
+                      if (!auth.ok) {
+                        if (sign_in_ptr != nullptr) {
+                          sign_in_ptr->setEnabled(true);
+                        }
+                        if (status_ptr != nullptr) {
+                          status_ptr->setText(
+                              Q(T(ctx, "论坛登录失败: ",
+                                  "Forum sign-in failed: ")) +
+                              Q(auth.error.ToString()));
+                        }
+                        return;
+                      }
+                      if (auth.value.token.empty()) {
+                        if (sign_in_ptr != nullptr) {
+                          sign_in_ptr->setEnabled(true);
+                        }
+                        if (status_ptr != nullptr) {
+                          status_ptr->setText(Q(T(ctx,
+                              "论坛没有返回令牌",
+                              "The forum did not return a token")));
+                        }
+                        return;
+                      }
+
+                      config_.forum.token = auth.value.token;
+                      config_.forum.userId = auth.value.userId;
+                      config_.forum.username =
+                          auth.value.username.empty() ? username
+                                                      : auth.value.username;
+                      config_.forum.displayName = auth.value.displayName;
+                      if (config_.forum.displayName.empty()) {
+                        config_.forum.displayName = config_.forum.username;
+                      }
+                      config_.Save();
+                      Toast(T(ctx, "论坛登录成功",
+                               "Signed in to the forum"));
+                      RefreshPages();
+                      if (settings != nullptr) {
+                        RefreshSettings();
+                      }
+                    });
+              });
+            });
+  } else {
+    auto* sign_out =
+        new QPushButton(Q(T(ctx, "退出论坛", "Sign out of forum")));
+    const QPointer<QDialog> settings(dialog);
+    connect(sign_out, &QPushButton::clicked, this, [this, ctx, settings] {
+      config_.forum = {};
+      config_.Save();
+      Toast(T(ctx, "已退出论坛登录", "Signed out of the forum"));
+      RefreshPages();
+      if (settings != nullptr) {
+        RefreshSettings();
+      }
+    });
+    auto* forum_row = new QWidget;
+    auto* forum_layout = new QHBoxLayout(forum_row);
+    forum_layout->setContentsMargins(0, 0, 0, 0);
+    forum_layout->addWidget(
+        MakeDimLabel(T(ctx, "论坛令牌已保存",
+                       "A forum token is stored"),
+                     true),
+        1);
+    forum_layout->addWidget(sign_out);
+    accounts->addRow(forum_row);
+  }
   layout->addLayout(accounts);
 
   layout->addStretch(1);

@@ -456,8 +456,7 @@ void MePage::OnCopyCode(GtkButton*, gpointer data) {
   if (state == nullptr || state->code_label == nullptr) return;
   GdkClipboard* clipboard = gtk_widget_get_clipboard(state->code_label);
   gdk_clipboard_set_text(clipboard,
-                         gtk_label_get_text(GTK_LABEL(state->code_label)),
-                         -1);
+                         gtk_label_get_text(GTK_LABEL(state->code_label)));
   if (state->status != nullptr) {
     gtk_label_set_text(
         GTK_LABEL(state->status),

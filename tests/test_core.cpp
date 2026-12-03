@@ -290,6 +290,47 @@ int main() {
     std::remove(cfg.configPath.c_str());
   }
 
+  // Concurrent saves merge per field ---------------------------------------
+  {
+    const std::string path = TempPath("spark-client-merge.toml");
+    std::remove(path.c_str());
+
+    Config base;
+    base.configPath = path;
+    base.instance.syncUrl = "https://sync.example/services.json";
+    base.instance.mainOverride = "https://old.example";
+    base.token.plaintext = "spark_old";
+    base.token.id = "1";
+    CHECK(base.Save());
+
+    // Two frontends load the same file, then race to save different fields.
+    Config first = Config::Load(path);
+    Config second = Config::Load(path);
+
+    first.token.plaintext = "spark_new";
+    first.token.id = "2";
+    CHECK(first.Save());
+
+    second.instance.mainOverride = "https://new.example";
+    CHECK(second.Save());
+
+    const Config merged = Config::Load(path);
+    CHECK(merged.token.plaintext == "spark_new");
+    CHECK(merged.token.id == "2");
+    CHECK(merged.instance.mainOverride == "https://new.example");
+    CHECK(merged.instance.syncUrl == "https://sync.example/services.json");
+
+    // Clearing a field still wins when the file has not changed since load.
+    Config third = Config::Load(path);
+    third.token = {};
+    CHECK(third.Save());
+    const Config cleared = Config::Load(path);
+    CHECK(cleared.token.plaintext.empty());
+    CHECK(cleared.instance.mainOverride == "https://new.example");
+
+    std::remove(path.c_str());
+  }
+
   // Top bar preferences -----------------------------------------------------
   {
     const std::vector<TopBarSpec> specs = {

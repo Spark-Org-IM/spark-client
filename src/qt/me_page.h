@@ -39,6 +39,7 @@ class MePage : public Page {
   void PollLogin(const DeviceCode& code, int generation);
   void SaveToken(const DeviceToken& token);
   void SignOut();
+  void FinishSignOut();
 
   PageContext ctx_;
   QStackedWidget* root_ = nullptr;
@@ -52,6 +53,7 @@ class MePage : public Page {
   std::atomic<int> generation_{0};
   std::atomic<int> login_generation_{0};
   QDialog* login_dialog_ = nullptr;
+  bool signing_out_ = false;
   bool loading_ = false;
   bool loaded_ = false;
 };

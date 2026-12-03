@@ -1019,15 +1019,19 @@ nlohmann::json PluginHost::AuthLogin(const std::string& pluginId,
              {{"code", session.error.code},
               {"message", session.error.message}}}};
   }
-  config_->forum.token = session.value.token;
-  config_->forum.userId = session.value.userId;
-  config_->forum.username = session.value.username;
-  config_->forum.displayName = session.value.displayName;
-  config_->Save();
+  // The configuration is written by the frontend on the UI thread. The plugin
+  // ABI still receives the same user object, while the frontend additionally
+  // reads the "forum" credentials from the unmodified result.
   nlohmann::json user = {{"id", session.value.userId},
                          {"username", session.value.username},
                          {"display_name", session.value.displayName}};
-  return {{"ok", true}, {"user", std::move(user)}};
+  nlohmann::json forum = {{"token", session.value.token},
+                          {"userId", session.value.userId},
+                          {"username", session.value.username},
+                          {"displayName", session.value.displayName}};
+  return {{"ok", true},
+          {"user", std::move(user)},
+          {"forum", std::move(forum)}};
 }
 
 nlohmann::json PluginHost::AuthLogout(const std::string& pluginId) {
@@ -1040,12 +1044,8 @@ nlohmann::json PluginHost::AuthLogout(const std::string& pluginId) {
   const std::string service =
       module->server.value("service", std::string{});
   if (kind == "host" && service == "forum" && config_ != nullptr) {
-    config_->forum.token.clear();
-    config_->forum.userId.clear();
-    config_->forum.username.clear();
-    config_->forum.displayName.clear();
-    config_->Save();
-    return {{"ok", true}};
+    // Frontends clear config_->forum when this result reaches the UI thread.
+    return {{"ok", true}, {"service", "forum"}};
   }
   if (kind == "custom") {
     std::string error;
@@ -1429,13 +1429,20 @@ char* PluginHost::AuthLoginThunk(void* userdata,
                             {"message", "credentials must be a JSON object"}}}})
                          .dump());
   }
-  return Duplicate(module->host->AuthLogin(module->id, credentials).dump());
+  nlohmann::json result =
+      module->host->AuthLogin(module->id, credentials);
+  // The forum credentials are for the frontend's UI thread, not the plugin.
+  result.erase("forum");
+  return Duplicate(result.dump());
 }
 
 char* PluginHost::AuthLogoutThunk(void* userdata) {
   auto* module = static_cast<Module*>(userdata);
   if (module == nullptr || module->host == nullptr) return nullptr;
-  return Duplicate(module->host->AuthLogout(module->id).dump());
+  nlohmann::json result = module->host->AuthLogout(module->id);
+  // Keep the pre-existing plugin-visible shape ({"ok":true}).
+  result.erase("service");
+  return Duplicate(result.dump());
 }
 
 char* PluginHost::PluginSettingsThunk(void* userdata) {

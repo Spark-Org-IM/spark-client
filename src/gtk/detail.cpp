@@ -87,6 +87,10 @@ class Builder {
     gtk_box_append(GTK_BOX(box_), MakeRawExpander(data));
   }
 
+  void AddWidget(GtkWidget* widget) {
+    if (widget != nullptr) gtk_box_append(GTK_BOX(box_), widget);
+  }
+
   GtkWidget* Build() { return MakeScrolled(MakeClamp(box_)); }
 
  private:
@@ -148,7 +152,8 @@ void DetailHandle::SetError(const std::string& message) {
   gtk_stack_set_visible_child_name(GTK_STACK(stack_), "error");
 }
 
-GtkWidget* BuildMeDetail(const PageContext& ctx, const nlohmann::json& data) {
+GtkWidget* BuildMeDetail(const PageContext& ctx, const nlohmann::json& data,
+                         GtkWidget* action) {
   const nlohmann::json* user = &data;
   if (data.is_object() && data.contains("user") &&
       data.at("user").is_object()) {
@@ -186,6 +191,7 @@ GtkWidget* BuildMeDetail(const PageContext& ctx, const nlohmann::json& data) {
                      ctx.config->forum.displayName);
   }
 
+  builder.AddWidget(action);
   builder.AddRaw(data);
   return builder.Build();
 }

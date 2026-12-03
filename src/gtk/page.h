@@ -25,6 +25,9 @@ using PushDetailFn =
 // Refreshes the pages affected by a plugin action ("news", "me", or the
 // id of the extension page that triggered it).
 using RefreshFn = std::function<void(const std::string& target)>;
+// Rebuilds scope-dependent UI (plugin actions, top bar) and refreshes pages
+// after the Spark ORG token or the forum account changed.
+using AuthChangedFn = std::function<void()>;
 
 // Everything a page needs to talk to the shared core and to the window. The
 // objects pointed to are owned by Application and outlive every page.
@@ -37,6 +40,7 @@ struct PageContext {
   ToastFn toast;
   PushDetailFn push_detail;
   RefreshFn refresh;
+  AuthChangedFn auth_changed;
 };
 
 inline std::string UiLanguage(const Config& config) {

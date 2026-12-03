@@ -207,8 +207,8 @@ host.AuthLogout();
 
 身份和令牌都不跨 ABI：
 
-- `{"kind":"host","service":"forum"}`：宿主用 `ForumSignIn` 登录、把令牌
-  写回配置并保存，只把用户信息返回给插件；
+- `{"kind":"host","service":"forum"}`：宿主用 `ForumSignIn` 登录，把令牌
+  返回给前端，由前端写回配置并保存；插件只拿到用户信息；
 - `{"kind":"host","service":"api"}`（Spark ORG）：回答
   `{"ok":false,"error":{"code":"interactive_login_required"}}`，设备码流程
   仍由前端自己的登录菜单负责；

@@ -221,6 +221,11 @@ class App {
   // and opens the selected one. Returns false when there is no page entry.
   bool CycleTopBarPage(int delta);
   void RefreshVisiblePluginActions();
+  // Rebuilds the action list and top bar after the token/scopes changed.
+  void RefreshAuthUi();
+  // Applies forum credentials returned by PluginHost::AuthLogin on the UI
+  // thread and refreshes the account-dependent UI.
+  void ApplyPluginForumLogin(const nlohmann::json& result);
   bool PluginActionAllowed(const PluginAction& action) const;
   void EnsureVisibleTab();
   void SyncNow();

@@ -142,6 +142,7 @@ void MePage::Load() {
             ctx_.config->token = {};
             ctx_.config->Save();
           }
+          if (ctx_.auth_changed) ctx_.auth_changed();
           auto* sign_in = new QPushButton(Q(T(ctx_, "重新登录", "Sign in")));
           sign_in->setMaximumWidth(160);
           connect(sign_in, &QPushButton::clicked, this,
@@ -169,6 +170,11 @@ void MePage::Load() {
       layout->setSpacing(18);
 
       const std::string username = JsonString(*user, "username");
+      if (ctx_.config != nullptr && !username.empty() &&
+          ctx_.config->token.username != username) {
+        ctx_.config->token.username = username;
+        ctx_.config->Save();
+      }
       QLabel* title = MakeLabel(
           Q(username.empty() ? T(ctx_, "账号", "Account") : username), true,
           true);
@@ -416,8 +422,17 @@ void MePage::SaveToken(const DeviceToken& token) {
   if (ctx_.api != nullptr) ctx_.api->SetToken(token.plaintext);
   if (ctx_.config != nullptr) {
     ctx_.config->token.plaintext = token.plaintext;
+    ctx_.config->token.username.clear();
     if (token.token.is_object()) {
       const nlohmann::json& object = token.token;
+      if (object.contains("username") && object.at("username").is_string()) {
+        ctx_.config->token.username = object.at("username").get<std::string>();
+      } else if (object.contains("user") && object.at("user").is_object() &&
+                 object.at("user").contains("username") &&
+                 object.at("user").at("username").is_string()) {
+        ctx_.config->token.username =
+            object.at("user").at("username").get<std::string>();
+      }
       if (object.contains("id")) {
         ctx_.config->token.id = object.at("id").is_string()
                                     ? object.at("id").get<std::string>()
@@ -444,19 +459,46 @@ void MePage::SaveToken(const DeviceToken& token) {
     dialog->accept();
   }
   loaded_ = false;
-  if (ctx_.refresh) ctx_.refresh("me");
+  if (ctx_.auth_changed) ctx_.auth_changed();
   Load();
   if (ctx_.toast) ctx_.toast(T(ctx_, "登录成功", "Signed in"));
 }
 
 void MePage::SignOut() {
+  if (signing_out_) return;
+  const std::string token = ctx_.api != nullptr ? ctx_.api->Token() : "";
+  const std::string id =
+      ctx_.config != nullptr ? ctx_.config->token.id : "";
+  // Revoke with the old bearer token before dropping it locally, like the TUI.
+  // A failed revoke still signs the user out.
+  if (ctx_.api != nullptr && ctx_.worker != nullptr && !id.empty() &&
+      !token.empty()) {
+    signing_out_ = true;
+    ShowStatus(T(ctx_, "正在退出…", "Signing out…"), "");
+    const std::string base = ctx_.api->BaseUrl();
+    const bool insecure = ctx_.api->Insecure();
+    ctx_.worker->Submit([this, base, insecure, id, token] {
+      ApiClient client(base, insecure, token);
+      client.RevokeToken(id);
+      PostToMainThread([this] { FinishSignOut(); });
+    });
+    return;
+  }
+  FinishSignOut();
+}
+
+void MePage::FinishSignOut() {
+  signing_out_ = false;
+  ++generation_;
   if (ctx_.api != nullptr) ctx_.api->SetToken("");
   if (ctx_.config != nullptr) {
     ctx_.config->token = {};
     ctx_.config->Save();
   }
   loaded_ = false;
+  if (ctx_.auth_changed) ctx_.auth_changed();
   Load();
+  if (ctx_.toast) ctx_.toast(T(ctx_, "已登出", "Signed out"));
 }
 
 void MePage::ShowError(const std::string& message) {

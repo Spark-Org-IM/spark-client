@@ -37,12 +37,12 @@
 #include <utility>
 #include <vector>
 
+#include "instance_sync.h"
 #include "qt/async.h"
 #include "qt/extension_page.h"
 #include "qt/me_page.h"
 #include "qt/plugins_page.h"
 #include "qt/widgets.h"
-#include "service_source.h"
 #include "shortcut.h"
 #include "topbar.h"
 #include "util.h"
@@ -187,29 +187,18 @@ void Application::Activate() {
 void Application::StartStartupSync() {
   if (!startup_sync_ || !config_.syncOnStart || syncing_) return;
   syncing_ = true;
-  const Config snapshot = config_;
   const PageContext ctx = MakeContext();
-  worker_->Submit([this, snapshot, ctx] {
-    Config working = snapshot;
-    const SyncOutcome outcome = SyncInstanceConfig(working);
-    PostToMainThread([this, working, outcome, ctx] {
-      syncing_ = false;
-      if (!outcome.success) return;
-      const std::string oldMain = config_.EffectiveMain();
-      const std::string oldForum = config_.EffectiveForum();
-      config_.instance.autoMain = working.instance.autoMain;
-      config_.instance.autoStatus = working.instance.autoStatus;
-      config_.instance.autoForum = working.instance.autoForum;
-      config_.Save();
-      const bool changed = config_.EffectiveMain() != oldMain ||
-                           config_.EffectiveForum() != oldForum;
-      if (changed) {
-        Toast(T(ctx, "服务源已同步；地址变更将在重启后生效",
-                 "Service source synced; address changes take effect after a "
-                 "restart"));
-      }
-    });
-  });
+  StartInstanceSync(
+      config_, *worker_, [this, ctx](const InstanceSyncApply& applied) {
+        syncing_ = false;
+        if (!applied.ok) return;
+        if (applied.mainChanged || applied.statusChanged ||
+            applied.forumChanged) {
+          Toast(T(ctx, "服务源已同步；地址变更将在重启后生效",
+                   "Service source synced; address changes take effect after "
+                   "a restart"));
+        }
+      });
 }
 
 PageContext Application::MakeContext() {
@@ -1118,36 +1107,29 @@ void Application::ShowSettings() {
             config_.Save();
             syncing_ = true;
             if (sync_now_ptr != nullptr) sync_now_ptr->setEnabled(false);
-            const Config snapshot = config_;
-            worker_->Submit([this, snapshot, ctx, sync_now_ptr] {
-              Config working = snapshot;
-              const SyncOutcome outcome = SyncInstanceConfig(working);
-              PostToMainThread([this, working, outcome, ctx, sync_now_ptr] {
-                syncing_ = false;
-                if (sync_now_ptr != nullptr) sync_now_ptr->setEnabled(true);
-                if (!outcome.success) {
-                  Toast(T(ctx, "同步失败: ", "Sync failed: ") + outcome.error);
-                  return;
-                }
-                const std::string oldMain = config_.EffectiveMain();
-                const std::string oldForum = config_.EffectiveForum();
-                config_.instance.syncUrl = working.instance.syncUrl;
-                config_.instance.autoMain = working.instance.autoMain;
-                config_.instance.autoStatus = working.instance.autoStatus;
-                config_.instance.autoForum = working.instance.autoForum;
-                config_.Save();
-                if (config_.EffectiveMain() != oldMain ||
-                    config_.EffectiveForum() != oldForum) {
-                  Toast(T(ctx,
-                          "服务源已同步；地址变更将在重启后生效",
-                          "Service source synced; address changes take effect "
-                          "after a restart"));
-                } else {
-                  Toast(T(ctx, "服务源已是最新",
-                           "The service source is up to date"));
-                }
-              });
-            });
+            StartInstanceSync(
+                config_, *worker_,
+                [this, ctx, sync_now_ptr](const InstanceSyncApply& applied) {
+                  syncing_ = false;
+                  if (sync_now_ptr != nullptr) {
+                    sync_now_ptr->setEnabled(true);
+                  }
+                  if (!applied.ok) {
+                    Toast(T(ctx, "同步失败: ", "Sync failed: ") +
+                          applied.error);
+                    return;
+                  }
+                  if (applied.mainChanged || applied.statusChanged ||
+                      applied.forumChanged) {
+                    Toast(T(ctx,
+                            "服务源已同步；地址变更将在重启后生效",
+                            "Service source synced; address changes take "
+                            "effect after a restart"));
+                  } else {
+                    Toast(T(ctx, "服务源已是最新",
+                             "The service source is up to date"));
+                  }
+                });
           });
 
   add_section(T(ctx, "外观", "Appearance"));

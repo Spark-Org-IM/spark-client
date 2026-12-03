@@ -14,7 +14,7 @@
 #include "gtk/pages/plugins_page.h"
 #include "gtk/widgets.h"
 #include "i18n.h"
-#include "service_source.h"
+#include "instance_sync.h"
 #include "shortcut.h"
 #include "util.h"
 
@@ -168,28 +168,16 @@ void Application::Activate() {
 void Application::StartStartupSync() {
   if (!startup_sync_ || !config_.syncOnStart || syncing_) return;
   syncing_ = true;
-  const Config snapshot = config_;
-  worker_->Submit([this, snapshot] {
-    Config working = snapshot;
-    const SyncOutcome outcome = SyncInstanceConfig(working);
-    PostToMainThread([this, working, outcome] {
-      syncing_ = false;
-      if (!outcome.success) return;
-      const std::string oldMain = config_.EffectiveMain();
-      const std::string oldForum = config_.EffectiveForum();
-      config_.instance.autoMain = working.instance.autoMain;
-      config_.instance.autoStatus = working.instance.autoStatus;
-      config_.instance.autoForum = working.instance.autoForum;
-      config_.Save();
-      const bool changed = config_.EffectiveMain() != oldMain ||
-                           config_.EffectiveForum() != oldForum;
-      if (changed) {
-        Toast(Tr("服务源已同步；地址变更将在重启后生效",
-                 "Service source synced; address changes take effect after a "
-                 "restart",
-                 UiLanguage(config_)));
-      }
-    });
+  StartInstanceSync(config_, *worker_, [this](const InstanceSyncApply& applied) {
+    syncing_ = false;
+    if (!applied.ok) return;
+    if (applied.mainChanged || applied.statusChanged ||
+        applied.forumChanged) {
+      Toast(Tr("服务源已同步；地址变更将在重启后生效",
+               "Service source synced; address changes take effect after a "
+               "restart",
+               UiLanguage(config_)));
+    }
   });
 }
 
@@ -1734,34 +1722,25 @@ void Application::OnSyncNow(GtkButton*, gpointer data) {
   app->config_.instance.syncUrl = *url;
   app->config_.Save();
   app->syncing_ = true;
-  const Config snapshot = app->config_;
-  app->worker_->Submit([app, snapshot, ctx] {
-    Config working = snapshot;
-    const SyncOutcome outcome = SyncInstanceConfig(working);
-    PostToMainThread([app, working, outcome, ctx] {
-      app->syncing_ = false;
-      if (!outcome.success) {
-        app->Toast(T(ctx, "同步失败: ", "Sync failed: ") + outcome.error);
-        return;
-      }
-      const std::string oldMain = app->config_.EffectiveMain();
-      const std::string oldForum = app->config_.EffectiveForum();
-      app->config_.instance.syncUrl = working.instance.syncUrl;
-      app->config_.instance.autoMain = working.instance.autoMain;
-      app->config_.instance.autoStatus = working.instance.autoStatus;
-      app->config_.instance.autoForum = working.instance.autoForum;
-      app->config_.Save();
-      if (app->config_.EffectiveMain() != oldMain ||
-          app->config_.EffectiveForum() != oldForum) {
-        app->Toast(T(ctx, "服务源已同步；地址变更将在重启后生效",
-                     "Service source synced; address changes take effect "
-                     "after a restart"));
-      } else {
-        app->Toast(
-            T(ctx, "服务源已是最新", "The service source is up to date"));
-      }
-    });
-  });
+  StartInstanceSync(app->config_, *app->worker_,
+                    [app, ctx](const InstanceSyncApply& applied) {
+                      app->syncing_ = false;
+                      if (!applied.ok) {
+                        app->Toast(T(ctx, "同步失败: ", "Sync failed: ") +
+                                   applied.error);
+                        return;
+                      }
+                      if (applied.mainChanged || applied.statusChanged ||
+                          applied.forumChanged) {
+                        app->Toast(T(ctx,
+                                     "服务源已同步；地址变更将在重启后生效",
+                                     "Service source synced; address changes "
+                                     "take effect after a restart"));
+                      } else {
+                        app->Toast(T(ctx, "服务源已是最新",
+                                     "The service source is up to date"));
+                      }
+                    });
 }
 
 namespace {

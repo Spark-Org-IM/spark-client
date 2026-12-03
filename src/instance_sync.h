@@ -1,0 +1,39 @@
+#pragma once
+
+#include <functional>
+#include <string>
+
+#include "config.h"
+#include "worker.h"
+
+namespace spark {
+
+// Result of one service-source sync, delivered on the UI thread.
+struct InstanceSyncApply {
+  bool ok = false;
+  std::string error;
+  bool mainChanged = false;
+  bool statusChanged = false;
+  bool forumChanged = false;
+  // Set when the new address could not be adopted: `*Rejected` means the old
+  // token was refused, `*Held` also covers unreachable servers.
+  bool mainHeld = false;
+  bool mainRejected = false;
+  bool forumHeld = false;
+  bool forumRejected = false;
+  std::string mainUrl;
+  std::string statusUrl;
+  std::string forumUrl;
+};
+
+// Runs the service-source sync for `cfg` on `worker`, merges the refreshed
+// auto_* values on the UI thread and saves the config when the sync succeeded.
+// `done` is posted back through the worker, so frontends may touch widgets.
+//
+// Call on the UI thread. Callers own the "sync in progress" state and are
+// expected to ignore overlapping calls; the sync never mutates `cfg` on a
+// worker thread.
+void StartInstanceSync(Config& cfg, Worker& worker,
+                       std::function<void(const InstanceSyncApply&)> done);
+
+}  // namespace spark

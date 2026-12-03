@@ -11,7 +11,7 @@
 
 #include <ftxui/component/component.hpp>
 
-#include "service_source.h"
+#include "instance_sync.h"
 #include "plugin/store.h"
 #include "shortcut.h"
 #include "i18n.h"
@@ -597,58 +597,53 @@ void App::RefreshCurrent() {
 void App::StartStartupSync() {
   if (!cfg_.syncOnStart || opts_.noSync) return;
 
-  const Config snapshot = cfg_;
   const int generation = instanceGeneration_;
+  const std::string oldMain = cfg_.EffectiveMain();
   SetStatus(T("正在同步服务源…", "Syncing service source…"));
-  worker_.Submit([this, snapshot, generation] {
-    Config working = snapshot;
-    const SyncOutcome outcome = SyncInstanceConfig(working);
-    worker_.Post([this, working, outcome, generation] {
-      if (generation != instanceGeneration_) return;
-      if (!outcome.success) {
-        SetStatus(T("服务源同步失败: ", "Service source sync failed: ") +
-                  outcome.error);
-        return;
-      }
-
-      const std::string oldMain = cfg_.EffectiveMain();
-      // Only the automatic cache is copied: the user may have edited the
-      // manual overrides while this sync was in flight.
-      cfg_.instance.autoMain = working.instance.autoMain;
-      cfg_.instance.autoStatus = working.instance.autoStatus;
-      cfg_.instance.autoForum = working.instance.autoForum;
-      const std::string newMain = cfg_.EffectiveMain();
-      SaveConfig();
-
-      if (newMain != oldMain) {
-        ApplyInstanceChange();
-        SetStatus(T("主服务器已更新: ", "Main server updated: ") + newMain);
-      } else if (outcome.mainRejected) {
-        SetStatus(T("新主服务器不接受旧令牌，已保留 ",
-                    "The new main server rejected the old token; kept ") +
-                  oldMain +
-                  T("；请在设置中退出登录后再切换",
-                    "; sign out in Settings before switching"));
-      } else if (outcome.mainHeld) {
-        SetStatus(T("服务源已同步；新主服务器不可达，保留 ",
-                    "Service source synced; new main server unreachable, kept ") +
-                  oldMain);
-      } else if (outcome.forumRejected) {
-        SetStatus(T("新论坛服务器不接受旧令牌，已保留原论坛地址",
-                    "The new forum server rejected the old token; kept the old "
-                    "forum address"));
-      } else if (outcome.forumHeld) {
-        SetStatus(T("新论坛服务器不可达，已保留原论坛地址",
-                    "The new forum server is unreachable; kept the old forum "
-                    "address"));
-      } else if (outcome.forumChanged) {
-        SetStatus(T("论坛地址已更新: ", "Forum address updated: ") +
-                  outcome.forumUrl);
-      } else {
-        status_.clear();
-      }
-    });
-  });
+  StartInstanceSync(cfg_, worker_,
+                    [this, generation, oldMain](
+                        const InstanceSyncApply& applied) {
+                      if (generation != instanceGeneration_) return;
+                      if (!applied.ok) {
+                        SetStatus(T("服务源同步失败: ",
+                                    "Service source sync failed: ") +
+                                  applied.error);
+                        return;
+                      }
+                      if (applied.mainChanged) {
+                        ApplyInstanceChange();
+                        SetStatus(T("主服务器已更新: ",
+                                    "Main server updated: ") +
+                                  applied.mainUrl);
+                      } else if (applied.mainRejected) {
+                        SetStatus(
+                            T("新主服务器不接受旧令牌，已保留 ",
+                              "The new main server rejected the old token; "
+                              "kept ") +
+                            oldMain +
+                            T("；请在设置中退出登录后再切换",
+                              "; sign out in Settings before switching"));
+                      } else if (applied.mainHeld) {
+                        SetStatus(T("服务源已同步；新主服务器不可达，保留 ",
+                                    "Service source synced; new main server "
+                                    "unreachable, kept ") +
+                                  oldMain);
+                      } else if (applied.forumRejected) {
+                        SetStatus(T("新论坛服务器不接受旧令牌，已保留原论坛地址",
+                                    "The new forum server rejected the old "
+                                    "token; kept the old forum address"));
+                      } else if (applied.forumHeld) {
+                        SetStatus(T("新论坛服务器不可达，已保留原论坛地址",
+                                    "The new forum server is unreachable; kept "
+                                    "the old forum address"));
+                      } else if (applied.forumChanged) {
+                        SetStatus(T("论坛地址已更新: ",
+                                    "Forum address updated: ") +
+                                  applied.forumUrl);
+                      } else {
+                        status_.clear();
+                      }
+                    });
 }
 
 void App::OpenSettings() {
@@ -879,57 +874,55 @@ void App::SyncNow() {
   settings_.syncing = true;
   settings_.message = T("正在同步服务源…", "Syncing service source…");
 
-  const Config snapshot = cfg_;
-  worker_.Submit([this, snapshot] {
-    Config working = snapshot;
-    const SyncOutcome outcome = SyncInstanceConfig(working);
-    worker_.Post([this, working, outcome] {
-      settings_.syncing = false;
-      if (!outcome.success) {
-        settings_.message =
-            T("同步失败: ", "Sync failed: ") + outcome.error;
-        return;
-      }
+  StartInstanceSync(cfg_, worker_,
+                    [this](const InstanceSyncApply& applied) {
+                      settings_.syncing = false;
+                      if (!applied.ok) {
+                        settings_.message =
+                            T("同步失败: ", "Sync failed: ") + applied.error;
+                        return;
+                      }
+                      settings_.main =
+                          cfg_.instance.mainOverride.value_or("");
+                      settings_.status =
+                          cfg_.instance.statusOverride.value_or("");
+                      settings_.forum =
+                          cfg_.instance.forumOverride.value_or("");
 
-      const std::string oldMain = cfg_.EffectiveMain();
-      cfg_.instance = working.instance;
-      const std::string newMain = cfg_.EffectiveMain();
-      SaveConfig();
-      settings_.main = cfg_.instance.mainOverride.value_or("");
-      settings_.status = cfg_.instance.statusOverride.value_or("");
-      settings_.forum = cfg_.instance.forumOverride.value_or("");
-
-      if (newMain != oldMain) {
-        ApplyInstanceChange();
-        settings_.message =
-            T("已同步；主服务器: ", "Synced; main server: ") + newMain;
-      } else if (outcome.mainRejected) {
-        settings_.message =
-            T("已同步；新主服务器不接受旧令牌，已保留原地址。请先在设置中退出登录",
-              "Synced; the new main server rejected the old token. Sign out "
-              "in Settings first");
-      } else if (outcome.mainHeld) {
-        settings_.message =
-            T("已同步；新主服务器不可达，保留原地址",
-              "Synced; new main server unreachable, kept the old address");
-      } else if (outcome.forumRejected) {
-        settings_.message =
-            T("已同步；新论坛服务器不接受旧令牌，已保留原论坛地址",
-              "Synced; the new forum server rejected the old token; kept the "
-              "old forum address");
-      } else if (outcome.forumHeld) {
-        settings_.message =
-            T("已同步；新论坛服务器不可达，已保留原论坛地址",
-              "Synced; the new forum server is unreachable; kept the old forum "
-              "address");
-      } else if (outcome.forumChanged) {
-        settings_.message =
-            T("已同步；论坛: ", "Synced; forum: ") + outcome.forumUrl;
-      } else {
-        settings_.message = T("服务源已同步", "Service source synced");
-      }
-    });
-  });
+                      if (applied.mainChanged) {
+                        ApplyInstanceChange();
+                        settings_.message =
+                            T("已同步；主服务器: ", "Synced; main server: ") +
+                            applied.mainUrl;
+                      } else if (applied.mainRejected) {
+                        settings_.message = T(
+                            "已同步；新主服务器不接受旧令牌，已保留原地址。请先在设置中退出登录",
+                            "Synced; the new main server rejected the old "
+                            "token. Sign out in Settings first");
+                      } else if (applied.mainHeld) {
+                        settings_.message = T(
+                            "已同步；新主服务器不可达，保留原地址",
+                            "Synced; new main server unreachable, kept the old "
+                            "address");
+                      } else if (applied.forumRejected) {
+                        settings_.message = T(
+                            "已同步；新论坛服务器不接受旧令牌，已保留原论坛地址",
+                            "Synced; the new forum server rejected the old "
+                            "token; kept the old forum address");
+                      } else if (applied.forumHeld) {
+                        settings_.message = T(
+                            "已同步；新论坛服务器不可达，已保留原论坛地址",
+                            "Synced; the new forum server is unreachable; kept "
+                            "the old forum address");
+                      } else if (applied.forumChanged) {
+                        settings_.message =
+                            T("已同步；论坛: ", "Synced; forum: ") +
+                            applied.forumUrl;
+                      } else {
+                        settings_.message =
+                            T("服务源已同步", "Service source synced");
+                      }
+                    });
 }
 
 void App::ApplyInstanceChange() {

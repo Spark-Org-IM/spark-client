@@ -149,6 +149,7 @@ set(SPARK_CORE_SOURCES
   src/options.cpp
   src/platform/session.cpp
   src/service_source.cpp
+  src/instance_sync.cpp
   src/api/client.cpp
   src/api/models.cpp
   src/forum/auth.cpp

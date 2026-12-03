@@ -200,6 +200,7 @@ void App::LoadMe() {
           api_.SetToken("");
           cfg_.token = {};
           SaveConfig();
+          RefreshAuthUi();
         }
         return;
       }
@@ -357,7 +358,7 @@ void App::OnLoginSuccess(const DeviceToken& token) {
   mode_ = Mode::Browse;
   SetStatus(T("登录成功", "Signed in"));
   LoadMe();
-  RebuildTopBar();
+  RefreshAuthUi();
 }
 
 void App::CancelLogin() {
@@ -485,7 +486,7 @@ void App::Logout() {
   cfg_.token = {};
   me_ = nlohmann::json::object();
   SaveConfig();
-  RebuildTopBar();
+  RefreshAuthUi();
   SetStatus(T("已登出", "Signed out"));
 
   if (!id.empty() && !token.empty()) {
@@ -2916,10 +2917,9 @@ void App::SubmitExtensionLogin() {
       if (generation != extensionLogin_.generation) return;
       extensionLogin_.busy = false;
       if (result.value("ok", false)) {
+        ApplyPluginForumLogin(result);
         pluginManager_.message = T("已登录", "Signed in");
         mode_ = Mode::PluginManager;
-        extensions_.ResetPages();
-        if (tab_ == Tab::Extensions) extensions_.Activate();
         return;
       }
       const nlohmann::json error =
@@ -3275,6 +3275,26 @@ Element App::PluginManagerView() {
         dim);
   }
   return vbox(std::move(lines)) | border;
+}
+
+void App::RefreshAuthUi() {
+  pluginActions_ = plugins_.Actions();
+  RefreshVisiblePluginActions();
+  RebuildTopBar();
+}
+
+void App::ApplyPluginForumLogin(const nlohmann::json& result) {
+  if (result.contains("forum") && result.at("forum").is_object()) {
+    const nlohmann::json& forum = result.at("forum");
+    cfg_.forum.token = forum.value("token", std::string{});
+    cfg_.forum.userId = forum.value("userId", std::string{});
+    cfg_.forum.username = forum.value("username", std::string{});
+    cfg_.forum.displayName = forum.value("displayName", std::string{});
+    SaveConfig();
+  }
+  RefreshAuthUi();
+  extensions_.ResetPages();
+  if (tab_ == Tab::Extensions) extensions_.Activate();
 }
 
 void App::RefreshVisiblePluginActions() {

@@ -33,7 +33,9 @@ class DetailHandle {
   GtkWidget* stack_ = nullptr;
 };
 
-// Builds the "me" detail page. Returns a scrolled widget.
-GtkWidget* BuildMeDetail(const PageContext& ctx, const nlohmann::json& data);
+// Builds the "me" detail page. Returns a scrolled widget. `action` is an
+// optional widget (the sign-out button) appended after the account fields.
+GtkWidget* BuildMeDetail(const PageContext& ctx, const nlohmann::json& data,
+                         GtkWidget* action = nullptr);
 
 }  // namespace spark::gtk

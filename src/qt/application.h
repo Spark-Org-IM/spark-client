@@ -35,6 +35,10 @@ class Application : public QObject {
   // Creates the window on first call, then shows it.
   void Activate();
 
+  // Rebuilds plugin actions / navigation and refreshes pages after the
+  // account token or scopes changed (sign-in, sign-out, expired token).
+  void RefreshAuthState();
+
   bool eventFilter(QObject* watched, QEvent* event) override;
 
  private:
@@ -51,6 +55,10 @@ class Application : public QObject {
   void ShowPluginActionDialog(const PluginAction& action);
   void ShowExtensionSettings(const std::string& pluginId);
   void ShowExtensionLogin(const std::string& pluginId);
+  // Applies credentials returned by PluginHost::AuthLogin / AuthLogout on the
+  // UI thread, then refreshes the account-dependent UI.
+  void ApplyForumLogin(const nlohmann::json& result);
+  void ApplyForumLogout(const nlohmann::json& result);
   void ShowTopBarSettings();
   void FillTopBarRows(QVBoxLayout* rows);
   void SaveTopBarPrefs();

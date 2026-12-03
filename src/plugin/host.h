@@ -175,8 +175,10 @@ class PluginHost {
                     const nlohmann::json& values, std::string& error);
 
   // Sign-in state / actions for the module's server, as documented in
-  // plugin/api.h. Login and logout may write the configuration and therefore
-  // run on a worker thread; status only reads it.
+  // plugin/api.h. Login and logout run on a worker thread and do not write the
+  // configuration themselves: a host-forum login returns the credentials under
+  // "forum" so the frontend can store them on the UI thread. Status only reads
+  // the configuration.
   nlohmann::json AuthStatus(const std::string& pluginId) const;
   nlohmann::json AuthLogin(const std::string& pluginId,
                            const nlohmann::json& credentials);

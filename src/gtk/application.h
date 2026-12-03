@@ -26,6 +26,10 @@ class Application {
 
   void Activate();
 
+  // Rebuilds plugin actions / navigation and refreshes pages after the
+  // account token or scopes changed (sign-in, sign-out, expired token).
+  void RefreshAuthState();
+
  private:
   void BuildWindow();
   void BuildPages();
@@ -41,6 +45,10 @@ class Application {
   void StartStartupSync();
   void ShowAbout();
   void ShowTopBarSettings();
+  // Applies credentials returned by PluginHost::AuthLogin / AuthLogout on the
+  // UI thread, then refreshes the account-dependent UI.
+  void ApplyForumLogin(const nlohmann::json& result);
+  void ApplyForumLogout(const nlohmann::json& result);
 
   struct TopBarItem {
     enum class Kind { Page, PluginAction };

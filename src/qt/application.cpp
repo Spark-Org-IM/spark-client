@@ -214,7 +214,47 @@ PageContext Application::MakeContext() {
       if (page->Id() == target) page->Refresh();
     }
   };
+  ctx.auth_changed = [this] { RefreshAuthState(); };
   return ctx;
+}
+
+void Application::RefreshAuthState() {
+  pluginActions_.clear();
+  for (const PluginAction& action : plugins_.Actions()) {
+    if (PluginScopesAllow(action, config_.token.scopes)) {
+      pluginActions_.push_back(action);
+    }
+  }
+
+  // The action page only exists while at least one action is visible.
+  QWidget* old_widget = nullptr;
+  for (auto it = pages_.begin(); it != pages_.end(); ++it) {
+    if (std::string((*it)->Id()) != "plugins") continue;
+    old_widget = (*it)->Widget();
+    pages_.erase(it);
+    break;
+  }
+  if (old_widget != nullptr && stack_ != nullptr) {
+    stack_->removeWidget(old_widget);
+    old_widget->deleteLater();
+  }
+  if (!pluginActions_.empty() && stack_ != nullptr) {
+    const PageContext ctx = MakeContext();
+    auto page = std::make_unique<PluginsPage>(
+        ctx, pluginActions_, [this](const PluginAction& action) {
+          ShowPluginActionDialog(action);
+        });
+    stack_->addWidget(page->Widget());
+    pages_.push_back(std::move(page));
+  }
+
+  RebuildTopBarItems();
+  if (sidebar_ != nullptr) RebuildSidebar();
+  // Extension pages may render sign-in state or call permission-gated APIs.
+  for (const auto& page : pages_) {
+    const std::string id = page->Id();
+    if (id != "me" && id != "plugins") page->Refresh();
+  }
 }
 
 void Application::BuildPages() {
@@ -965,8 +1005,8 @@ void Application::ShowExtensionLogin(const std::string& pluginId) {
       const nlohmann::json result = plugins_.AuthLogin(pluginId, credentials);
       PostToMainThread([this, ctx, result] {
         if (result.value("ok", false)) {
+          ApplyForumLogin(result);
           Toast(T(ctx, "已登录", "Signed in"));
-          for (const auto& page : pages_) page->Refresh();
           return;
         }
         const nlohmann::json error =
@@ -981,6 +1021,34 @@ void Application::ShowExtensionLogin(const std::string& pluginId) {
 
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->open();
+}
+
+void Application::ApplyForumLogin(const nlohmann::json& result) {
+  if (result.contains("forum") && result.at("forum").is_object()) {
+    const nlohmann::json& forum = result.at("forum");
+    config_.forum.token = forum.value("token", std::string{});
+    config_.forum.userId = forum.value("userId", std::string{});
+    config_.forum.username = forum.value("username", std::string{});
+    config_.forum.displayName = forum.value("displayName", std::string{});
+    config_.Save();
+  }
+  // The forum account is shown on the account page and may gate extension
+  // content, so refresh it together with the plugin navigation.
+  RefreshAuthState();
+  for (const auto& page : pages_) {
+    if (std::string(page->Id()) == "me") page->Refresh();
+  }
+}
+
+void Application::ApplyForumLogout(const nlohmann::json& result) {
+  if (result.value("service", std::string{}) == "forum") {
+    config_.forum = {};
+    config_.Save();
+  }
+  RefreshAuthState();
+  for (const auto& page : pages_) {
+    if (std::string(page->Id()) == "me") page->Refresh();
+  }
 }
 
 void Application::ShowAbout() {

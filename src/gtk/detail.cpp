@@ -192,7 +192,9 @@ GtkWidget* BuildMeDetail(const PageContext& ctx, const nlohmann::json& data,
   }
 
   builder.AddWidget(action);
-  builder.AddRaw(data);
+  if (ctx.config != nullptr && ctx.config->showRawDetails) {
+    builder.AddRaw(data);
+  }
   return builder.Build();
 }
 

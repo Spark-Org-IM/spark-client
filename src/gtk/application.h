@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,13 @@ class Application {
   void DrainPluginNotifications();
   void ShowSettings();
   void StartStartupSync();
+  void ApplyInstanceChange();
+  void RefreshPages();
+  void SaveInstanceOverrides(std::optional<std::string> main,
+                             std::optional<std::string> status,
+                             std::optional<std::string> forum);
+  void CommitInstanceOverrides(const Config& pending);
+  void RefreshSettings();
   void ShowAbout();
   void ShowTopBarSettings();
   // Applies credentials returned by PluginHost::AuthLogin / AuthLogout on the
@@ -104,6 +112,9 @@ class Application {
   static void OnRawToggled(GObject* object, GParamSpec* spec, gpointer data);
   static void OnSaveSyncSource(GtkButton* button, gpointer data);
   static void OnSyncNow(GtkButton* button, gpointer data);
+  static void OnSaveInstanceOverrides(GtkButton* button, gpointer data);
+  static void OnForumLogin(GtkButton* button, gpointer data);
+  static void OnForumLogout(GtkButton* button, gpointer data);
   static void OnExtensionToggled(GObject* object, GParamSpec* spec,
                                  gpointer data);
   void ShowExtensionSettings(const std::string& pluginId);

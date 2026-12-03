@@ -5,9 +5,12 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
+#include "forum/auth.h"
 #include "gtk/detail.h"
 #include "gtk/extension_page.h"
 #include "gtk/pages/me_page.h"
@@ -131,6 +134,16 @@ void AddInfoRow(GtkWidget* group, const std::string& title,
 struct SourceSettingsData {
   Application* app = nullptr;
   GtkWidget* entry = nullptr;
+  GtkWidget* main = nullptr;
+  GtkWidget* status = nullptr;
+  GtkWidget* forum = nullptr;
+};
+
+struct ForumLoginSettingsData {
+  Application* app = nullptr;
+  GtkWidget* username = nullptr;
+  GtkWidget* password = nullptr;
+  bool busy = false;
 };
 
 }  // namespace
@@ -168,17 +181,128 @@ void Application::Activate() {
 void Application::StartStartupSync() {
   if (!startup_sync_ || !config_.syncOnStart || syncing_) return;
   syncing_ = true;
-  StartInstanceSync(config_, *worker_, [this](const InstanceSyncApply& applied) {
-    syncing_ = false;
-    if (!applied.ok) return;
-    if (applied.mainChanged || applied.statusChanged ||
-        applied.forumChanged) {
-      Toast(Tr("服务源已同步；地址变更将在重启后生效",
-               "Service source synced; address changes take effect after a "
-               "restart",
-               UiLanguage(config_)));
-    }
-  });
+  const std::string lang = UiLanguage(config_);
+  const std::string old_main = config_.EffectiveMain();
+  StartInstanceSync(
+      config_, *worker_, [this, lang, old_main](const InstanceSyncApply& applied) {
+        syncing_ = false;
+        if (!applied.ok) return;
+        const auto t = [&lang](const char* zh, const char* en) {
+          return Tr(zh, en, lang);
+        };
+        if (applied.mainChanged) {
+          ApplyInstanceChange();
+          Toast(t("主服务器已更新: ", "Main server updated: ") +
+                applied.mainUrl);
+        } else if (applied.mainRejected) {
+          Toast(t("新主服务器不接受旧令牌，已保留 ",
+                  "The new main server rejected the old token; kept ") +
+                old_main +
+                t("；请在设置中退出登录后再切换",
+                  "; sign out in Settings before switching"));
+        } else if (applied.mainHeld) {
+          Toast(t("服务源已同步；新主服务器不可达，保留 ",
+                  "Service source synced; new main server unreachable, "
+                  "kept ") +
+                old_main);
+        } else if (applied.forumRejected) {
+          Toast(t("新论坛服务器不接受旧令牌，已保留原论坛地址",
+                  "The new forum server rejected the old token; kept the old "
+                  "forum address"));
+        } else if (applied.forumHeld) {
+          Toast(t("新论坛服务器不可达，已保留原论坛地址",
+                  "The new forum server is unreachable; kept the old forum "
+                  "address"));
+        } else if (applied.forumChanged) {
+          RefreshPages();
+          Toast(t("论坛地址已更新: ", "Forum address updated: ") +
+                applied.forumUrl);
+        }
+      });
+}
+
+// Applies a new effective main server immediately instead of asking for a
+// restart: ApiClient::SetBaseUrl is safe while workers are requesting, and
+// every page is reloaded against the new origin.
+void Application::ApplyInstanceChange() {
+  api_.SetBaseUrl(config_.EffectiveMain());
+  RefreshPages();
+}
+
+void Application::RefreshPages() {
+  for (const auto& page : pages_) page->Refresh();
+}
+
+void Application::SaveInstanceOverrides(std::optional<std::string> main,
+                                        std::optional<std::string> status,
+                                        std::optional<std::string> forum) {
+  Config pending = config_;
+  pending.instance.mainOverride = std::move(main);
+  pending.instance.statusOverride = std::move(status);
+  pending.instance.forumOverride = std::move(forum);
+
+  const std::string lang = UiLanguage(config_);
+  const auto t = [&lang](const char* zh, const char* en) {
+    return Tr(zh, en, lang);
+  };
+  const bool main_changed = pending.EffectiveMain() != config_.EffectiveMain();
+  const bool status_changed =
+      pending.EffectiveStatus() != config_.EffectiveStatus();
+  const bool forum_changed =
+      pending.EffectiveForum() != config_.EffectiveForum();
+  if (!main_changed && !status_changed && !forum_changed) {
+    Toast(t("没有变更", "No changes"));
+    return;
+  }
+
+  // A forum token issued by the old server may not be accepted by the new
+  // one; probe it first so a rejected save never leaves the token dangling.
+  if (forum_changed && !config_.forum.Empty()) {
+    const std::string forum_url = pending.EffectiveForum();
+    const bool insecure = config_.insecure;
+    const std::string token = config_.forum.token;
+    worker_->Submit([this, lang, pending, forum_url, insecure, token] {
+      std::string error;
+      const bool ok = ForumTokenWorks(forum_url, insecure, token, error);
+      PostToMainThread([this, lang, pending, ok] {
+        if (!ok) {
+          Toast(Tr("新论坛地址不接受现有论坛令牌，请先退出论坛登录",
+                   "The new forum address rejected the current forum token; "
+                   "sign out of the forum first",
+                   lang));
+          return;
+        }
+        CommitInstanceOverrides(pending);
+      });
+    });
+    return;
+  }
+  CommitInstanceOverrides(pending);
+}
+
+void Application::CommitInstanceOverrides(const Config& pending) {
+  const std::string lang = UiLanguage(config_);
+  const bool main_changed = pending.EffectiveMain() != config_.EffectiveMain();
+  config_.instance.mainOverride = pending.instance.mainOverride;
+  config_.instance.statusOverride = pending.instance.statusOverride;
+  config_.instance.forumOverride = pending.instance.forumOverride;
+  config_.Save();
+
+  if (main_changed) {
+    ApplyInstanceChange();
+  } else {
+    RefreshPages();
+  }
+  Toast(Tr("地址已保存", "Addresses saved", lang));
+}
+
+void Application::RefreshSettings() {
+  if (settings_window_ != nullptr) {
+    GtkWidget* window = settings_window_;
+    settings_window_ = nullptr;
+    gtk_window_destroy(GTK_WINDOW(window));
+  }
+  ShowSettings();
 }
 
 PageContext Application::MakeContext() {
@@ -970,6 +1094,14 @@ void Application::OnExtensionSettingsSave(GtkButton* button, gpointer) {
       const guint selected = adw_combo_row_get_selected(ADW_COMBO_ROW(row));
       values[field.key] =
           selected < field.choices.size() ? field.choices[selected] : "";
+    } else if (field.type == "number") {
+      const char* text = gtk_editable_get_text(GTK_EDITABLE(row));
+      const std::string raw = text == nullptr ? "" : text;
+      try {
+        values[field.key] = std::stoll(raw);
+      } catch (const std::exception&) {
+        values[field.key] = raw;
+      }
     } else {
       const char* text = gtk_editable_get_text(GTK_EDITABLE(row));
       values[field.key] = text == nullptr ? "" : text;
@@ -1147,9 +1279,10 @@ void Application::ShowSettings() {
   adw_preferences_group_set_description(
       ADW_PREFERENCES_GROUP(instances),
       T(ctx,
-        "同步源给出主站 / 状态页 / 论坛地址；地址变更后需重启客户端生效。",
-        "The sync source provides the main, status and forum addresses; "
-        "changes take effect after a restart.")
+        "主服务器 / 状态服务器 / 论坛留空表示使用同步值或默认值；"
+        "地址变更立即生效。",
+        "Leave main, status or forum empty to use the synced or default "
+        "address; changes take effect immediately.")
           .c_str());
 
   GtkWidget* sync_row = adw_entry_row_new();
@@ -1159,9 +1292,38 @@ void Application::ShowSettings() {
                         config_.instance.syncUrl.c_str());
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(instances), sync_row);
 
+  GtkWidget* main_row = adw_entry_row_new();
+  adw_preferences_row_set_title(
+      ADW_PREFERENCES_ROW(main_row),
+      T(ctx, "主服务器（留空自动）", "Main server (empty = automatic)")
+          .c_str());
+  gtk_editable_set_text(GTK_EDITABLE(main_row),
+                        config_.instance.mainOverride.value_or("").c_str());
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(instances), main_row);
+
+  GtkWidget* status_row = adw_entry_row_new();
+  adw_preferences_row_set_title(
+      ADW_PREFERENCES_ROW(status_row),
+      T(ctx, "状态服务器（留空自动）", "Status server (empty = automatic)")
+          .c_str());
+  gtk_editable_set_text(GTK_EDITABLE(status_row),
+                        config_.instance.statusOverride.value_or("").c_str());
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(instances), status_row);
+
+  GtkWidget* forum_row = adw_entry_row_new();
+  adw_preferences_row_set_title(
+      ADW_PREFERENCES_ROW(forum_row),
+      T(ctx, "论坛（留空自动）", "Forum (empty = automatic)").c_str());
+  gtk_editable_set_text(GTK_EDITABLE(forum_row),
+                        config_.instance.forumOverride.value_or("").c_str());
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(instances), forum_row);
+
   auto* source_data = g_new0(SourceSettingsData, 1);
   source_data->app = this;
   source_data->entry = sync_row;
+  source_data->main = main_row;
+  source_data->status = status_row;
+  source_data->forum = forum_row;
   g_object_set_data_full(G_OBJECT(preferences), "spark-source-settings",
                          source_data, g_free);
 
@@ -1190,12 +1352,21 @@ void Application::ShowSettings() {
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(instances),
                             sync_button_row);
 
-  AddInfoRow(instances, T(ctx, "主服务器", "Main server"),
-             config_.EffectiveMain());
-  AddInfoRow(instances, T(ctx, "状态服务器", "Status server"),
-             config_.EffectiveStatus());
-  AddInfoRow(instances, T(ctx, "论坛", "Forum"),
-             config_.EffectiveForum());
+  GtkWidget* save_address_row = adw_action_row_new();
+  adw_preferences_row_set_title(
+      ADW_PREFERENCES_ROW(save_address_row),
+      T(ctx, "保存地址", "Save addresses").c_str());
+  GtkWidget* save_address_button =
+      gtk_button_new_with_label(T(ctx, "保存", "Save").c_str());
+  gtk_widget_set_valign(save_address_button, GTK_ALIGN_CENTER);
+  adw_action_row_add_suffix(ADW_ACTION_ROW(save_address_row),
+                            save_address_button);
+  g_signal_connect_data(save_address_button, "clicked",
+                        G_CALLBACK(&Application::OnSaveInstanceOverrides),
+                        source_data, nullptr, G_CONNECT_DEFAULT);
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(instances),
+                            save_address_row);
+
   adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
                            ADW_PREFERENCES_GROUP(instances));
 
@@ -1448,6 +1619,51 @@ void Application::ShowSettings() {
                  : (config_.forum.displayName.empty()
                         ? config_.forum.username
                         : config_.forum.displayName));
+  if (config_.forum.Empty()) {
+    GtkWidget* forum_username = adw_entry_row_new();
+    adw_preferences_row_set_title(
+        ADW_PREFERENCES_ROW(forum_username),
+        T(ctx, "论坛用户名 / 邮箱", "Forum username / email").c_str());
+    gtk_editable_set_text(GTK_EDITABLE(forum_username),
+                          config_.forum.username.c_str());
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(accounts), forum_username);
+
+    GtkWidget* forum_password = adw_password_entry_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(forum_password),
+                                  T(ctx, "论坛密码", "Forum password").c_str());
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(accounts), forum_password);
+
+    GtkWidget* login_row = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(login_row),
+                                  T(ctx, "登录论坛", "Sign in to forum").c_str());
+    GtkWidget* login_button =
+        gtk_button_new_with_label(T(ctx, "登录", "Sign in").c_str());
+    gtk_widget_set_valign(login_button, GTK_ALIGN_CENTER);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(login_row), login_button);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(accounts), login_row);
+
+    auto* forum_data = g_new0(ForumLoginSettingsData, 1);
+    forum_data->app = this;
+    forum_data->username = forum_username;
+    forum_data->password = forum_password;
+    g_object_set_data_full(G_OBJECT(preferences), "spark-forum-login",
+                           forum_data, g_free);
+    g_signal_connect_data(login_button, "clicked",
+                          G_CALLBACK(&Application::OnForumLogin), forum_data,
+                          nullptr, G_CONNECT_DEFAULT);
+  } else {
+    GtkWidget* logout_row = adw_action_row_new();
+    adw_preferences_row_set_title(
+        ADW_PREFERENCES_ROW(logout_row),
+        T(ctx, "退出论坛", "Sign out of forum").c_str());
+    GtkWidget* logout_button =
+        gtk_button_new_with_label(T(ctx, "退出", "Sign out").c_str());
+    gtk_widget_set_valign(logout_button, GTK_ALIGN_CENTER);
+    adw_action_row_add_suffix(ADW_ACTION_ROW(logout_row), logout_button);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(accounts), logout_row);
+    g_signal_connect(logout_button, "clicked",
+                     G_CALLBACK(&Application::OnForumLogout), this);
+  }
   adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
                            ADW_PREFERENCES_GROUP(accounts));
 
@@ -1760,8 +1976,7 @@ void Application::OnSaveSyncSource(GtkButton*, gpointer data) {
   }
   app->config_.instance.syncUrl = *url;
   app->config_.Save();
-  app->Toast(T(ctx, "同步源已保存，重启后生效",
-               "Sync source saved; takes effect after a restart"));
+  app->Toast(T(ctx, "同步源已保存", "Sync source saved"));
 }
 
 void Application::OnSyncNow(GtkButton*, gpointer data) {
@@ -1792,17 +2007,175 @@ void Application::OnSyncNow(GtkButton*, gpointer data) {
                                    applied.error);
                         return;
                       }
-                      if (applied.mainChanged || applied.statusChanged ||
-                          applied.forumChanged) {
+                      if (applied.mainChanged) {
+                        app->ApplyInstanceChange();
+                        app->Toast(T(ctx, "已同步；主服务器: ",
+                                      "Synced; main server: ") +
+                                   applied.mainUrl);
+                      } else if (applied.mainRejected) {
                         app->Toast(T(ctx,
-                                     "服务源已同步；地址变更将在重启后生效",
-                                     "Service source synced; address changes "
-                                     "take effect after a restart"));
+                                     "已同步；新主服务器不接受旧令牌，已保留原地址。"
+                                     "请先在设置中退出登录",
+                                     "Synced; the new main server rejected the "
+                                     "old token. Sign out in Settings first"));
+                      } else if (applied.mainHeld) {
+                        app->Toast(T(ctx,
+                                     "已同步；新主服务器不可达，保留原地址",
+                                     "Synced; new main server unreachable, kept "
+                                     "the old address"));
+                      } else if (applied.forumRejected) {
+                        app->Toast(T(ctx,
+                                     "已同步；新论坛服务器不接受旧令牌，已保留原论坛地址",
+                                     "Synced; the new forum server rejected the "
+                                     "old token; kept the old forum address"));
+                      } else if (applied.forumHeld) {
+                        app->Toast(T(ctx,
+                                     "已同步；新论坛服务器不可达，已保留原论坛地址",
+                                     "Synced; the new forum server is "
+                                     "unreachable; kept the old forum address"));
+                      } else if (applied.forumChanged) {
+                        app->RefreshPages();
+                        app->Toast(T(ctx, "已同步；论坛: ",
+                                      "Synced; forum: ") +
+                                   applied.forumUrl);
+                      } else if (applied.statusChanged) {
+                        app->Toast(T(ctx, "已同步；状态服务器: ",
+                                      "Synced; status server: ") +
+                                   applied.statusUrl);
                       } else {
                         app->Toast(T(ctx, "服务源已是最新",
                                      "The service source is up to date"));
                       }
                     });
+}
+
+void Application::OnSaveInstanceOverrides(GtkButton*, gpointer data) {
+  auto* shared = static_cast<SourceSettingsData*>(data);
+  if (shared == nullptr || shared->app == nullptr) return;
+  auto* app = shared->app;
+  const PageContext ctx = app->MakeContext();
+
+  const auto read = [](GtkWidget* row) {
+    const char* text = row == nullptr
+                           ? nullptr
+                           : gtk_editable_get_text(GTK_EDITABLE(row));
+    return Trim(text == nullptr ? "" : text);
+  };
+
+  std::optional<std::string> main;
+  std::optional<std::string> status;
+  std::optional<std::string> forum;
+  const std::string main_text = read(shared->main);
+  if (!main_text.empty()) {
+    main = NormalizeUrl(main_text);
+    if (!main) {
+      app->Toast(T(ctx, "主服务器地址无效", "Invalid main server URL"));
+      return;
+    }
+  }
+  const std::string status_text = read(shared->status);
+  if (!status_text.empty()) {
+    status = NormalizeUrl(status_text);
+    if (!status) {
+      app->Toast(T(ctx, "状态服务器地址无效", "Invalid status server URL"));
+      return;
+    }
+  }
+  const std::string forum_text = read(shared->forum);
+  if (!forum_text.empty()) {
+    forum = NormalizeUrl(forum_text);
+    if (!forum) {
+      app->Toast(T(ctx, "论坛服务器地址无效", "Invalid forum server URL"));
+      return;
+    }
+  }
+  app->SaveInstanceOverrides(std::move(main), std::move(status),
+                             std::move(forum));
+}
+
+void Application::OnForumLogin(GtkButton*, gpointer data) {
+  auto* ctx_data = static_cast<ForumLoginSettingsData*>(data);
+  if (ctx_data == nullptr || ctx_data->app == nullptr || ctx_data->busy) {
+    return;
+  }
+  Application* app = ctx_data->app;
+  const char* user = ctx_data->username == nullptr
+                         ? nullptr
+                         : gtk_editable_get_text(GTK_EDITABLE(ctx_data->username));
+  const char* password =
+      ctx_data->password == nullptr
+          ? nullptr
+          : gtk_editable_get_text(GTK_EDITABLE(ctx_data->password));
+  const std::string username = Trim(user == nullptr ? "" : user);
+  const std::string secret = password == nullptr ? "" : password;
+  const std::string lang = UiLanguage(app->config_);
+  if (username.empty()) {
+    app->Toast(Tr("请输入用户名或邮箱", "Enter a username or email", lang));
+    return;
+  }
+  if (secret.empty()) {
+    app->Toast(Tr("请输入密码", "Enter your password", lang));
+    return;
+  }
+
+  ctx_data->busy = true;
+  const std::string forum_url = app->config_.EffectiveForum();
+  const bool insecure = app->config_.insecure;
+  app->worker_->Submit([app, lang, forum_url, insecure, username, secret] {
+    auto auth = ForumSignIn(forum_url, insecure, username, secret);
+    if (auth.ok && !auth.value.userId.empty()) {
+      auto who = ForumWhoAmI(forum_url, insecure, auth.value.token,
+                             auth.value.userId);
+      if (who.ok) {
+        if (!who.value.username.empty()) {
+          auth.value.username = who.value.username;
+        }
+        if (!who.value.displayName.empty()) {
+          auth.value.displayName = who.value.displayName;
+        }
+      }
+    }
+    PostToMainThread([app, lang, auth, username] {
+      if (app->settings_window_ != nullptr) {
+        auto* live = static_cast<ForumLoginSettingsData*>(g_object_get_data(
+            G_OBJECT(app->settings_window_), "spark-forum-login"));
+        if (live != nullptr) live->busy = false;
+      }
+      if (!auth.ok) {
+        app->Toast(Tr("论坛登录失败: ", "Forum sign-in failed: ", lang) +
+                   auth.error.ToString());
+        return;
+      }
+      if (auth.value.token.empty()) {
+        app->Toast(Tr("论坛没有返回令牌",
+                      "The forum did not return a token", lang));
+        return;
+      }
+      app->config_.forum.token = auth.value.token;
+      app->config_.forum.userId = auth.value.userId;
+      app->config_.forum.username =
+          auth.value.username.empty() ? username : auth.value.username;
+      app->config_.forum.displayName = auth.value.displayName;
+      if (app->config_.forum.displayName.empty()) {
+        app->config_.forum.displayName = app->config_.forum.username;
+      }
+      app->config_.Save();
+      app->Toast(Tr("论坛登录成功", "Signed in to the forum", lang));
+      app->RefreshPages();
+      if (app->settings_window_ != nullptr) app->RefreshSettings();
+    });
+  });
+}
+
+void Application::OnForumLogout(GtkButton*, gpointer data) {
+  auto* self = static_cast<Application*>(data);
+  if (self == nullptr) return;
+  self->config_.forum = {};
+  self->config_.Save();
+  self->Toast(Tr("已退出论坛登录", "Signed out of the forum",
+                 UiLanguage(self->config_)));
+  self->RefreshPages();
+  self->RefreshSettings();
 }
 
 namespace {

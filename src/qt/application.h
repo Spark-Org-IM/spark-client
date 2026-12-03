@@ -11,6 +11,7 @@ class QVBoxLayout;
 
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,13 @@ class Application : public QObject {
   void DrainPluginNotifications();
   void ShowSettings();
   void StartStartupSync();
+  void ApplyInstanceChange();
+  void RefreshPages();
+  void SaveInstanceOverrides(std::optional<std::string> main,
+                             std::optional<std::string> status,
+                             std::optional<std::string> forum);
+  void CommitInstanceOverrides(const Config& pending);
+  void RefreshSettings();
   void ShowAbout();
   void ShowPluginActionDialog(const PluginAction& action);
   void ShowExtensionSettings(const std::string& pluginId);

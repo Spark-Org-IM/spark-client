@@ -238,6 +238,55 @@ host.AuthLogout();
 插件里统一写 `Host::Request("@self", method, path, body)`，由宿主按描述符
 解析，插件不需要知道用户最终连的是哪台服务器。
 
+### 服务源（实例地址）
+
+三个追加回调让扩展展示、修改用户连的服务地址，但**不暴露令牌、凭据或配置
+文件**，最终仍由前端的设置流程拍板：
+
+```c
+char* (*instance_info)(void* userdata);
+char* (*instance_settings_save)(void* userdata, const char* overrides_json);
+char* (*instance_sync)(void* userdata);
+```
+
+`instance_info()` 返回：
+
+```json
+{"can_manage": true,
+ "main": "https://spark.example", "status": "https://status.example",
+ "forum": "https://forum.example", "sync": "https://example/services.json",
+ "overrides": {"main": "https://spark.example", "status": "", "forum": ""}}
+```
+
+- `main` / `status` / `forum` 是客户端当前实际使用的地址；
+- `sync` 是服务源文档（`services.json`）的地址；
+- `overrides` 只含用户手动填的值，空串表示“自动”；
+- `can_manage` 为 `false` 时表示当前前端没有注册设置桥（例如旧客户端），
+  扩展应把地址显示成只读。
+
+`instance_settings_save(overrides_json)` 接受 `sync` / `main` / `status` /
+`forum` 任意子集：字符串设置，`""` 或 `null` 清除手动值并回退到服务源 /
+内置默认，缺失的键保持不变。只接受 http(s) 地址（没写 scheme 时按
+`https://` 补全），未知键、非字符串值或非法地址返回：
+
+```json
+{"ok": false, "error": {"status": 0, "code": "invalid_request", "message": "..."}}
+```
+
+请求会走前端自己的设置流程：换论坛地址前先用现有令牌探测，换主服务器立即
+生效，TUI 还会让用户在“源变更确认”里确认。回调返回 `{"ok":true}` 表示已
+受理；受理后才发现的问题（例如论坛地址不接受旧令牌）由前端用
+`notify()` 告知，扩展刷新页面即可看到结果。
+
+`instance_sync()` 请求前端用当前服务源同步一次，返回 `{"ok":true}` 或
+`{"ok":false,"error":{...,"code":"busy"}}`（已有同步在跑、前端不支持等）。
+同步结果同样通过 `notify()` 和下一次 `instance_info()` 体现。
+
+SDK 对应 `Host::InstanceInfo()`、`Host::SaveInstanceSettings()`、
+`Host::SyncInstance()`；旧宿主没有这些字段时分别返回空串，扩展按只读处理。
+宿主在插件线程调用这些回调时会切到 UI 线程执行，因此**不要在回调里长时间
+阻塞**。
+
 ### 扩展管理器
 
 启停由 core 负责，不依赖任何前端：

@@ -1,10 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -90,6 +92,24 @@ struct PluginNotification {
   std::string message;
 };
 
+// The frontend side of the service-source callbacks in plugin/api.h. Modules
+// never touch Config: the host forwards each request to these callbacks, which
+// run on the UI thread and reuse the frontend's own settings flow (probe the
+// forum token, apply a new main address immediately, ...).
+struct PluginInstanceBridge {
+  // {"main":..,"status":..,"forum":..,"sync":..,"overrides":{..}}
+  std::function<nlohmann::json()> info;
+  // Applies {"sync":..,"main":..,"status":..,"forum":..}. Returns false with
+  // `error` when the request is rejected immediately; accepted changes may
+  // still complete asynchronously, in which case the frontend notifies the
+  // user itself.
+  std::function<bool(const nlohmann::json& overrides, std::string& error)>
+      save;
+  // Starts a sync from the configured service source. Returns false with
+  // `error` when no sync could be started (already running, no worker, ...).
+  std::function<bool(std::string& error)> sync;
+};
+
 // A global shortcut declared by a module. The module never picks the key;
 // the user binds one in the settings, which lists "<plugin name> / <desc>".
 struct PluginShortcut {
@@ -127,6 +147,14 @@ class PluginHost {
 
   PluginHost(const PluginHost&) = delete;
   PluginHost& operator=(const PluginHost&) = delete;
+
+  // Registers the frontend bridge for the service-source callbacks. `post`
+  // schedules a callable on the UI thread; the host uses it when a module
+  // calls an instance callback from a worker thread. Leave it empty for a
+  // single-threaded frontend, where the host runs the call inline. The UI
+  // thread is the one that constructs the host.
+  void SetInstanceBridge(PluginInstanceBridge bridge,
+                         std::function<void(std::function<void()>)> post);
 
   // Scans the standard directories and loads every valid plugin. Invalid or
   // incompatible modules are skipped; they never abort startup.
@@ -239,6 +267,10 @@ class PluginHost {
                                        const char* settings_json);
   static int OpenExternalThunk(void* userdata, const char* url);
   static int ImportPgpThunk(void* userdata, const char* armored_key);
+  static char* InstanceInfoThunk(void* userdata);
+  static char* InstanceSettingsSaveThunk(void* userdata,
+                                         const char* overrides_json);
+  static char* InstanceSyncThunk(void* userdata);
 
   int LoadFile(const std::string& path);
   // Internal lookup. Returns mutable state even from const methods: settings
@@ -263,6 +295,14 @@ class PluginHost {
                             const char* path, const nlohmann::json& body,
                             const std::map<std::string, std::string>& extra) const;
 
+  // Runs `fn` with a copy of the frontend bridge on the UI thread. Returns
+  // false when no bridge is registered or the UI did not answer in time.
+  bool CallBridge(
+      const std::function<void(const PluginInstanceBridge&)>& fn) const;
+  // Runs `fn` on the UI thread, directly when already there. Returns false
+  // when the wait timed out.
+  bool RunOnUiThread(std::function<void()> fn) const;
+
   ApiClient* api_ = nullptr;
   Config* config_ = nullptr;
   std::string dataRoot_;
@@ -275,6 +315,11 @@ class PluginHost {
   mutable std::mutex notifyMutex_;
   std::vector<PluginNotification> notifications_;
   std::vector<PluginNotification> notificationHistory_;
+  // Service-source bridge registered by the frontend (see SetInstanceBridge).
+  mutable std::mutex bridgeMutex_;
+  PluginInstanceBridge bridge_;
+  std::function<void(std::function<void()>)> post_ui_;
+  std::thread::id ui_thread_;
 };
 
 // Whether an action's declared scopes are all present in the token scopes.

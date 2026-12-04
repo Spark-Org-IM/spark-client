@@ -192,6 +192,34 @@ class Host {
         settings_json.empty() ? "{}" : settings_json.c_str()));
   }
 
+  // ---- ABI 2 extension surface: service source (appended callbacks) ----
+
+  // Effective service addresses plus the manual overrides, or "" on a host
+  // that predates the callback. Shape in plugin/api.h (instance_info).
+  std::string InstanceInfo() const {
+    return CallString(&spark_host_api::instance_info);
+  }
+
+  // Object with any of "sync"/"main"/"status"/"forum"; a string sets the
+  // value, "" or null clears it. Returns {"ok":true} or
+  // {"ok":false,"error":{...}}; "" when the host predates the callback.
+  std::string SaveInstanceSettings(const std::string& overrides_json) const {
+    if (api_ == nullptr ||
+        !HasField(&spark_host_api::instance_settings_save) ||
+        api_->instance_settings_save == nullptr) {
+      return {};
+    }
+    return Take(api_->instance_settings_save(
+        api_->userdata,
+        overrides_json.empty() ? "{}" : overrides_json.c_str()));
+  }
+
+  // Asks the frontend to sync from the configured service source. Same result
+  // shape as SaveInstanceSettings; "" when the host predates the callback.
+  std::string SyncInstance() const {
+    return CallString(&spark_host_api::instance_sync);
+  }
+
   void Log(int level, const std::string& message) const {
     if (api_ == nullptr || api_->log == nullptr) return;
     api_->log(api_->userdata, level, message.c_str());

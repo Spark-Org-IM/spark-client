@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -11,6 +13,7 @@
 #include <mutex>
 #include <optional>
 #include <regex>
+#include <thread>
 #include <utility>
 
 #include <httplib.h>
@@ -397,7 +400,62 @@ struct PluginHost::Loaded {
 };
 
 PluginHost::PluginHost(ApiClient* api, Config* config)
-    : api_(api), config_(config), dataRoot_(PluginDataRoot()) {}
+    : api_(api), config_(config), dataRoot_(PluginDataRoot()) {
+  ui_thread_ = std::this_thread::get_id();
+}
+
+void PluginHost::SetInstanceBridge(
+    PluginInstanceBridge bridge,
+    std::function<void(std::function<void()>)> post) {
+  std::lock_guard<std::mutex> lock(bridgeMutex_);
+  bridge_ = std::move(bridge);
+  post_ui_ = std::move(post);
+  ui_thread_ = std::this_thread::get_id();
+}
+
+bool PluginHost::RunOnUiThread(std::function<void()> fn) const {
+  std::function<void(std::function<void()>)> post;
+  std::thread::id ui;
+  {
+    std::lock_guard<std::mutex> lock(bridgeMutex_);
+    post = post_ui_;
+    ui = ui_thread_;
+  }
+  // Single-threaded frontends (the TUI) register no poster, and a call that
+  // already runs on the UI thread must not wait for itself.
+  if (!post || std::this_thread::get_id() == ui) {
+    fn();
+    return true;
+  }
+  struct State {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool done = false;
+  };
+  auto state = std::make_shared<State>();
+  post([state, fn = std::move(fn)]() mutable {
+    fn();
+    {
+      std::lock_guard<std::mutex> lock(state->mutex);
+      state->done = true;
+    }
+    state->cv.notify_all();
+  });
+  std::unique_lock<std::mutex> lock(state->mutex);
+  return state->cv.wait_for(lock, std::chrono::seconds(10),
+                            [&state] { return state->done; });
+}
+
+bool PluginHost::CallBridge(
+    const std::function<void(const PluginInstanceBridge&)>& fn) const {
+  PluginInstanceBridge bridge;
+  {
+    std::lock_guard<std::mutex> lock(bridgeMutex_);
+    bridge = bridge_;
+  }
+  if (!bridge.info && !bridge.save && !bridge.sync) return false;
+  return RunOnUiThread([bridge, fn] { fn(bridge); });
+}
 
 PluginHost::~PluginHost() {
   for (auto it = loaded_.rbegin(); it != loaded_.rend(); ++it) {
@@ -492,6 +550,9 @@ int PluginHost::LoadFile(const std::string& path) {
   module->api.open_external = &PluginHost::OpenExternalThunk;
   module->api.import_pgp = &PluginHost::ImportPgpThunk;
   module->api.request_with_headers = &PluginHost::RequestWithHeadersThunk;
+  module->api.instance_info = &PluginHost::InstanceInfoThunk;
+  module->api.instance_settings_save = &PluginHost::InstanceSettingsSaveThunk;
+  module->api.instance_sync = &PluginHost::InstanceSyncThunk;
 
   spark_plugin* instance = api->create(&module->api);
   if (instance == nullptr) {
@@ -1381,6 +1442,129 @@ char* PluginHost::SettingsThunk(void* userdata) {
     settings["plugin_data"] = plugin_store::DataDir(module->id);
   }
   return Duplicate(settings.dump());
+}
+
+char* PluginHost::InstanceInfoThunk(void* userdata) {
+  auto* module = static_cast<Module*>(userdata);
+  if (module == nullptr || module->host == nullptr) return nullptr;
+  PluginHost* self = module->host;
+
+  auto out = std::make_shared<nlohmann::json>(
+      nlohmann::json{{"can_manage", false},
+                     {"overrides", nlohmann::json::object()}});
+  const bool bridged =
+      self->CallBridge([out](const PluginInstanceBridge& bridge) {
+        if (!bridge.info) return;
+        nlohmann::json info = bridge.info();
+        if (info.is_object()) *out = std::move(info);
+        (*out)["can_manage"] = true;
+      });
+  // Read-only fallback for a frontend that registered no bridge. The same
+  // addresses are already exposed through settings_json(); nothing here is a
+  // credential.
+  if (!bridged && self->config_ != nullptr) {
+    const Config& config = *self->config_;
+    (*out)["main"] = config.EffectiveMain();
+    (*out)["status"] = config.EffectiveStatus();
+    (*out)["forum"] = config.EffectiveForum();
+    (*out)["sync"] = config.instance.syncUrl;
+    nlohmann::json overrides = nlohmann::json::object();
+    overrides["main"] = config.instance.mainOverride.value_or("");
+    overrides["status"] = config.instance.statusOverride.value_or("");
+    overrides["forum"] = config.instance.forumOverride.value_or("");
+    (*out)["overrides"] = std::move(overrides);
+  }
+  return Duplicate(out->dump());
+}
+
+char* PluginHost::InstanceSettingsSaveThunk(void* userdata,
+                                            const char* overrides_json) {
+  auto* module = static_cast<Module*>(userdata);
+  if (module == nullptr || module->host == nullptr) return nullptr;
+  PluginHost* self = module->host;
+
+  nlohmann::json input = nlohmann::json::parse(
+      overrides_json == nullptr ? "{}" : overrides_json, nullptr, false);
+  if (input.is_discarded() || !input.is_object()) {
+    return Duplicate(
+        ErrorPayload("invalid_request", "overrides must be a JSON object"));
+  }
+  nlohmann::json overrides = nlohmann::json::object();
+  for (const auto& [key, value] : input.items()) {
+    if (key != "sync" && key != "main" && key != "status" && key != "forum") {
+      return Duplicate(
+          ErrorPayload("invalid_request", "unknown override: " + key));
+    }
+    if (value.is_null()) {
+      overrides[key] = "";
+      continue;
+    }
+    if (!value.is_string()) {
+      return Duplicate(ErrorPayload("invalid_request",
+                                    key + " must be a string or null"));
+    }
+    const std::string text = Trim(value.get<std::string>());
+    if (text.empty()) {
+      overrides[key] = "";
+      continue;
+    }
+    const std::optional<std::string> url = NormalizeUrl(text);
+    if (!url) {
+      return Duplicate(ErrorPayload("invalid_request",
+                                    "invalid URL for " + key));
+    }
+    overrides[key] = *url;
+  }
+
+  auto accepted = std::make_shared<bool>(false);
+  auto code = std::make_shared<std::string>("invalid_request");
+  auto message = std::make_shared<std::string>();
+  const bool bridged = self->CallBridge(
+      [overrides, accepted, code, message](const PluginInstanceBridge& bridge) {
+        if (!bridge.save) {
+          *code = "unsupported";
+          *message = "this frontend cannot change the service source";
+          return;
+        }
+        *accepted = bridge.save(overrides, *message);
+      });
+  if (!bridged) {
+    return Duplicate(ErrorPayload(
+        "unsupported", "this frontend cannot change the service source"));
+  }
+  nlohmann::json reply = {{"ok", *accepted}};
+  if (!*accepted) {
+    reply["error"] = {{"status", 0}, {"code", *code}, {"message", *message}};
+  }
+  return Duplicate(reply.dump());
+}
+
+char* PluginHost::InstanceSyncThunk(void* userdata) {
+  auto* module = static_cast<Module*>(userdata);
+  if (module == nullptr || module->host == nullptr) return nullptr;
+  PluginHost* self = module->host;
+
+  auto started = std::make_shared<bool>(false);
+  auto message = std::make_shared<std::string>();
+  const bool bridged = self->CallBridge(
+      [started, message](const PluginInstanceBridge& bridge) {
+        if (!bridge.sync) {
+          *message = "this frontend cannot start a sync";
+          return;
+        }
+        *started = bridge.sync(*message);
+      });
+  if (!bridged) {
+    return Duplicate(
+        ErrorPayload("unsupported", "this frontend cannot start a sync"));
+  }
+  nlohmann::json reply = {{"ok", *started}};
+  if (!*started) {
+    reply["error"] = {{"status", 0},
+                      {"code", "busy"},
+                      {"message", *message}};
+  }
+  return Duplicate(reply.dump());
 }
 
 void PluginHost::NotifyThunk(void* userdata, int level, const char* message) {

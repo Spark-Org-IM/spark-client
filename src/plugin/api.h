@@ -32,6 +32,11 @@
 //     headers, for conditional writes such as `If-Match`. A module built
 //     against a newer SDK simply gets no headers on a host that predates the
 //     field, so the conditional write degrades to an unconditional one.
+//   * `instance_info`, `instance_settings_save`, `instance_sync`: read the
+//     effective service addresses and let an extension change them through the
+//     frontend's own settings flow. Tokens and the config file never cross the
+//     boundary, and the frontend keeps the final say (a new forum address is
+//     still probed with the current token).
 
 #define SPARK_PLUGIN_ABI_VERSION 2u
 
@@ -149,6 +154,45 @@ typedef struct spark_host_api {
                                 const char* method, const char* path,
                                 const char* headers_json,
                                 const char* body_json);
+
+  // ---- ABI 2, appended after the initial release (service source) ----
+  //
+  // An extension may show and edit the user's service addresses, but it never
+  // sees tokens, credentials or the configuration file. The frontend keeps
+  // the final say: a new forum address is still probed with the current token
+  // and a new main address takes effect immediately.
+  //
+  // instance_info() ->
+  //   {"can_manage":true,
+  //    "main":"https://...","status":"https://...","forum":"https://...",
+  //    "sync":"https://.../services.json",
+  //    "overrides":{"main":"https://...","status":"","forum":""}}
+  // `main`/`status`/`forum` are the effective addresses the client uses now;
+  // `sync` is the service-source document. `overrides` holds the manual values
+  // only ("" = automatic). `can_manage` is false when the running frontend has
+  // no settings bridge, in which case a module should render the addresses
+  // read-only.
+  char* (*instance_info)(void* userdata);
+
+  // Replaces manual service addresses. `overrides_json` is an object with any
+  // of "sync", "main", "status", "forum":
+  //   * a string sets the value; "" (or null) clears the override and falls
+  //     back to the sync source / built-in default;
+  //   * a missing key is left unchanged.
+  // Only http(s) URLs are accepted; unknown keys, other value types and
+  // invalid URLs return
+  //   {"ok":false,"error":{"code":"invalid_request","message":".."}}.
+  // The change goes through the frontend's own settings flow, so a forum
+  // address is probed with the current token first and the user may still have
+  // to confirm. Returns {"ok":true} once accepted; a later failure (for
+  // example a rejected forum token) is reported through notify().
+  char* (*instance_settings_save)(void* userdata, const char* overrides_json);
+
+  // Asks the frontend to sync from the configured service source. Returns
+  // {"ok":true} when a sync was started and {"ok":false,"error":{...}} when
+  // the frontend is busy or has no bridge. The outcome is announced through
+  // notify() and is visible in instance_info() afterwards.
+  char* (*instance_sync)(void* userdata);
 } spark_host_api;
 
 // Table exported by the plugin. Modules must keep this layout stable: fields

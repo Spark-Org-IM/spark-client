@@ -46,10 +46,19 @@ class Application {
   void StartStartupSync();
   void ApplyInstanceChange();
   void RefreshPages();
+  // Applies the manual addresses the caller provided. An empty optional means
+  // "leave unchanged"; an engaged optional with an empty string clears the
+  // override. `sync` empty falls back to kDefaultSyncUrl. A new forum address
+  // is probed with the current token before the change is committed.
   void SaveInstanceOverrides(std::optional<std::string> main,
                              std::optional<std::string> status,
-                             std::optional<std::string> forum);
+                             std::optional<std::string> forum,
+                             std::optional<std::string> sync = std::nullopt);
   void CommitInstanceOverrides(const Config& pending);
+  // Shared by the settings "Sync now" button and the plugin instance bridge.
+  // Returns false with `error` when a sync is already running or cannot start;
+  // on success the outcome is reported through Toast and ApplyInstanceChange.
+  bool SyncServiceSource(std::string* error);
   void RefreshSettings();
   void ShowAbout();
   void ShowTopBarSettings();

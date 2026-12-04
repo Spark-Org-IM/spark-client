@@ -62,7 +62,8 @@ const spark_plugin_api* spark_plugin_entry(uint32_t host_abi_version);
 - `free_string`；
 - ABI 2 扩展接口：`notify`、`auth_status` / `auth_login` / `auth_logout`、
   `plugin_settings` / `plugin_settings_save`、`open_external`、`import_pgp`、
-  `shortcuts_json` / `run_shortcut_json`，见 2.1。
+  `shortcuts_json` / `run_shortcut_json`、`instance_info` /
+  `instance_settings_save` / `instance_sync`，见 2.1。
 
 `settings_json` 里的 `language` 可能是 `system`，此时插件自己按
 `LC_ALL` / `LANG` 之类做一次兜底即可；第一方扩展的做法是先当 `zh-cn`。
@@ -77,7 +78,7 @@ const spark_plugin_api* spark_plugin_entry(uint32_t host_abi_version);
 
 ## 2.1 扩展接口（ABI 2，均为可选）
 
-ABI 2 给扩展预留了六类接口。全部是 append-only：宿主和插件都按
+ABI 2 给扩展预留了以下几类接口。全部是 append-only：宿主和插件都按
 `struct_size` 探测，对方没有哪一项时退回默认行为，不会因为版本差一点就
 加载失败。
 
@@ -89,9 +90,11 @@ ABI 2 给扩展预留了六类接口。全部是 append-only：宿主和插件�
 | 宿主 → 插件 | `notify` | 通知 |
 | 宿主 → 插件 | `auth_status` / `auth_login` / `auth_logout` | 登录 |
 | 插件 → 宿主 | `server_json` + `request("@self", ...)` | 服务器配置 |
+| 插件 → 宿主 | `instance_info` / `instance_settings_save` / `instance_sync` | 服务源地址（见 2.1 末节） |
 
 SDK 对应：`Host::Notify()`、`Host::AuthStatus()` / `AuthLogin()` /
-`AuthLogout()`、`Host::PluginSettings()` / `SavePluginSettings()`，以及
+`AuthLogout()`、`Host::PluginSettings()` / `SavePluginSettings()`、
+`Host::InstanceInfo()` / `SaveInstanceSettings()` / `SyncInstance()`，以及
 `Plugin::TopbarJson()` / `SettingsSchemaJson()` / `ServerJson()`。
 
 ### 顶栏

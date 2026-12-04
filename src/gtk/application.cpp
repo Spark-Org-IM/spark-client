@@ -163,6 +163,53 @@ Application::Application(AdwApplication* app, Config config,
       DrainPluginNotifications();
     });
   });
+
+  // Extensions may manage the service source through the ABI callbacks. Every
+  // call runs on the GTK main loop and reuses the same settings flow as the
+  // settings window; modules never see tokens or the config file.
+  plugins_.SetInstanceBridge(
+      PluginInstanceBridge{
+          [this] {
+            nlohmann::json overrides = nlohmann::json::object();
+            overrides["main"] = config_.instance.mainOverride.value_or("");
+            overrides["status"] =
+                config_.instance.statusOverride.value_or("");
+            overrides["forum"] = config_.instance.forumOverride.value_or("");
+            return nlohmann::json{{"can_manage", true},
+                                  {"main", config_.EffectiveMain()},
+                                  {"status", config_.EffectiveStatus()},
+                                  {"forum", config_.EffectiveForum()},
+                                  {"sync", config_.instance.syncUrl},
+                                  {"overrides", std::move(overrides)}};
+          },
+          [this](const nlohmann::json& overrides, std::string& error) {
+            (void)error;
+            std::optional<std::string> main;
+            std::optional<std::string> status;
+            std::optional<std::string> forum;
+            std::optional<std::string> sync;
+            if (overrides.contains("main") && overrides["main"].is_string()) {
+              main = overrides["main"].get<std::string>();
+            }
+            if (overrides.contains("status") &&
+                overrides["status"].is_string()) {
+              status = overrides["status"].get<std::string>();
+            }
+            if (overrides.contains("forum") && overrides["forum"].is_string()) {
+              forum = overrides["forum"].get<std::string>();
+            }
+            if (overrides.contains("sync") && overrides["sync"].is_string()) {
+              sync = overrides["sync"].get<std::string>();
+            }
+            // A changed forum address is probed with the current token on the
+            // worker; a later rejection is reported through Toast, so the
+            // request counts as accepted as soon as it enters that flow.
+            SaveInstanceOverrides(std::move(main), std::move(status),
+                                  std::move(forum), std::move(sync));
+            return true;
+          },
+          [this](std::string& error) { return SyncServiceSource(&error); }},
+      [](std::function<void()> fn) { PostToMainThread(std::move(fn)); });
 }
 
 Application::~Application() {
@@ -235,11 +282,27 @@ void Application::RefreshPages() {
 
 void Application::SaveInstanceOverrides(std::optional<std::string> main,
                                         std::optional<std::string> status,
-                                        std::optional<std::string> forum) {
+                                        std::optional<std::string> forum,
+                                        std::optional<std::string> sync) {
   Config pending = config_;
-  pending.instance.mainOverride = std::move(main);
-  pending.instance.statusOverride = std::move(status);
-  pending.instance.forumOverride = std::move(forum);
+  if (main) {
+    pending.instance.mainOverride =
+        main->empty() ? std::optional<std::string>()
+                      : std::optional<std::string>(*main);
+  }
+  if (status) {
+    pending.instance.statusOverride =
+        status->empty() ? std::optional<std::string>()
+                        : std::optional<std::string>(*status);
+  }
+  if (forum) {
+    pending.instance.forumOverride =
+        forum->empty() ? std::optional<std::string>()
+                       : std::optional<std::string>(*forum);
+  }
+  if (sync) {
+    pending.instance.syncUrl = sync->empty() ? kDefaultSyncUrl : *sync;
+  }
 
   const std::string lang = UiLanguage(config_);
   const auto t = [&lang](const char* zh, const char* en) {
@@ -250,7 +313,9 @@ void Application::SaveInstanceOverrides(std::optional<std::string> main,
       pending.EffectiveStatus() != config_.EffectiveStatus();
   const bool forum_changed =
       pending.EffectiveForum() != config_.EffectiveForum();
-  if (!main_changed && !status_changed && !forum_changed) {
+  const bool sync_changed =
+      pending.instance.syncUrl != config_.instance.syncUrl;
+  if (!main_changed && !status_changed && !forum_changed && !sync_changed) {
     Toast(t("没有变更", "No changes"));
     return;
   }
@@ -286,6 +351,9 @@ void Application::CommitInstanceOverrides(const Config& pending) {
   config_.instance.mainOverride = pending.instance.mainOverride;
   config_.instance.statusOverride = pending.instance.statusOverride;
   config_.instance.forumOverride = pending.instance.forumOverride;
+  // A changed sync source applies to the next sync, never immediately: an
+  // implicit fetch here would surprise the user and race the settings flow.
+  config_.instance.syncUrl = pending.instance.syncUrl;
   config_.Save();
 
   if (main_changed) {
@@ -294,6 +362,65 @@ void Application::CommitInstanceOverrides(const Config& pending) {
     RefreshPages();
   }
   Toast(Tr("地址已保存", "Addresses saved", lang));
+}
+
+bool Application::SyncServiceSource(std::string* error) {
+  const PageContext ctx = MakeContext();
+  if (syncing_) {
+    if (error != nullptr) {
+      *error = T(ctx, "同步进行中，请稍候", "A sync is already running");
+    }
+    return false;
+  }
+  if (worker_ == nullptr) {
+    if (error != nullptr) {
+      *error = T(ctx, "同步不可用", "Sync is not available");
+    }
+    return false;
+  }
+
+  syncing_ = true;
+  StartInstanceSync(
+      config_, *worker_, [this, ctx](const InstanceSyncApply& applied) {
+        syncing_ = false;
+        if (!applied.ok) {
+          Toast(T(ctx, "同步失败: ", "Sync failed: ") + applied.error);
+          return;
+        }
+        if (applied.mainChanged) {
+          ApplyInstanceChange();
+          Toast(T(ctx, "已同步；主服务器: ", "Synced; main server: ") +
+                applied.mainUrl);
+        } else if (applied.mainRejected) {
+          Toast(T(ctx,
+                  "已同步；新主服务器不接受旧令牌，已保留原地址。"
+                  "请先在设置中退出登录",
+                  "Synced; the new main server rejected the old token. "
+                  "Sign out in Settings first"));
+        } else if (applied.mainHeld) {
+          Toast(T(ctx, "已同步；新主服务器不可达，保留原地址",
+                   "Synced; new main server unreachable, kept the old "
+                   "address"));
+        } else if (applied.forumRejected) {
+          Toast(T(ctx, "已同步；新论坛服务器不接受旧令牌，已保留原论坛地址",
+                   "Synced; the new forum server rejected the old token; "
+                   "kept the old forum address"));
+        } else if (applied.forumHeld) {
+          Toast(T(ctx, "已同步；新论坛服务器不可达，已保留原论坛地址",
+                   "Synced; the new forum server is unreachable; kept the "
+                   "old forum address"));
+        } else if (applied.forumChanged) {
+          RefreshPages();
+          Toast(T(ctx, "已同步；论坛: ", "Synced; forum: ") +
+                applied.forumUrl);
+        } else if (applied.statusChanged) {
+          Toast(T(ctx, "已同步；状态服务器: ", "Synced; status server: ") +
+                applied.statusUrl);
+        } else {
+          Toast(T(ctx, "服务源已是最新", "The service source is up to date"));
+        }
+      });
+  return true;
 }
 
 void Application::RefreshSettings() {
@@ -1998,55 +2125,10 @@ void Application::OnSyncNow(GtkButton*, gpointer data) {
   }
   app->config_.instance.syncUrl = *url;
   app->config_.Save();
-  app->syncing_ = true;
-  StartInstanceSync(app->config_, *app->worker_,
-                    [app, ctx](const InstanceSyncApply& applied) {
-                      app->syncing_ = false;
-                      if (!applied.ok) {
-                        app->Toast(T(ctx, "同步失败: ", "Sync failed: ") +
-                                   applied.error);
-                        return;
-                      }
-                      if (applied.mainChanged) {
-                        app->ApplyInstanceChange();
-                        app->Toast(T(ctx, "已同步；主服务器: ",
-                                      "Synced; main server: ") +
-                                   applied.mainUrl);
-                      } else if (applied.mainRejected) {
-                        app->Toast(T(ctx,
-                                     "已同步；新主服务器不接受旧令牌，已保留原地址。"
-                                     "请先在设置中退出登录",
-                                     "Synced; the new main server rejected the "
-                                     "old token. Sign out in Settings first"));
-                      } else if (applied.mainHeld) {
-                        app->Toast(T(ctx,
-                                     "已同步；新主服务器不可达，保留原地址",
-                                     "Synced; new main server unreachable, kept "
-                                     "the old address"));
-                      } else if (applied.forumRejected) {
-                        app->Toast(T(ctx,
-                                     "已同步；新论坛服务器不接受旧令牌，已保留原论坛地址",
-                                     "Synced; the new forum server rejected the "
-                                     "old token; kept the old forum address"));
-                      } else if (applied.forumHeld) {
-                        app->Toast(T(ctx,
-                                     "已同步；新论坛服务器不可达，已保留原论坛地址",
-                                     "Synced; the new forum server is "
-                                     "unreachable; kept the old forum address"));
-                      } else if (applied.forumChanged) {
-                        app->RefreshPages();
-                        app->Toast(T(ctx, "已同步；论坛: ",
-                                      "Synced; forum: ") +
-                                   applied.forumUrl);
-                      } else if (applied.statusChanged) {
-                        app->Toast(T(ctx, "已同步；状态服务器: ",
-                                      "Synced; status server: ") +
-                                   applied.statusUrl);
-                      } else {
-                        app->Toast(T(ctx, "服务源已是最新",
-                                     "The service source is up to date"));
-                      }
-                    });
+  std::string error;
+  if (!app->SyncServiceSource(&error)) {
+    app->Toast(T(ctx, "同步未启动: ", "Sync not started: ") + error);
+  }
 }
 
 void Application::OnSaveInstanceOverrides(GtkButton*, gpointer data) {
@@ -2062,9 +2144,11 @@ void Application::OnSaveInstanceOverrides(GtkButton*, gpointer data) {
     return Trim(text == nullptr ? "" : text);
   };
 
-  std::optional<std::string> main;
-  std::optional<std::string> status;
-  std::optional<std::string> forum;
+  // An empty field clears the manual value (automatic); a missing value
+  // means "unchanged" and is only used by the plugin bridge.
+  std::optional<std::string> main = std::string();
+  std::optional<std::string> status = std::string();
+  std::optional<std::string> forum = std::string();
   const std::string main_text = read(shared->main);
   if (!main_text.empty()) {
     main = NormalizeUrl(main_text);

@@ -231,6 +231,17 @@ class App {
   void SyncNow();
   void ApplyInstanceChange();
   bool SaveSettings();
+  // Shared service-source sync used by the settings page (F5) and by the
+  // plugin instance bridge. Returns false when a sync or source review is
+  // already running; the outcome is written to the status line.
+  bool SyncServiceSource(std::string& error);
+
+  // Service-source bridge for plugins (plugin/api.h instance_* callbacks).
+  // All three run on the UI thread through PluginHost.
+  nlohmann::json PluginInstanceInfo() const;
+  bool ApplyPluginInstanceSettings(const nlohmann::json& overrides,
+                                   std::string& error);
+
   void ResetContent();
 
   // Helpers -----------------------------------------------------------------
@@ -334,6 +345,10 @@ class App {
   // Bumped whenever the user saves instance settings; a startup sync that
   // completes afterwards is discarded so it cannot overwrite newer values.
   int instanceGeneration_ = 0;
+
+  // True while StartInstanceSync is in flight. Mirrored into
+  // settings_.syncing so the settings page keeps rendering it.
+  bool syncing_ = false;
 
   SettingsState settings_;
 

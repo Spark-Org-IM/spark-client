@@ -125,7 +125,20 @@ App::App(Options opts, Config cfg)
                           : T("无法启动 xdg-open",
                               "Could not start xdg-open"));
           },
-          [](const std::string& key) { return ImportPgpKey(key); }) {}
+          [](const std::string& key) { return ImportPgpKey(key); }) {
+  // Service-source bridge for extensions. The host records the UI thread in
+  // SetInstanceBridge, so this must run on the thread that owns the event
+  // loop; Worker::Post hands queued calls back through Event::Custom.
+  plugins_.SetInstanceBridge(
+      PluginInstanceBridge{
+          [this] { return PluginInstanceInfo(); },
+          [this](const nlohmann::json& overrides, std::string& error) {
+            return ApplyPluginInstanceSettings(overrides, error);
+          },
+          [this](std::string& error) { return SyncServiceSource(error); },
+      },
+      [this](std::function<void()> fn) { worker_.Post(std::move(fn)); });
+}
 
 int App::Run() {
   LoadSiteSync();
@@ -743,6 +756,84 @@ bool App::SaveSettings() {
   return true;
 }
 
+nlohmann::json App::PluginInstanceInfo() const {
+  // Addresses only; tokens never leave the frontend's config.
+  return {
+      {"can_manage", true},
+      {"main", cfg_.EffectiveMain()},
+      {"status", cfg_.EffectiveStatus()},
+      {"forum", cfg_.EffectiveForum()},
+      {"sync", cfg_.instance.syncUrl},
+      {"overrides",
+       {{"main", cfg_.instance.mainOverride.value_or("")},
+        {"status", cfg_.instance.statusOverride.value_or("")},
+        {"forum", cfg_.instance.forumOverride.value_or("")}}},
+  };
+}
+
+bool App::ApplyPluginInstanceSettings(const nlohmann::json& overrides,
+                                      std::string& error) {
+  // A pending source review owns sourceReview_; a second request would
+  // silently discard the user's confirmation screen.
+  if (mode_ == Mode::SourceReview || sourceReview_.busy) {
+    error = T("正在确认服务源变更，请稍候",
+              "A service-source review is already in progress");
+    return false;
+  }
+
+  Config pending = cfg_;
+  auto read = [&overrides](const char* key) -> const nlohmann::json* {
+    const auto it = overrides.find(key);
+    return it == overrides.end() ? nullptr : &*it;
+  };
+  // The host already normalises URLs and maps null to ""; this only has to
+  // turn the cleared values back into "no override".
+  auto assign = [](const nlohmann::json* value,
+                   std::optional<std::string>& out) {
+    if (value == nullptr || !value->is_string()) return;
+    const std::string text = value->get<std::string>();
+    out = text.empty() ? std::nullopt : std::optional<std::string>(text);
+  };
+  if (const nlohmann::json* value = read("sync")) {
+    if (value->is_string()) {
+      const std::string text = value->get<std::string>();
+      pending.instance.syncUrl =
+          text.empty() ? std::string(kDefaultSyncUrl) : text;
+    }
+  }
+  assign(read("main"), pending.instance.mainOverride);
+  assign(read("status"), pending.instance.statusOverride);
+  assign(read("forum"), pending.instance.forumOverride);
+
+  std::vector<std::string> changes;
+  auto add_change = [&](const std::string& label, const std::string& from,
+                        const std::string& to) {
+    changes.push_back(label + ": " + from + " -> " + to);
+  };
+  if (pending.instance.syncUrl != cfg_.instance.syncUrl) {
+    add_change(T("同步源", "Sync source"), cfg_.instance.syncUrl,
+               pending.instance.syncUrl);
+  }
+  if (pending.EffectiveMain() != cfg_.EffectiveMain()) {
+    add_change(T("主服务器", "Main server"), cfg_.EffectiveMain(),
+               pending.EffectiveMain());
+  }
+  if (pending.EffectiveStatus() != cfg_.EffectiveStatus()) {
+    add_change(T("状态服务器", "Status server"), cfg_.EffectiveStatus(),
+               pending.EffectiveStatus());
+  }
+  if (pending.EffectiveForum() != cfg_.EffectiveForum()) {
+    add_change(T("论坛服务器", "Forum server"), cfg_.EffectiveForum(),
+               pending.EffectiveForum());
+  }
+
+  if (changes.empty()) return true;
+  // Reuse the normal confirmation flow: a new forum address is probed with
+  // the current token and the user still confirms before anything is saved.
+  StartSourceReview(std::move(pending), std::move(changes));
+  return true;
+}
+
 void App::StartSourceReview(Config pending,
                             std::vector<std::string> changes) {
   sourceReview_ = SourceReviewState{};
@@ -869,58 +960,73 @@ void App::SyncNow() {
   ++instanceGeneration_;
   SaveConfig();
 
+  std::string error;
+  if (!SyncServiceSource(error)) settings_.message = error;
+}
+
+bool App::SyncServiceSource(std::string& error) {
+  if (syncing_ || settings_.syncing) {
+    error = T("同步进行中，请稍候", "A sync is already running");
+    return false;
+  }
+  if (mode_ == Mode::SourceReview || sourceReview_.busy) {
+    error = T("正在确认服务源变更，请稍候",
+              "A service-source review is already in progress");
+    return false;
+  }
+
+  syncing_ = true;
   settings_.syncing = true;
-  settings_.message = T("正在同步服务源…", "Syncing service source…");
+  const std::string message = T("正在同步服务源…", "Syncing service source…");
+  SetStatus(message);
+  settings_.message = message;
 
-  StartInstanceSync(cfg_, worker_,
-                    [this](const InstanceSyncApply& applied) {
-                      settings_.syncing = false;
-                      if (!applied.ok) {
-                        settings_.message =
-                            T("同步失败: ", "Sync failed: ") + applied.error;
-                        return;
-                      }
-                      settings_.main =
-                          cfg_.instance.mainOverride.value_or("");
-                      settings_.status =
-                          cfg_.instance.statusOverride.value_or("");
-                      settings_.forum =
-                          cfg_.instance.forumOverride.value_or("");
+  StartInstanceSync(
+      cfg_, worker_,
+      [this](const InstanceSyncApply& applied) {
+        syncing_ = false;
+        settings_.syncing = false;
 
-                      if (applied.mainChanged) {
-                        ApplyInstanceChange();
-                        settings_.message =
-                            T("已同步；主服务器: ", "Synced; main server: ") +
-                            applied.mainUrl;
-                      } else if (applied.mainRejected) {
-                        settings_.message = T(
-                            "已同步；新主服务器不接受旧令牌，已保留原地址。请先在设置中退出登录",
-                            "Synced; the new main server rejected the old "
-                            "token. Sign out in Settings first");
-                      } else if (applied.mainHeld) {
-                        settings_.message = T(
-                            "已同步；新主服务器不可达，保留原地址",
-                            "Synced; new main server unreachable, kept the old "
-                            "address");
-                      } else if (applied.forumRejected) {
-                        settings_.message = T(
-                            "已同步；新论坛服务器不接受旧令牌，已保留原论坛地址",
-                            "Synced; the new forum server rejected the old "
-                            "token; kept the old forum address");
-                      } else if (applied.forumHeld) {
-                        settings_.message = T(
-                            "已同步；新论坛服务器不可达，已保留原论坛地址",
-                            "Synced; the new forum server is unreachable; kept "
-                            "the old forum address");
-                      } else if (applied.forumChanged) {
-                        settings_.message =
-                            T("已同步；论坛: ", "Synced; forum: ") +
-                            applied.forumUrl;
-                      } else {
-                        settings_.message =
-                            T("服务源已同步", "Service source synced");
-                      }
-                    });
+        std::string outcome;
+        if (!applied.ok) {
+          outcome = T("同步失败: ", "Sync failed: ") + applied.error;
+        } else {
+          settings_.main = cfg_.instance.mainOverride.value_or("");
+          settings_.status = cfg_.instance.statusOverride.value_or("");
+          settings_.forum = cfg_.instance.forumOverride.value_or("");
+
+          if (applied.mainChanged) {
+            ApplyInstanceChange();
+            outcome = T("已同步；主服务器: ", "Synced; main server: ") +
+                      applied.mainUrl;
+          } else if (applied.mainRejected) {
+            outcome = T(
+                "已同步；新主服务器不接受旧令牌，已保留原地址。请先在设置中退出登录",
+                "Synced; the new main server rejected the old token. Sign out "
+                "in Settings first");
+          } else if (applied.mainHeld) {
+            outcome = T("已同步；新主服务器不可达，保留原地址",
+                        "Synced; new main server unreachable, kept the old "
+                        "address");
+          } else if (applied.forumRejected) {
+            outcome = T("已同步；新论坛服务器不接受旧令牌，已保留原论坛地址",
+                        "Synced; the new forum server rejected the old token; "
+                        "kept the old forum address");
+          } else if (applied.forumHeld) {
+            outcome = T("已同步；新论坛服务器不可达，已保留原论坛地址",
+                        "Synced; the new forum server is unreachable; kept the "
+                        "old forum address");
+          } else if (applied.forumChanged) {
+            outcome =
+                T("已同步；论坛: ", "Synced; forum: ") + applied.forumUrl;
+          } else {
+            outcome = T("服务源已同步", "Service source synced");
+          }
+        }
+        SetStatus(outcome);
+        settings_.message = outcome;
+      });
+  return true;
 }
 
 void App::ApplyInstanceChange() {

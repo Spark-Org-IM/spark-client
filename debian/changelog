@@ -1,3 +1,19 @@
+spark-client (0.6.9) trixie; urgency=medium
+
+  * 扩展服务源：ABI 新增 `instance_info` / `instance_settings_save` /
+    `instance_sync` 三个受控回调，扩展可以查看有效主站、状态页、论坛与
+    服务源地址，修改手动覆盖，并请求同步。令牌、凭据和配置文件仍不跨边界：
+    换论坛地址前照旧用现有令牌探测，换主服务器立即生效，TUI 仍会走
+    “源变更确认”。旧版前端没有设置桥时扩展自动降级为只读。
+  * 三个前端（TUI / GTK / Qt）都注册了同一个设置桥：插件线程调用会切到
+    UI 线程执行，复用各自设置页的地址保存与“立即同步”流程，避免在 worker
+    线程直接改配置。GTK / Qt 设置页现在也能修改服务源地址（留空恢复默认）。
+  * SDK 增加 `Host::InstanceInfo()` / `SaveInstanceSettings()` /
+    `SyncInstance()`；旧宿主缺少这些字段时返回空串，扩展按只读处理。
+    文档补充“服务源（实例地址）”一节。
+
+ -- Jianyin Li <jianyin@sparkorg.dpdns.org>  Fri, 04 Dec 2026 14:00:00 +0800
+
 spark-client (0.6.8) trixie; urgency=medium
 
   * 登录与权限：Qt / GTK 退出登录会先用旧令牌撤销服务端令牌再清本地；

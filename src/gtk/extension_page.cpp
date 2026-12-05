@@ -303,6 +303,26 @@ void ExtensionPage::RenderDetail() {
     gtk_box_append(GTK_BOX(content_), MakeDimLabel(line, true));
   }
 
+  // A one-time secret (TOTP key, recovery codes, a new token) never enters
+  // meta/body: the extension puts it in `secret_text`, the user copies it
+  // here, and it is gone as soon as the view is left. Never log this.
+  const std::string secret =
+      view_.is_object() ? view_.value("secret_text", std::string{})
+                        : std::string{};
+  if (!secret.empty()) {
+    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_add_css_class(box, "card");
+    gtk_box_append(
+        GTK_BOX(box),
+        MakeLabel(T(ctx_, "⚠ 只显示一次，请立即保存（不会写日志）：",
+                    "⚠ shown once — save it now (never logged):"),
+                  "title-4", true));
+    GtkWidget* value = MakeLabel(secret, "monospace", false);
+    gtk_label_set_selectable(GTK_LABEL(value), TRUE);
+    gtk_box_append(GTK_BOX(box), value);
+    gtk_box_append(GTK_BOX(content_), box);
+  }
+
   for (const auto& block : ArrayField(view_, "body")) {
     if (!block.is_object()) continue;
     const std::string kind = block.value("kind", std::string("text"));
@@ -371,25 +391,37 @@ void ExtensionPage::RenderForm() {
     const std::string label = field.value(
         "label", field.value("key", std::string{}));
     const bool required = field.value("required", false);
-    gtk_box_append(GTK_BOX(content_),
-                   MakeLabel(label + (required ? " *" : ""), "heading", false));
+    const std::string type = field.value("type", std::string("text"));
 
     GtkWidget* input = nullptr;
-    if (field.value("type", std::string("text")) == "multiline") {
-      GtkWidget* text_view = gtk_text_view_new();
-      gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(text_view), GTK_WRAP_WORD_CHAR);
-      gtk_widget_set_size_request(text_view, -1, 140);
-      GtkWidget* scrolled = MakeScrolled(text_view);
-      gtk_widget_add_css_class(scrolled, "card");
-      input = text_view;
-      gtk_box_append(GTK_BOX(content_), scrolled);
+    if (type == "bool") {
+      input = gtk_check_button_new_with_label(
+          (label + (required ? " *" : "")).c_str());
+      gtk_check_button_set_active(
+          GTK_CHECK_BUTTON(input),
+          field.value("initial", std::string{}) == "true");
+      gtk_box_append(GTK_BOX(content_), input);
     } else {
-      GtkWidget* entry = gtk_entry_new();
-      const std::string initial = field.value("initial", std::string{});
-      if (!initial.empty()) gtk_editable_set_text(GTK_EDITABLE(entry),
-                                                  initial.c_str());
-      input = entry;
-      gtk_box_append(GTK_BOX(content_), entry);
+      gtk_box_append(
+          GTK_BOX(content_),
+          MakeLabel(label + (required ? " *" : ""), "heading", false));
+      if (type == "multiline") {
+        GtkWidget* text_view = gtk_text_view_new();
+        gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(text_view),
+                                    GTK_WRAP_WORD_CHAR);
+        gtk_widget_set_size_request(text_view, -1, 140);
+        GtkWidget* scrolled = MakeScrolled(text_view);
+        gtk_widget_add_css_class(scrolled, "card");
+        input = text_view;
+        gtk_box_append(GTK_BOX(content_), scrolled);
+      } else {
+        GtkWidget* entry = gtk_entry_new();
+        const std::string initial = field.value("initial", std::string{});
+        if (!initial.empty())
+          gtk_editable_set_text(GTK_EDITABLE(entry), initial.c_str());
+        input = entry;
+        gtk_box_append(GTK_BOX(content_), entry);
+      }
     }
     entries_.push_back(input);
   }
@@ -415,7 +447,11 @@ void ExtensionPage::SubmitForm() {
     const std::string key = fields[i].value("key", std::string{});
     if (key.empty()) continue;
     std::string value;
-    if (GTK_IS_ENTRY(entries_[i])) {
+    if (GTK_IS_CHECK_BUTTON(entries_[i])) {
+      value = gtk_check_button_get_active(GTK_CHECK_BUTTON(entries_[i]))
+                  ? "true"
+                  : "false";
+    } else if (GTK_IS_ENTRY(entries_[i])) {
       const char* text = gtk_editable_get_text(GTK_EDITABLE(entries_[i]));
       value = text == nullptr ? std::string{} : std::string(text);
     } else {

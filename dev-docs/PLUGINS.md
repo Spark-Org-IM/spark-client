@@ -420,7 +420,23 @@ char* (*submit_json)(spark_plugin* plugin, const char* form_json);
 - `pgp_key`：ASCII Armor 公钥。TUI 按 `i`、GTK 点“导入 PGP 公钥”，宿主调用
   `gpg --import`；插件拿不到 keyring。
 
+详情视图还可以带一个 `secret_text`（客户端 0.7.0 起）：**只显示一次的秘密**
+，例如 TOTP 绑定密钥、恢复码或新建令牌的明文。前端用一个醒目的只读区域展示
+它并提示“只显示一次、立即保存”，离开视图后不再保留；它不进日志、不进调试
+dump、也不写进插件设置。插件必须把秘密放在这个字段里，不要塞进 `meta`、
+`body` 或 `message`：
+
+```json
+{"type": "detail", "title": "恢复码",
+ "body": [{"kind": "text", "text": "这些代码只显示这一次。"}],
+ "secret_text": "aaaa-1111\nbbbb-2222"}
+```
+
+秘密由服务端只返回一次，所以插件在重新请求页面时不应再构造 `secret_text`；
+普通页面请求里省略该字段即可。
+
 公开页面里**不要**放需要保密的字段：视图会被写进前端日志和调试 dump。
+`secret_text` 是唯一的例外，前端不得记录它。
 
 ## 4. 在 TUI / GTK 里使用
 

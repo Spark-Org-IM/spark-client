@@ -1,5 +1,6 @@
 #include "qt/extension_page.h"
 
+#include <QCheckBox>
 #include <QDesktopServices>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -31,6 +32,9 @@ const nlohmann::json& ArrayField(const nlohmann::json& doc,
 }
 
 std::string ReadInput(QWidget* widget) {
+  if (auto* check = qobject_cast<QCheckBox*>(widget)) {
+    return check->isChecked() ? "true" : "false";
+  }
   if (auto* multi = qobject_cast<QPlainTextEdit*>(widget)) {
     return S(multi->toPlainText());
   }
@@ -366,6 +370,29 @@ void ExtensionPage::RenderDetail() {
     content_layout_->addWidget(MakeDimLabel(Q(line), true));
   }
 
+  // A one-time secret (TOTP key, recovery codes, a new token) never enters
+  // meta/body: the extension puts it in `secret_text`, the user copies it
+  // here, and it is gone as soon as the view is left. Never log this.
+  const std::string secret =
+      view_.is_object() ? view_.value("secret_text", std::string{})
+                        : std::string{};
+  if (!secret.empty()) {
+    auto* box = new QWidget;
+    auto* layout = new QVBoxLayout(box);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(MakeLabel(
+        T(ctx_, "⚠ 只显示一次，请立即保存（不会写日志）：",
+           "⚠ shown once — save it now (never logged):"),
+        true, true));
+    auto* value = new QPlainTextEdit(Q(secret));
+    value->setReadOnly(true);
+    value->setLineWrapMode(QPlainTextEdit::NoWrap);
+    value->setFont(QFont("monospace"));
+    value->setMinimumHeight(64);
+    layout->addWidget(value);
+    content_layout_->addWidget(box);
+  }
+
   for (const auto& block : ArrayField(view_, "body")) {
     if (!block.is_object()) continue;
     const std::string kind = block.value("kind", std::string("text"));
@@ -453,20 +480,27 @@ void ExtensionPage::RenderForm() {
     const std::string label =
         field.value("label", field.value("key", std::string{}));
     const bool required = field.value("required", false);
-    content_layout_->addWidget(
-        MakeLabel(Q(label + (required ? " *" : "")), false));
+    const std::string type = field.value("type", std::string("text"));
 
     QWidget* input = nullptr;
-    if (field.value("type", std::string("text")) == "multiline") {
-      auto* text = new QPlainTextEdit;
-      text->setPlaceholderText(Q(label));
-      text->setPlainText(Q(field.value("initial", std::string{})));
-      text->setMinimumHeight(140);
-      input = text;
+    if (type == "bool") {
+      auto* check = new QCheckBox(Q(label + (required ? " *" : "")));
+      check->setChecked(field.value("initial", std::string{}) == "true");
+      input = check;
     } else {
-      auto* line = new QLineEdit(Q(field.value("initial", std::string{})));
-      line->setPlaceholderText(Q(label));
-      input = line;
+      content_layout_->addWidget(
+          MakeLabel(Q(label + (required ? " *" : "")), false));
+      if (type == "multiline") {
+        auto* text = new QPlainTextEdit;
+        text->setPlaceholderText(Q(label));
+        text->setPlainText(Q(field.value("initial", std::string{})));
+        text->setMinimumHeight(140);
+        input = text;
+      } else {
+        auto* line = new QLineEdit(Q(field.value("initial", std::string{})));
+        line->setPlaceholderText(Q(label));
+        input = line;
+      }
     }
     entries_.push_back(input);
     content_layout_->addWidget(input);

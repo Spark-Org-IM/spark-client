@@ -54,6 +54,9 @@ const char* IconFor(const std::string& id) {
       {"notices", {"spark-notices-symbolic",
                    "preferences-system-notifications-symbolic"}},
       {"me", {"spark-me-symbolic", "avatar-default-symbolic"}},
+      {"account", {"spark-me-symbolic", "avatar-default-symbolic"}},
+      {"security", {nullptr, "security-high-symbolic"}},
+      {"tokens", {nullptr, "dialog-password-symbolic"}},
       {"plugins", {nullptr, "application-x-addon-symbolic"}},
   };
   const auto it = kIcons.find(id);

@@ -43,7 +43,8 @@ std::string LocalizedLabel(const nlohmann::json& label,
 }
 
 Elements ScrollLines(const std::vector<std::string>& lines, int& scroll,
-                     int height) {
+                     int height, std::size_t secret_begin = 0,
+                     std::size_t secret_end = 0) {
   const int max_scroll =
       std::max(0, static_cast<int>(lines.size()) - std::max(1, height));
   scroll = std::clamp(scroll, 0, max_scroll);
@@ -51,7 +52,12 @@ Elements ScrollLines(const std::vector<std::string>& lines, int& scroll,
   Elements view;
   for (int i = 0; i < height && scroll + i < static_cast<int>(lines.size());
        ++i) {
-    view.push_back(text(lines[static_cast<std::size_t>(scroll + i)]));
+    const std::size_t index = static_cast<std::size_t>(scroll + i);
+    Element line = text(lines[index]);
+    if (index >= secret_begin && index < secret_end) {
+      line = line | color(ftxui::Color::Yellow) | bold;
+    }
+    view.push_back(line);
   }
   if (view.empty()) view.push_back(text("—"));
   return view;
@@ -634,6 +640,16 @@ bool ExtensionView::HandleFormKey(const ftxui::Event& event) {
     const std::string type =
         index < fields.size() ? fields[index].value("type", std::string{})
                               : std::string{};
+    if (type == "bool") {
+      std::string& value = form_.values[index];
+      value = value == "true" ? "false" : "true";
+      if (form_.field + 1 < count) {
+        ++form_.field;
+      } else {
+        SubmitForm();
+      }
+      return true;
+    }
     if (type == "multiline" && editor_) {
       const std::string key =
           index < fields.size() ? fields[index].value("key", std::string{})
@@ -694,6 +710,16 @@ bool ExtensionView::HandleFormKey(const ftxui::Event& event) {
       const std::size_t next = Utf8Next(value, cursor);
       value.erase(cursor, next - cursor);
     }
+    return true;
+  }
+  const std::string current_type =
+      form_.field < static_cast<int>(fields.size())
+          ? fields[static_cast<std::size_t>(form_.field)].value(
+                "type", std::string{})
+          : std::string{};
+  if (current_type == "bool" && event.is_character() &&
+      event.character() == " ") {
+    value = value == "true" ? "false" : "true";
     return true;
   }
   if (event.is_character()) {
@@ -872,6 +898,21 @@ ftxui::Element ExtensionView::RenderDetail() {
   }
 
   const nlohmann::json& body = ArrayField(view_, "body");
+  // A one-time secret (TOTP key, recovery codes, a new token) never enters
+  // meta/body: the extension puts it in `secret_text`, the user copies it
+  // here, and it is gone as soon as the view is left. Never log this.
+  const std::string secret = view_.value("secret_text", std::string{});
+  std::size_t secret_begin = lines.size();
+  std::size_t secret_end = lines.size();
+  if (!secret.empty()) {
+    lines.emplace_back();
+    lines.push_back(Tr("⚠ 只显示一次，请立即保存（不会写日志）：",
+                       "⚠ shown once — save it now (never logged):"));
+    for (const auto& line : SplitLines(secret)) lines.push_back(line);
+    secret_begin = secret_begin + 2;
+    secret_end = lines.size();
+  }
+
   if (!lines.empty() && !body.empty()) lines.emplace_back();
   for (const auto& block : body) {
     if (!block.is_object()) continue;
@@ -901,7 +942,8 @@ ftxui::Element ExtensionView::RenderDetail() {
   Elements out;
   out.push_back(title);
   out.push_back(separator());
-  out.push_back(vbox(ScrollLines(lines, scroll_, height)));
+  out.push_back(vbox(ScrollLines(lines, scroll_, height, secret_begin,
+                                 secret_end)));
   out.push_back(separator());
   std::string hint = Tr("↑↓ 滚动   Esc 返回", "↑↓ scroll   Esc back");
   if (view_.is_object() && view_.contains("form")) {
@@ -935,7 +977,11 @@ ftxui::Element ExtensionView::RenderForm() {
                                : ftxui::Color::GrayDark));
     row.push_back(text(label + (required ? " *" : "")) | bold);
     row.push_back(text("  "));
-    if (active) {
+    if (field.value("type", std::string("text")) == "bool") {
+      const bool on = value == "true";
+      row.push_back(text(on ? "[x] " + Tr("开", "on") : "[ ] " + Tr("关", "off")) |
+                    color(on ? ftxui::Color::Green : ftxui::Color::GrayDark));
+    } else if (active) {
       const std::size_t window =
           static_cast<std::size_t>(std::max(12, width - 8));
       std::size_t start = cursor > window ? cursor - window : 0;
@@ -975,11 +1021,11 @@ ftxui::Element ExtensionView::RenderForm() {
                     color(ftxui::Color::Yellow));
   }
   lines.push_back(
-      text(Tr("Tab / ↑↓ 切换字段   Enter 下一字段（多行字段打开编辑器，"
-              "最后一项提交）   Ctrl-R 提交   Esc 取消",
-              "Tab / ↑↓ switch fields   Enter next field (multi-line opens "
-              "an editor, submits on the last one)   Ctrl-R submit   "
-              "Esc cancel")) |
+      text(Tr("Tab / ↑↓ 切换字段   Enter 下一字段（布尔字段切换，多行字段"
+              "打开编辑器，最后一项提交）   Ctrl-R 提交   Esc 取消",
+              "Tab / ↑↓ switch fields   Enter next field (bool toggles, "
+              "multi-line opens an editor, submits on the last one)   "
+              "Ctrl-R submit   Esc cancel")) |
       ftxui::dim);
   return vbox(std::move(lines)) | border;
 }

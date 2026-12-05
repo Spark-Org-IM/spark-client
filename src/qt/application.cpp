@@ -95,6 +95,9 @@ QIcon PageIcon(const std::string& id) {
       {"search", "spark-search-symbolic"},
       {"notices", "spark-notices-symbolic"},
       {"me", "spark-me-symbolic"},
+      {"account", "spark-me-symbolic"},
+      {"security", "spark-me-symbolic"},
+      {"tokens", "spark-me-symbolic"},
   };
   const auto it = kNames.find(id);
   if (it == kNames.end()) return QIcon();

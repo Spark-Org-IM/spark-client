@@ -30,7 +30,7 @@ Package: sparkapp-tui
 Architecture: any
 Section: utils
 Depends: sparkapp-core (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
-Recommends: sparkapp-extension-forum, sparkapp-extension-home, sparkapp-extension-news, sparkapp-extension-contact, sparkapp-extension-platform, sparkapp-extension-search
+Recommends: sparkapp-extension-forum, sparkapp-extension-home, sparkapp-extension-news, sparkapp-extension-contact, sparkapp-extension-platform, sparkapp-extension-search, sparkapp-extension-service-source, sparkapp-extension-account
 Description: Spark ORG terminal client
  A terminal client for Spark ORG news, contacts and platforms, built with
  C++20 and FTXUI. Pages contributed by installed extensions (for example the
@@ -44,7 +44,7 @@ Package: sparkapp-gtk
 Architecture: any
 Section: utils
 Depends: sparkapp-core (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
-Recommends: sparkapp-extension-forum, sparkapp-extension-home, sparkapp-extension-news, sparkapp-extension-contact, sparkapp-extension-platform, sparkapp-extension-search
+Recommends: sparkapp-extension-forum, sparkapp-extension-home, sparkapp-extension-news, sparkapp-extension-contact, sparkapp-extension-platform, sparkapp-extension-search, sparkapp-extension-service-source, sparkapp-extension-account
 Replaces: sparkapp-gui (<< 0.5.0)
 Breaks: sparkapp-gui (<< 0.5.0)
 Description: Spark ORG GTK client
@@ -61,7 +61,7 @@ Section: utils
 Depends: sparkapp-core (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends},
          libqt6widgets6 | libqt6widgets6t64, libqt6gui6 | libqt6gui6t64,
          libqt6core6 | libqt6core6t64
-Recommends: sparkapp-extension-forum, sparkapp-extension-home, sparkapp-extension-news, sparkapp-extension-contact, sparkapp-extension-platform, sparkapp-extension-search
+Recommends: sparkapp-extension-forum, sparkapp-extension-home, sparkapp-extension-news, sparkapp-extension-contact, sparkapp-extension-platform, sparkapp-extension-search, sparkapp-extension-service-source, sparkapp-extension-account
 Description: Spark ORG Qt client
  A Qt 6 client for Spark ORG news, contacts and platforms, plus pages
  contributed by installed extensions (for example the forum).

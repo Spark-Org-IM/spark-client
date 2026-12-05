@@ -1,3 +1,13 @@
+spark-client (0.7.0) trixie; urgency=medium
+
+  * 扩展详情视图新增一次性 `secret_text` 字段：TUI / Qt / GTK 都用醒目
+    的只读区域展示，提示“只显示一次、立即保存”，且不写日志或调试 dump。
+    供账户扩展显示 TOTP 密钥、恢复码和新令牌明文。
+  * sparkapp-tui / sparkapp-gtk / sparkapp-qt 的 Recommends 补上
+    sparkapp-extension-service-source 和 sparkapp-extension-account。
+
+ -- Jianyin Li <jianyin@sparkorg.dpdns.org>  Sat, 05 Dec 2026 12:00:00 +0800
+
 spark-client (0.6.9) trixie; urgency=medium
 
   * 扩展服务源：ABI 新增 `instance_info` / `instance_settings_save` /

@@ -38,6 +38,23 @@ std::string JsonString(const nlohmann::json& object, const char* key) {
 
 }  // namespace
 
+// Widgets and the pending session for the password sign-in dialog. The
+// dialog owns the widgets; the generation counter makes late worker results
+// harmless after it closes.
+struct PasswordLoginUi {
+  MePage* page = nullptr;
+  GtkWidget* username = nullptr;
+  GtkWidget* password = nullptr;
+  GtkWidget* code_label = nullptr;
+  GtkWidget* code = nullptr;
+  GtkWidget* status = nullptr;
+  GtkWidget* submit = nullptr;
+  std::string cookie;
+  bool twofa = false;
+  bool busy = false;
+  int generation = 0;
+};
+
 MePage::MePage(PageContext ctx) : ctx_(std::move(ctx)) {}
 
 GtkWidget* MePage::Widget() {
@@ -61,8 +78,17 @@ void MePage::OnShown() {
 void MePage::Refresh() { Load(); }
 
 GtkWidget* MePage::MakeLoginButton() {
-  return MakePillButton(T(ctx_, "登录", "Sign in"), "system-users-symbolic",
-                        G_CALLBACK(&MePage::OnLogin), this);
+  GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
+  GtkWidget* browser = MakePillButton(
+      T(ctx_, "浏览器登录", "Sign in with browser"), "web-browser-symbolic",
+      G_CALLBACK(&MePage::OnLogin), this);
+  GtkWidget* password = MakePillButton(
+      T(ctx_, "用户名密码登录", "Sign in with password"),
+      "dialog-password-symbolic", G_CALLBACK(&MePage::OnPasswordLogin), this);
+  gtk_box_append(GTK_BOX(box), browser);
+  gtk_box_append(GTK_BOX(box), password);
+  return box;
 }
 
 void MePage::Load() {
@@ -76,9 +102,10 @@ void MePage::Load() {
     loaded_ = true;
     ShowStatus("avatar-default-symbolic", T(ctx_, "未登录", "Not signed in"),
                T(ctx_,
-                  "登录会在浏览器里确认，然后回到这个窗口。",
-                  "Sign-in is confirmed in your browser and then returns "
-                  "here."),
+                  "可以用浏览器确认登录，或直接输入用户名和密码（支持两步"
+                  "验证）。",
+                  "Sign in by confirming in your browser, or with a username "
+                  "and password (two-factor supported)."),
                MakeLoginButton());
     return;
   }
@@ -356,6 +383,332 @@ void MePage::PollLogin(const DeviceCode& code, int generation) {
   });
 }
 
+void MePage::ShowPasswordLogin() {
+  if (login_dialog_ != nullptr) return;
+  const int generation = ++login_generation_;
+  GtkWidget* parent =
+      root_ == nullptr ? nullptr : GTK_WIDGET(gtk_widget_get_root(root_));
+
+  auto state = std::make_shared<PasswordLoginUi>();
+  state->page = this;
+  state->generation = generation;
+
+  AdwDialog* dialog = ADW_DIALOG(adw_dialog_new());
+  adw_dialog_set_title(
+      dialog, T(ctx_, "用户名密码登录", "Sign in with password").c_str());
+  adw_dialog_set_content_width(dialog, 480);
+
+  AdwToolbarView* toolbar = ADW_TOOLBAR_VIEW(adw_toolbar_view_new());
+  AdwHeaderBar* header = ADW_HEADER_BAR(adw_header_bar_new());
+  GtkWidget* cancel =
+      gtk_button_new_with_label(T(ctx_, "取消", "Cancel").c_str());
+  adw_header_bar_pack_start(header, cancel);
+  adw_toolbar_view_add_top_bar(toolbar, GTK_WIDGET(header));
+
+  GtkWidget* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  gtk_widget_set_margin_top(content, 24);
+  gtk_widget_set_margin_bottom(content, 24);
+  gtk_widget_set_margin_start(content, 24);
+  gtk_widget_set_margin_end(content, 24);
+
+  gtk_box_append(GTK_BOX(content),
+                 MakeDimLabel(
+                     T(ctx_,
+                       "密码只用于换取个人令牌，不会保存。启用两步验证的账号"
+                       "还需要验证器 6 位代码或一次性恢复码。",
+                       "The password is only used to mint a personal token and "
+                       "is not saved. Two-factor accounts also need the "
+                       "6-digit authenticator code or a recovery code."),
+                     true));
+
+  gtk_box_append(
+      GTK_BOX(content),
+      MakeDimLabel(T(ctx_, "用户名 / 邮箱", "Username / email"), false));
+  GtkWidget* username = gtk_entry_new();
+  gtk_entry_set_placeholder_text(GTK_ENTRY(username),
+                                 T(ctx_, "用户名或邮箱", "Username or email")
+                                     .c_str());
+  gtk_box_append(GTK_BOX(content), username);
+
+  gtk_box_append(GTK_BOX(content),
+                 MakeDimLabel(T(ctx_, "密码", "Password"), false));
+  GtkWidget* password = gtk_entry_new();
+  gtk_entry_set_visibility(GTK_ENTRY(password), FALSE);
+  gtk_entry_set_input_purpose(GTK_ENTRY(password),
+                              GTK_INPUT_PURPOSE_PASSWORD);
+  gtk_box_append(GTK_BOX(content), password);
+
+  GtkWidget* code_label =
+      MakeDimLabel(T(ctx_, "验证码", "Code"), false);
+  GtkWidget* code = gtk_entry_new();
+  gtk_entry_set_placeholder_text(
+      GTK_ENTRY(code),
+      T(ctx_, "6 位验证器代码或一次性恢复码",
+        "6-digit authenticator code or recovery code")
+          .c_str());
+  gtk_widget_set_visible(code_label, FALSE);
+  gtk_widget_set_visible(code, FALSE);
+  gtk_box_append(GTK_BOX(content), code_label);
+  gtk_box_append(GTK_BOX(content), code);
+
+  GtkWidget* status = MakeDimLabel("", true);
+  gtk_box_append(GTK_BOX(content), status);
+
+  GtkWidget* submit = MakePillButton(
+      T(ctx_, "登录", "Sign in"), "system-users-symbolic",
+      G_CALLBACK(&MePage::OnPasswordSubmit), state.get());
+  gtk_widget_set_halign(submit, GTK_ALIGN_CENTER);
+  gtk_box_append(GTK_BOX(content), submit);
+
+  state->username = username;
+  state->password = password;
+  state->code_label = code_label;
+  state->code = code;
+  state->status = status;
+  state->submit = submit;
+
+  adw_toolbar_view_set_content(toolbar, MakeScrolled(MakeClamp(content)));
+  adw_dialog_set_child(dialog, GTK_WIDGET(toolbar));
+
+  g_object_set_data_full(
+      G_OBJECT(dialog), "password-login-state",
+      new std::shared_ptr<PasswordLoginUi>(state),
+      [](gpointer data) {
+        delete static_cast<std::shared_ptr<PasswordLoginUi>*>(data);
+      });
+
+  g_signal_connect(cancel, "clicked",
+                   G_CALLBACK(+[](GtkButton*, gpointer data) {
+                     adw_dialog_close(ADW_DIALOG(data));
+                   }),
+                   dialog);
+  g_signal_connect(dialog, "closed",
+                   G_CALLBACK(&MePage::OnDeviceDialogClosed), this);
+  login_dialog_ = dialog;
+  g_object_add_weak_pointer(G_OBJECT(dialog),
+                            reinterpret_cast<gpointer*>(&login_dialog_));
+  adw_dialog_present(dialog, parent);
+
+  if (ctx_.worker == nullptr || ctx_.api == nullptr) {
+    gtk_label_set_text(GTK_LABEL(status),
+                       T(ctx_, "后台工作线程不可用。",
+                          "The background worker is not available.")
+                           .c_str());
+  }
+}
+
+void MePage::OnPasswordSubmit(GtkButton*, gpointer data) {
+  auto* state = static_cast<PasswordLoginUi*>(data);
+  if (state == nullptr || state->page == nullptr || state->busy) return;
+  MePage* page = state->page;
+  const PageContext& ctx = page->ctx_;
+
+  if (!state->twofa) {
+    const char* user_text =
+        gtk_editable_get_text(GTK_EDITABLE(state->username));
+    const char* pass_text =
+        gtk_editable_get_text(GTK_EDITABLE(state->password));
+    const std::string user =
+        Trim(user_text == nullptr ? std::string{} : std::string(user_text));
+    const std::string pass = pass_text == nullptr ? std::string{} : pass_text;
+    if (user.empty()) {
+      gtk_label_set_text(GTK_LABEL(state->status),
+                         T(ctx, "请输入用户名或邮箱",
+                           "Enter a username or email")
+                             .c_str());
+      gtk_widget_grab_focus(state->username);
+      return;
+    }
+    if (pass.empty()) {
+      gtk_label_set_text(GTK_LABEL(state->status),
+                         T(ctx, "请输入密码", "Enter your password").c_str());
+      gtk_widget_grab_focus(state->password);
+      return;
+    }
+    if (page->ctx_.worker == nullptr || page->ctx_.api == nullptr) return;
+    state->busy = true;
+    gtk_widget_set_sensitive(state->submit, FALSE);
+    gtk_label_set_text(GTK_LABEL(state->status),
+                       T(ctx, "正在登录…", "Signing in…").c_str());
+    page->ctx_.worker->Submit([page, state, user, pass] {
+      std::string cookie;
+      auto reply = page->ctx_.api->LoginWithPassword(user, pass, &cookie);
+      PostToMainThread([page, state, reply, cookie] {
+        if (state->generation != page->login_generation_.load()) return;
+        state->busy = false;
+        gtk_widget_set_sensitive(state->submit, TRUE);
+        const PageContext& ctx = page->ctx_;
+        if (!reply.ok) {
+          const std::string code = reply.error.code;
+          if (code == "invalid_credentials") {
+            gtk_label_set_text(
+                GTK_LABEL(state->status),
+                T(ctx, "用户名或密码错误", "Incorrect username or password")
+                    .c_str());
+          } else if (code == "login_locked") {
+            gtk_label_set_text(
+                GTK_LABEL(state->status),
+                T(ctx, "尝试次数过多，账号已临时锁定，请稍后再试",
+                  "Too many attempts; the account is temporarily locked")
+                    .c_str());
+          } else {
+            gtk_label_set_text(
+                GTK_LABEL(state->status),
+                (T(ctx, "登录失败: ", "Sign-in failed: ") +
+                 reply.error.ToString())
+                    .c_str());
+          }
+          return;
+        }
+        if (reply.value.value("twofaRequired", false)) {
+          if (cookie.empty()) {
+            gtk_label_set_text(
+                GTK_LABEL(state->status),
+                T(ctx, "服务器没有返回会话，无法完成两步验证",
+                  "The server returned no session for the second step")
+                    .c_str());
+            return;
+          }
+          state->cookie = cookie;
+          state->twofa = true;
+          gtk_widget_set_sensitive(state->username, FALSE);
+          gtk_widget_set_sensitive(state->password, FALSE);
+          gtk_editable_set_text(GTK_EDITABLE(state->password), "");
+          gtk_widget_set_visible(state->code_label, TRUE);
+          gtk_widget_set_visible(state->code, TRUE);
+          gtk_widget_grab_focus(state->code);
+          gtk_label_set_text(
+              GTK_LABEL(state->status),
+              T(ctx, "请输入验证器 6 位代码或一次性恢复码",
+                "Enter the 6-digit authenticator code or a recovery code")
+                  .c_str());
+          return;
+        }
+        state->cookie = cookie;
+        page->MintSessionToken(cookie, state->generation, state);
+      });
+    });
+    return;
+  }
+
+  const char* code_text = gtk_editable_get_text(GTK_EDITABLE(state->code));
+  const std::string entered =
+      Trim(code_text == nullptr ? std::string{} : std::string(code_text));
+  if (entered.empty()) {
+    gtk_label_set_text(GTK_LABEL(state->status),
+                       T(ctx, "请输入验证码", "Enter the code").c_str());
+    gtk_widget_grab_focus(state->code);
+    return;
+  }
+  if (state->cookie.empty()) {
+    state->twofa = false;
+    gtk_label_set_text(
+        GTK_LABEL(state->status),
+        T(ctx, "两步验证会话已失效，请重新输入密码",
+          "The second-step session expired; enter the password again")
+            .c_str());
+    gtk_widget_set_sensitive(state->username, TRUE);
+    gtk_widget_set_sensitive(state->password, TRUE);
+    gtk_widget_set_visible(state->code_label, FALSE);
+    gtk_widget_set_visible(state->code, FALSE);
+    return;
+  }
+  if (page->ctx_.worker == nullptr || page->ctx_.api == nullptr) return;
+  state->busy = true;
+  gtk_widget_set_sensitive(state->submit, FALSE);
+  gtk_label_set_text(GTK_LABEL(state->status),
+                     T(ctx, "正在验证…", "Verifying…").c_str());
+  const std::string pending = state->cookie;
+  page->ctx_.worker->Submit([page, state, pending, entered] {
+    std::string rotated = pending;
+    auto reply = page->ctx_.api->LoginWithTwoFactor(pending, entered, &rotated);
+    PostToMainThread([page, state, reply, rotated] {
+      if (state->generation != page->login_generation_.load()) return;
+      state->busy = false;
+      gtk_widget_set_sensitive(state->submit, TRUE);
+      const PageContext& ctx = page->ctx_;
+      if (!reply.ok) {
+        const std::string code = reply.error.code;
+        if (code == "invalid_code") {
+          gtk_label_set_text(
+              GTK_LABEL(state->status),
+              T(ctx, "验证码无效或已使用", "The code is invalid or already used")
+                  .c_str());
+        } else if (code == "too_many_attempts") {
+          gtk_label_set_text(
+              GTK_LABEL(state->status),
+              T(ctx, "验证码错误次数过多，请重新输入密码",
+                "Too many wrong codes; enter the password again")
+                  .c_str());
+        } else if (code == "twofa_expired") {
+          gtk_label_set_text(
+              GTK_LABEL(state->status),
+              T(ctx, "两步验证会话已过期，请重新输入密码",
+                "The second-step session expired; enter the password again")
+                  .c_str());
+        } else if (code == "twofa_locked") {
+          gtk_label_set_text(
+              GTK_LABEL(state->status),
+              T(ctx, "两步验证已被锁定，请用恢复码或联系管理员",
+                "Two-factor is locked; use a recovery code or contact an "
+                "admin")
+                  .c_str());
+        } else {
+          gtk_label_set_text(
+              GTK_LABEL(state->status),
+              (T(ctx, "验证失败: ", "Verification failed: ") +
+               reply.error.ToString())
+                  .c_str());
+        }
+        if (code == "too_many_attempts" || code == "twofa_expired") {
+          state->twofa = false;
+          state->cookie.clear();
+          gtk_editable_set_text(GTK_EDITABLE(state->code), "");
+          gtk_widget_set_sensitive(state->username, TRUE);
+          gtk_widget_set_sensitive(state->password, TRUE);
+          gtk_widget_set_visible(state->code_label, FALSE);
+          gtk_widget_set_visible(state->code, FALSE);
+          gtk_widget_grab_focus(state->password);
+        }
+        return;
+      }
+      state->cookie = rotated;
+      page->MintSessionToken(rotated, state->generation, state);
+    });
+  });
+}
+
+void MePage::MintSessionToken(const std::string& cookie, int generation,
+                              PasswordLoginUi* state) {
+  if (ctx_.worker == nullptr || ctx_.api == nullptr || state == nullptr) return;
+  gtk_widget_set_sensitive(state->submit, FALSE);
+  gtk_label_set_text(GTK_LABEL(state->status),
+                     T(ctx_, "正在换取个人令牌…",
+                       "Minting a personal token…")
+                         .c_str());
+  const std::string label =
+      T(ctx_, "Spark 桌面客户端", "Spark desktop client");
+  ctx_.worker->Submit([this, cookie, label, generation, state] {
+    auto token = ctx_.api->CreateTokenFromSession(cookie, label);
+    ctx_.api->LogoutSession(cookie);  // best effort: the token is the credential
+    PostToMainThread([this, generation, token, state] {
+      if (generation != login_generation_.load()) return;
+      if (!token.ok || token.value.plaintext.empty()) {
+        gtk_widget_set_sensitive(state->submit, TRUE);
+        gtk_label_set_text(
+            GTK_LABEL(state->status),
+            T(ctx_,
+              "登录成功，但服务器没有签发个人令牌；请改用浏览器登录",
+              "Signed in, but the server issued no personal token; use "
+              "browser sign-in instead")
+                .c_str());
+        return;
+      }
+      SaveToken(token.value);
+    });
+  });
+}
+
 void MePage::SaveToken(const DeviceToken& token) {
   if (ctx_.api != nullptr) ctx_.api->SetToken(token.plaintext);
   if (ctx_.config != nullptr) {
@@ -445,6 +798,10 @@ void MePage::OnRetry(GtkButton*, gpointer data) {
 
 void MePage::OnLogin(GtkButton*, gpointer data) {
   static_cast<MePage*>(data)->ShowLoginDialog();
+}
+
+void MePage::OnPasswordLogin(GtkButton*, gpointer data) {
+  static_cast<MePage*>(data)->ShowPasswordLogin();
 }
 
 void MePage::OnSignOut(GtkButton*, gpointer data) {

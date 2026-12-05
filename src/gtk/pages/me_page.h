@@ -10,6 +10,8 @@
 
 namespace spark::gtk {
 
+struct PasswordLoginUi;
+
 // Account page: shows /api/v2/me.json for the stored token and the linked
 // forum account. When no token is stored it runs the RFC 8628 device
 // authorisation flow itself, so the GTK build does not need the TUI.
@@ -31,6 +33,9 @@ class MePage : public Page {
                   const std::string& description, GtkWidget* child = nullptr);
   void ShowError(const std::string& message);
   void ShowLoginDialog();
+  void ShowPasswordLogin();
+  void MintSessionToken(const std::string& cookie, int generation,
+                        PasswordLoginUi* state);
   void PollLogin(const DeviceCode& code, int generation);
   void SaveToken(const DeviceToken& token);
   void SignOut();
@@ -39,6 +44,8 @@ class MePage : public Page {
 
   static void OnRetry(GtkButton* button, gpointer data);
   static void OnLogin(GtkButton* button, gpointer data);
+  static void OnPasswordLogin(GtkButton* button, gpointer data);
+  static void OnPasswordSubmit(GtkButton* button, gpointer data);
   static void OnSignOut(GtkButton* button, gpointer data);
   static void OnCopyCode(GtkButton* button, gpointer data);
   static void OnOpenCode(GtkButton* button, gpointer data);

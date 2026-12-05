@@ -35,7 +35,9 @@ class MePage : public Page {
   void ShowStatus(const std::string& title, const std::string& description,
                   QWidget* action = nullptr);
   void ShowError(const std::string& message);
+  QWidget* MakeLoginActions();
   void ShowLoginDialog();
+  void ShowPasswordLogin();
   void PollLogin(const DeviceCode& code, int generation);
   void SaveToken(const DeviceToken& token);
   void SignOut();

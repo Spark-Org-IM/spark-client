@@ -43,7 +43,6 @@ jobs:
             build-essential cmake ninja-build libssl-dev libsqlite3-dev dpkg-dev patchelf file
 
       - name: Install GTK / Qt packaging dependencies
-        if: github.ref_type == 'tag'
         run: |
           exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
           sudo apt-get install -y --no-install-recommends \
@@ -65,8 +64,7 @@ jobs:
           fi
           # Only tag builds package the graphical frontends, so GTK and Qt are
           # compiled into this build tree exclusively for releases.
-          gui=OFF
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then gui=ON; fi
+          gui=ON   # TEMPORARY: validate Qt/GTK on this dev branch
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DSPARK_TUI_BUILD_GTK=$gui -DSPARK_TUI_BUILD_QT=$gui
 

@@ -712,9 +712,10 @@ bool ExtensionView::HandleFormKey(const ftxui::Event& event) {
     }
     return true;
   }
+  const auto& form_fields = ArrayField(form_.doc, "fields");
   const std::string current_type =
-      form_.field < static_cast<int>(fields.size())
-          ? fields[static_cast<std::size_t>(form_.field)].value(
+      form_.field < static_cast<int>(form_fields.size())
+          ? form_fields[static_cast<std::size_t>(form_.field)].value(
                 "type", std::string{})
           : std::string{};
   if (current_type == "bool" && event.is_character() &&

@@ -70,6 +70,33 @@ const nlohmann::json& ArrayField(const nlohmann::json& doc, const char* key) {
   return value.is_array() ? value : kEmpty;
 }
 
+// A "select" field stores the option value, not its label. Unknown values are
+// shown verbatim so a server-side default still renders.
+std::string SelectLabel(const nlohmann::json& field,
+                        const std::string& value) {
+  for (const auto& option : ArrayField(field, "options")) {
+    if (option.value("value", std::string{}) == value) {
+      return option.value("label", value);
+    }
+  }
+  return value;
+}
+
+std::string CycleSelect(const nlohmann::json& field,
+                        const std::string& value) {
+  const auto& options = ArrayField(field, "options");
+  if (options.empty()) return value;
+  std::size_t index = 0;
+  for (std::size_t i = 0; i < options.size(); ++i) {
+    if (options[i].value("value", std::string{}) == value) {
+      index = i;
+      break;
+    }
+  }
+  index = (index + 1) % options.size();
+  return options[index].value("value", value);
+}
+
 }  // namespace
 
 ExtensionView::ExtensionView(PluginHost& plugins, Worker& worker,
@@ -309,7 +336,12 @@ void ExtensionView::OpenForm() {
   if (const PluginPage* page = CurrentPage()) form_.pluginId = page->pluginId;
   form_.active = true;
   for (const auto& field : ArrayField(form_.doc, "fields")) {
-    const std::string initial = field.value("initial", std::string{});
+    std::string initial = field.value("initial", std::string{});
+    if (field.value("type", std::string("text")) == "select" &&
+        initial.empty()) {
+      const auto& options = ArrayField(field, "options");
+      if (!options.empty()) initial = options[0].value("value", std::string{});
+    }
     form_.values.push_back(initial);
     form_.cursors.push_back(initial.size());
   }
@@ -650,6 +682,14 @@ bool ExtensionView::HandleFormKey(const ftxui::Event& event) {
       }
       return true;
     }
+    if (type == "select") {
+      std::string& value = form_.values[index];
+      value = CycleSelect(fields[index], value);
+      // Selecting is the whole point of the field, so keep the cursor on it;
+      // Tab moves on and Ctrl-R submits.
+      form_.cursors[index] = value.size();
+      return true;
+    }
     if (type == "multiline" && editor_) {
       const std::string key =
           index < fields.size() ? fields[index].value("key", std::string{})
@@ -713,14 +753,23 @@ bool ExtensionView::HandleFormKey(const ftxui::Event& event) {
     return true;
   }
   const auto& form_fields = ArrayField(form_.doc, "fields");
-  const std::string current_type =
+  const nlohmann::json* current =
       form_.field < static_cast<int>(form_fields.size())
-          ? form_fields[static_cast<std::size_t>(form_.field)].value(
-                "type", std::string{})
-          : std::string{};
+          ? &form_fields[static_cast<std::size_t>(form_.field)]
+          : nullptr;
+  const std::string current_type =
+      current == nullptr ? std::string{}
+                         : current->value("type", std::string{});
   if (current_type == "bool" && event.is_character() &&
       event.character() == " ") {
     value = value == "true" ? "false" : "true";
+    return true;
+  }
+  if (current_type == "select") {
+    if (event.is_character() && event.character() == " ") {
+      value = CycleSelect(*current, value);
+      cursor = value.size();
+    }
     return true;
   }
   if (event.is_character()) {
@@ -982,6 +1031,10 @@ ftxui::Element ExtensionView::RenderForm() {
       const bool on = value == "true";
       row.push_back(text(on ? "[x] " + Tr("开", "on") : "[ ] " + Tr("关", "off")) |
                     color(on ? ftxui::Color::Green : ftxui::Color::GrayDark));
+    } else if (field.value("type", std::string("text")) == "select") {
+      row.push_back(text("◀ " + SelectLabel(field, value) + " ▶") |
+                    color(active ? ftxui::Color::Cyan
+                                 : ftxui::Color::GrayDark));
     } else if (active) {
       const std::size_t window =
           static_cast<std::size_t>(std::max(12, width - 8));
@@ -1022,10 +1075,10 @@ ftxui::Element ExtensionView::RenderForm() {
                     color(ftxui::Color::Yellow));
   }
   lines.push_back(
-      text(Tr("Tab / ↑↓ 切换字段   Enter 下一字段（布尔字段切换，多行字段"
-              "打开编辑器，最后一项提交）   Ctrl-R 提交   Esc 取消",
-              "Tab / ↑↓ switch fields   Enter next field (bool toggles, "
-              "multi-line opens an editor, submits on the last one)   "
+      text(Tr("Tab / ↑↓ 切换字段   Enter 布尔切换或选择循环（多行打开编辑器），"
+              "其余进入下一字段   Ctrl-R 提交   Esc 取消",
+              "Tab / ↑↓ switch fields   Enter toggles a bool or cycles a "
+              "select (multi-line opens an editor), otherwise next field   "
               "Ctrl-R submit   Esc cancel")) |
       ftxui::dim);
   return vbox(std::move(lines)) | border;

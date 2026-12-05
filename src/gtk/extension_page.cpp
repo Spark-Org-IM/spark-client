@@ -401,6 +401,32 @@ void ExtensionPage::RenderForm() {
           GTK_CHECK_BUTTON(input),
           field.value("initial", std::string{}) == "true");
       gtk_box_append(GTK_BOX(content_), input);
+    } else if (type == "select") {
+      gtk_box_append(
+          GTK_BOX(content_),
+          MakeLabel(label + (required ? " *" : ""), "heading", false));
+      std::vector<std::string> labels;
+      for (const auto& option : ArrayField(field, "options")) {
+        if (!option.is_object()) continue;
+        labels.push_back(option.value("label", option.value("value", "")));
+      }
+      std::vector<const char*> pointers;
+      pointers.reserve(labels.size() + 1);
+      for (const auto& text : labels) pointers.push_back(text.c_str());
+      pointers.push_back(nullptr);
+      GtkWidget* drop = gtk_drop_down_new_from_strings(pointers.data());
+      const std::string initial = field.value("initial", std::string{});
+      std::size_t selected = 0;
+      const auto& options = ArrayField(field, "options");
+      for (std::size_t i = 0; i < options.size(); ++i) {
+        if (options[i].value("value", std::string{}) == initial) {
+          selected = i;
+          break;
+        }
+      }
+      gtk_drop_down_set_selected(GTK_DROP_DOWN(drop), selected);
+      input = drop;
+      gtk_box_append(GTK_BOX(content_), drop);
     } else {
       gtk_box_append(
           GTK_BOX(content_),
@@ -451,6 +477,13 @@ void ExtensionPage::SubmitForm() {
       value = gtk_check_button_get_active(GTK_CHECK_BUTTON(entries_[i]))
                   ? "true"
                   : "false";
+    } else if (GTK_IS_DROP_DOWN(entries_[i])) {
+      const guint selected =
+          gtk_drop_down_get_selected(GTK_DROP_DOWN(entries_[i]));
+      const auto& options = ArrayField(fields[i], "options");
+      if (selected < options.size()) {
+        value = options[selected].value("value", std::string{});
+      }
     } else if (GTK_IS_ENTRY(entries_[i])) {
       const char* text = gtk_editable_get_text(GTK_EDITABLE(entries_[i]));
       value = text == nullptr ? std::string{} : std::string(text);

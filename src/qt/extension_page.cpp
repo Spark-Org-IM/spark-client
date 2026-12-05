@@ -1,6 +1,7 @@
 #include "qt/extension_page.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDesktopServices>
 #include <QFont>
 #include <QFormLayout>
@@ -35,6 +36,9 @@ const nlohmann::json& ArrayField(const nlohmann::json& doc,
 std::string ReadInput(QWidget* widget) {
   if (auto* check = qobject_cast<QCheckBox*>(widget)) {
     return check->isChecked() ? "true" : "false";
+  }
+  if (auto* combo = qobject_cast<QComboBox*>(widget)) {
+    return S(combo->currentData().toString());
   }
   if (auto* multi = qobject_cast<QPlainTextEdit*>(widget)) {
     return S(multi->toPlainText());
@@ -488,6 +492,20 @@ void ExtensionPage::RenderForm() {
       auto* check = new QCheckBox(Q(label + (required ? " *" : "")));
       check->setChecked(field.value("initial", std::string{}) == "true");
       input = check;
+    } else if (type == "select") {
+      content_layout_->addWidget(
+          MakeLabel(Q(label + (required ? " *" : "")), false));
+      auto* combo = new QComboBox;
+      const std::string initial = field.value("initial", std::string{});
+      int selected = 0;
+      for (const auto& option : ArrayField(field, "options")) {
+        if (!option.is_object()) continue;
+        const std::string value = option.value("value", std::string{});
+        combo->addItem(Q(option.value("label", value)), Q(value));
+        if (value == initial) selected = combo->count() - 1;
+      }
+      combo->setCurrentIndex(selected);
+      input = combo;
     } else {
       content_layout_->addWidget(
           MakeLabel(Q(label + (required ? " *" : "")), false));

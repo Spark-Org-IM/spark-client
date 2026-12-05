@@ -384,8 +384,11 @@ char* (*submit_json)(spark_plugin* plugin, const char* form_json);
 ```
 
 `form.fields` 与动作的字段格式相同（`key` / `label` / `type` /
-`required` / `initial`）。前端把用户填的值放进 `form` 文档的 `values`
-对象，交给 `submit_json`：
+`required` / `initial`）。`type` 支持 `text` / `multiline` / `bool` /
+`select`：`bool` 是复选框，取值 `true` / `false`；`select` 需要一并给出
+`options`（`[{"value": "...", "label": "..."}]`，`label` 可以是本地化
+对象），提交的是选项的 `value`。前端把用户填的值放进 `form` 文档的
+`values` 对象，交给 `submit_json`：
 
 ```json
 {"action": "reply", "item": "12",

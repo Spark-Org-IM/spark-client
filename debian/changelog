@@ -13,6 +13,8 @@ spark-client (0.7.0) trixie; urgency=medium
   * 扩展表单新增 `select` 字段（TUI 用 Space/Enter 循环，Qt 用下拉框，
     GTK 用 `GtkDropDown`），提交选项的 `value`。供论坛扩展的帖子操作表单
     选择动作与帖子。
+  * 扩展详情视图支持可选 `back_item`：返回时优先加载该条目，没有才回到
+    列表。论坛从帖子查看作者资料后，返回会回到原帖子。
 
  -- Jianyin Li <jianyin@sparkorg.dpdns.org>  Sat, 05 Dec 2026 12:00:00 +0800
 

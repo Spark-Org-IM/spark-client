@@ -401,6 +401,13 @@ void ExtensionView::SubmitForm() {
 }
 
 void ExtensionView::Back() {
+  if (view_.is_object()) {
+    const std::string back = view_.value("back_item", std::string{});
+    if (!back.empty() && back != item_) {
+      LoadView(back, {});
+      return;
+    }
+  }
   if (!item_.empty()) {
     item_.clear();
     trail_.clear();

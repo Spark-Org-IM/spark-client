@@ -416,12 +416,14 @@ char* (*submit_json)(spark_plugin* plugin, const char* form_json);
 前端把用户输入的值放在 `view_json` 的 `params.q` 里回传；`value` 是当前值
 （首次为空）。TUI 按 `/` 编辑、Enter 重新请求，GTK 在列表上方显示搜索框。
 
-视图可以带两个可选字段，交给前端处理，插件自己不执行任何命令：
+视图可以带几个可选字段，交给前端处理，插件自己不执行任何命令：
 
 - `url`：平台、联系等页面的链接。TUI 按 `o`、GTK 点“打开链接”，相对地址
   按 API origin 解析；
 - `pgp_key`：ASCII Armor 公钥。TUI 按 `i`、GTK 点“导入 PGP 公钥”，宿主调用
-  `gpg --import`；插件拿不到 keyring。
+  `gpg --import`；插件拿不到 keyring；
+- `back_item`：详情视图的返回目标。用户在详情页按返回时，前端优先加载这个
+  item，没有该字段才回到列表。例如论坛从帖子打开作者资料后，返回仍回到帖子。
 
 详情视图还可以带一个 `secret_text`（客户端 0.7.0 起）：**只显示一次的秘密**
 ，例如 TOTP 绑定密钥、恢复码或新建令牌的明文。前端用一个醒目的只读区域展示

@@ -659,6 +659,14 @@ void ExtensionPage::OnBack(GtkButton*, gpointer data) {
   auto* self = static_cast<ExtensionPage*>(data);
   self->form_ = nlohmann::json();
   self->entries_.clear();
+  const std::string back_item =
+      self->view_.is_object()
+          ? self->view_.value("back_item", std::string{})
+          : std::string{};
+  if (!back_item.empty() && back_item != self->item_) {
+    self->Load(back_item, {});
+    return;
+  }
   if (!self->item_.empty()) {
     self->item_.clear();
     self->Load({}, {});

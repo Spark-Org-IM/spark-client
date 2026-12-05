@@ -326,6 +326,13 @@ void ExtensionPage::RenderDetail() {
   connect(back, &QPushButton::clicked, this, [this] {
     form_ = nlohmann::json();
     entries_.clear();
+    const std::string back_item =
+        view_.is_object() ? view_.value("back_item", std::string{})
+                          : std::string{};
+    if (!back_item.empty() && back_item != item_) {
+      Load(back_item, {});
+      return;
+    }
     if (!item_.empty()) {
       item_.clear();
       Load({}, {});

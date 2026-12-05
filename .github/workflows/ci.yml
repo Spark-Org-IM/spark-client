@@ -64,8 +64,7 @@ jobs:
           fi
           # Only tag builds package the graphical frontends, so GTK and Qt are
           # compiled into this build tree exclusively for releases.
-          gui=OFF
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then gui=ON; fi
+          gui=ON   # TEMPORARY: validate the select field on this dev branch
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DSPARK_TUI_BUILD_GTK=$gui -DSPARK_TUI_BUILD_QT=$gui
 

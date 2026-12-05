@@ -380,6 +380,195 @@ void App::CancelLogin() {
   mode_ = Mode::Browse;
 }
 
+void App::OpenPasswordLogin() {
+  ++passwordLoginGeneration_;
+  passwordLogin_ = PasswordLoginState{};
+  passwordLogin_.username = cfg_.token.username;
+  passwordLogin_.cursors[0] = passwordLogin_.username.size();
+  mode_ = Mode::PasswordLogin;
+  status_.clear();
+}
+
+void App::CancelPasswordLogin() {
+  ++passwordLoginGeneration_;
+  passwordLogin_.password.clear();
+  passwordLogin_.code.clear();
+  passwordLogin_.cookie.clear();
+  passwordLogin_.busy = false;
+  passwordLogin_.status.clear();
+  mode_ = Mode::LoginMenu;
+}
+
+void App::SubmitPasswordLogin() {
+  if (passwordLogin_.busy) return;
+
+  const int generation = ++passwordLoginGeneration_;
+  if (!passwordLogin_.twofa) {
+    const std::string username = Trim(passwordLogin_.username);
+    const std::string password = passwordLogin_.password;
+    if (username.empty()) {
+      passwordLogin_.status =
+          T("请输入用户名或邮箱", "Enter your username or email");
+      passwordLogin_.field = 0;
+      passwordLogin_.cursors[0] = passwordLogin_.username.size();
+      return;
+    }
+    if (password.empty()) {
+      passwordLogin_.status = T("请输入密码", "Enter your password");
+      passwordLogin_.field = 1;
+      passwordLogin_.cursors[1] = passwordLogin_.password.size();
+      return;
+    }
+
+    passwordLogin_.busy = true;
+    passwordLogin_.status =
+        T("正在登录…", "Signing in…");
+    worker_.Submit([this, username, password, generation] {
+      std::string cookie;
+      auto reply = api_.LoginWithPassword(username, password, &cookie);
+      worker_.Post([this, reply, cookie, username, generation] {
+        if (generation != passwordLoginGeneration_.load()) return;
+        if (!reply.ok) {
+          passwordLogin_.busy = false;
+          const ApiError& error = reply.error;
+          if (error.code == "invalid_credentials") {
+            passwordLogin_.status =
+                T("用户名或密码错误", "Incorrect username or password");
+          } else if (error.code == "login_locked") {
+            passwordLogin_.status = T(
+                "尝试次数过多，账号已临时锁定，请稍后再试",
+                "Too many attempts; the account is temporarily locked");
+          } else {
+            passwordLogin_.status =
+                T("登录失败: ", "Sign-in failed: ") + error.ToString();
+          }
+          return;
+        }
+        if (reply.value.value("twofaRequired", false)) {
+          if (cookie.empty()) {
+            passwordLogin_.busy = false;
+            passwordLogin_.status =
+                T("服务器没有返回会话，无法完成两步验证",
+                  "The server returned no session for the second step");
+            return;
+          }
+          passwordLogin_.twofa = true;
+          passwordLogin_.field = 2;
+          passwordLogin_.cookie = cookie;
+          // The password is no longer needed; the pending session carries it.
+          passwordLogin_.password.clear();
+          passwordLogin_.cursors[1] = 0;
+          passwordLogin_.cursors[2] = 0;
+          passwordLogin_.busy = false;
+          passwordLogin_.status =
+              T("请输入验证器 6 位代码或一次性恢复码",
+                "Enter the 6-digit authenticator code or a recovery code");
+          return;
+        }
+        // No second factor: the session is live, exchange it for a token.
+        passwordLogin_.username = username;
+        MintTokenFromSession(cookie, generation);
+      });
+    });
+    return;
+  }
+
+  const std::string code = Trim(passwordLogin_.code);
+  if (code.empty()) {
+    passwordLogin_.status = T("请输入验证码", "Enter the code");
+    passwordLogin_.field = 2;
+    passwordLogin_.cursors[2] = passwordLogin_.code.size();
+    return;
+  }
+  if (passwordLogin_.cookie.empty()) {
+    // The pending session disappeared (for example after an app restart).
+    passwordLogin_.twofa = false;
+    passwordLogin_.field = 1;
+    passwordLogin_.status =
+        T("两步验证会话已失效，请重新输入密码",
+          "The second-step session expired; enter the password again");
+    return;
+  }
+
+  passwordLogin_.busy = true;
+  passwordLogin_.status = T("正在验证…", "Verifying…");
+  const std::string cookie = passwordLogin_.cookie;
+  worker_.Submit([this, cookie, code, generation] {
+    std::string rotated = cookie;
+    auto reply = api_.LoginWithTwoFactor(cookie, code, &rotated);
+    worker_.Post([this, reply, rotated, generation] {
+      if (generation != passwordLoginGeneration_.load()) return;
+      if (!reply.ok) {
+        passwordLogin_.busy = false;
+        const ApiError& error = reply.error;
+        if (error.code == "invalid_code") {
+          passwordLogin_.status = T("验证码无效或已使用",
+                                    "The code is invalid or already used");
+        } else if (error.code == "too_many_attempts") {
+          passwordLogin_.status =
+              T("验证码错误次数过多，请重新输入密码",
+                "Too many wrong codes; enter the password again");
+          passwordLogin_.twofa = false;
+          passwordLogin_.field = 1;
+          passwordLogin_.cookie.clear();
+          passwordLogin_.code.clear();
+          passwordLogin_.cursors[2] = 0;
+        } else if (error.code == "twofa_expired") {
+          passwordLogin_.twofa = false;
+          passwordLogin_.field = 1;
+          passwordLogin_.cookie.clear();
+          passwordLogin_.code.clear();
+          passwordLogin_.cursors[2] = 0;
+          passwordLogin_.status =
+              T("两步验证会话已过期，请重新输入密码",
+                "The second-step session expired; enter the password again");
+        } else if (error.code == "twofa_locked") {
+          passwordLogin_.status = T(
+              "两步验证已被锁定，请用恢复码或联系管理员",
+              "Two-factor is locked; use a recovery code or contact an admin");
+        } else {
+          passwordLogin_.status =
+              T("验证失败: ", "Verification failed: ") + error.ToString();
+        }
+        return;
+      }
+      passwordLogin_.cookie = rotated;
+      MintTokenFromSession(rotated, generation);
+    });
+  });
+}
+
+void App::MintTokenFromSession(const std::string& cookie, int generation) {
+  if (cookie.empty()) {
+    passwordLogin_.busy = false;
+    passwordLogin_.status =
+        T("服务器没有返回会话，无法换取令牌",
+          "The server returned no session; cannot mint a token");
+    return;
+  }
+  passwordLogin_.status =
+      T("正在换取个人令牌…", "Minting a personal token…");
+  const std::string label =
+      T("Spark 桌面客户端", "Spark desktop client");
+  worker_.Submit([this, cookie, label, generation] {
+    auto token = api_.CreateTokenFromSession(cookie, label);
+    api_.LogoutSession(cookie);  // best effort: tokens are the credential now
+    worker_.Post([this, token, generation] {
+      if (generation != passwordLoginGeneration_.load()) return;
+      if (!token.ok || token.value.plaintext.empty()) {
+        passwordLogin_.busy = false;
+        passwordLogin_.status = T(
+            "登录成功，但服务器没有签发个人令牌；请改用设备码登录",
+            "Signed in, but the server issued no personal token; use "
+            "device-code sign-in instead");
+        return;
+      }
+      passwordLogin_ = PasswordLoginState{};
+      OnLoginSuccess(token.value);
+    });
+  });
+}
+
 void App::OpenLoginMenu() {
   loginMenu_.selected = 0;
   mode_ = Mode::LoginMenu;
@@ -1031,6 +1220,7 @@ bool App::SyncServiceSource(std::string& error) {
 
 void App::ApplyInstanceChange() {
   if (mode_ == Mode::Login) CancelLogin();
+  if (mode_ == Mode::PasswordLogin) CancelPasswordLogin();
 
   api_.SetBaseUrl(cfg_.EffectiveMain());
   ResetContent();
@@ -1240,6 +1430,7 @@ Element App::TabBar() {
 Element App::Content() {
   if (mode_ == Mode::LoginMenu) return LoginMenuView();
   if (mode_ == Mode::Login) return LoginView();
+  if (mode_ == Mode::PasswordLogin) return PasswordLoginView();
   if (mode_ == Mode::ForumLogin) return ForumLoginView();
   if (mode_ == Mode::Settings) return SettingsMenuView();
   if (mode_ == Mode::InstanceSettings) return InstanceSettingsView();
@@ -1380,6 +1571,8 @@ Element App::LoginMenuView() {
   lines.push_back(row(1, T("论坛账号", "Forum account"),
                       ForumLoggedIn() ? ForumAccountLabel()
                                       : T("未登录", "Not signed in")));
+  lines.push_back(row(2, T("用户名密码登录", "Username and password"),
+                      T("支持两步验证", "Two-factor supported")));
   lines.push_back(separator());
   if (!status_.empty()) {
     lines.push_back(text(status_) | color(Color::Yellow));
@@ -1394,6 +1587,76 @@ Element App::LoginMenuView() {
           : T("↑↓ 选择   Enter 登录   Esc 关闭",
               "↑↓ select   Enter sign in   Esc close");
   lines.push_back(text(hint) | dim);
+  return vbox(std::move(lines)) | border;
+}
+
+Element App::PasswordLoginView() {
+  auto field = [&](int index, const std::string& label,
+                   const std::string& value, bool masked,
+                   bool edit) -> Element {
+    const bool active = passwordLogin_.field == index;
+    const std::size_t cursor =
+        std::min(passwordLogin_.cursors[index], value.size());
+    const std::string shown = masked ? MaskPassword(value) : value;
+    const std::string before =
+        masked ? MaskPassword(value.substr(0, cursor))
+               : value.substr(0, cursor);
+    const std::string after = masked ? MaskPassword(value.substr(cursor))
+                                     : value.substr(cursor);
+
+    Elements row;
+    row.push_back(text(active ? "▶ " : "  ") |
+                  color(active ? Color::Cyan : Color::GrayDark));
+    row.push_back(text(label) | bold);
+    row.push_back(text("  "));
+    if (active && edit) {
+      row.push_back(text(before));
+      row.push_back(text("▏") | bold | color(Color::Cyan));
+      row.push_back(text(after));
+    } else {
+      row.push_back(text(shown.empty() ? "—" : shown) | dim);
+    }
+    row.push_back(filler());
+    return hbox(std::move(row));
+  };
+
+  Elements lines;
+  lines.push_back(text(T("Spark ORG 密码登录", "Spark ORG password sign-in")) |
+                  bold);
+  lines.push_back(
+      text(T("密码只用于本次登录，成功后换取个人令牌并退出会话",
+             "The password is used once; the client mints a personal token "
+             "and drops the session")) |
+      dim);
+  lines.push_back(separator());
+  lines.push_back(field(0, T("用户名 / 邮箱", "Username / email"),
+                        passwordLogin_.username, false, true));
+  if (!passwordLogin_.twofa) {
+    lines.push_back(field(1, T("密码", "Password"), passwordLogin_.password,
+                          true, true));
+  } else {
+    lines.push_back(field(1, T("密码", "Password"), passwordLogin_.password,
+                          true, false));
+    lines.push_back(field(2, T("验证码 / 恢复码", "Code / recovery code"),
+                          passwordLogin_.code, false, true));
+    lines.push_back(text(T("验证器 6 位代码或一次性恢复码，10 分钟内有效",
+                           "6-digit authenticator code or a one-time "
+                           "recovery code; valid for 10 minutes")) |
+                    dim);
+  }
+  lines.push_back(separator());
+  if (!passwordLogin_.status.empty()) {
+    const bool error = passwordLogin_.status.find("失败") != std::string::npos ||
+                       passwordLogin_.status.find("错误") != std::string::npos ||
+                       passwordLogin_.status.find("failed") != std::string::npos ||
+                       passwordLogin_.status.find("invalid") != std::string::npos;
+    lines.push_back(text(passwordLogin_.status) |
+                    color(error ? Color::Red : Color::Yellow));
+  }
+  lines.push_back(
+      text(T("Tab / ↑↓ 切换   Enter 登录 / 验证   Esc 返回",
+             "Tab / ↑↓ switch   Enter sign in / verify   Esc back")) |
+      dim);
   return vbox(std::move(lines)) | border;
 }
 
@@ -2079,6 +2342,14 @@ Element App::HelpView() {
   } else if (mode_ == Mode::Login) {
     section("[设备码登录]", "[Device-code sign-in]");
     add(T("  Esc              取消登录", "  Esc              cancel sign-in"));
+  } else if (mode_ == Mode::PasswordLogin) {
+    section("[密码登录]", "[Password sign-in]");
+    add(T("  Tab / ↑↓         切换用户名 / 密码",
+          "  Tab / ↑↓         switch username / password"));
+    add(T("  Enter            登录 / 提交验证码",
+          "  Enter            sign in / submit code"));
+    add(T("  输入             编辑", "  type             edit"));
+    add(T("  Esc              返回登录菜单", "  Esc              back to sign-in"));
   } else if (mode_ == Mode::ForumLogin) {
     section("[论坛登录]", "[Forum sign-in]");
     add(T("  Tab / ↑↓         切换用户名 / 密码",
@@ -2220,6 +2491,9 @@ bool App::HandleEvent(Event event) {
   }
   if (mode_ == Mode::ForumLogin) {
     return HandleForumLoginKey(std::move(event));
+  }
+  if (mode_ == Mode::PasswordLogin) {
+    return HandlePasswordLoginKey(std::move(event));
   }
   if (mode_ == Mode::Login) {
     if (event == Event::Escape) {
@@ -4175,7 +4449,11 @@ bool App::HandleLoginMenuKey(Event event) {
   }
   if (event == Event::ArrowUp || event == Event::Character('k') ||
       event == Event::ArrowDown || event == Event::Character('j')) {
-    loginMenu_.selected = (loginMenu_.selected + 1) % 2;
+    loginMenu_.selected = (loginMenu_.selected + 1) % 3;
+    return true;
+  }
+  if (event == Event::Character('p') && !LoggedIn()) {
+    OpenPasswordLogin();
     return true;
   }
   if (event == Event::Character('O')) {
@@ -4196,13 +4474,94 @@ bool App::HandleLoginMenuKey(Event event) {
         SetStatus(T("Spark ORG 已登录；按 O 登出",
                     "Signed in to Spark ORG; press O to sign out"));
       }
-    } else if (!ForumLoggedIn()) {
-      OpenForumLogin();
+    } else if (loginMenu_.selected == 1) {
+      if (!ForumLoggedIn()) {
+        OpenForumLogin();
+      } else {
+        SetStatus(T("论坛已登录为 ", "Signed in to the forum as ") +
+                  ForumAccountLabel() + T("；按 O 退出", "; press O to sign out"));
+      }
+    } else if (!LoggedIn()) {
+      OpenPasswordLogin();
     } else {
-      SetStatus(T("论坛已登录为 ", "Signed in to the forum as ") +
-                ForumAccountLabel() + T("；按 O 退出", "; press O to sign out"));
+      SetStatus(T("Spark ORG 已登录；按 O 登出",
+                  "Signed in to Spark ORG; press O to sign out"));
     }
     return true;
+  }
+  return true;
+}
+
+bool App::HandlePasswordLoginKey(Event event) {
+  if (event == Event::Escape) {
+    CancelPasswordLogin();
+    return true;
+  }
+  if (passwordLogin_.busy) return true;
+
+  const bool twofa = passwordLogin_.twofa;
+  if (!twofa && (event == Event::Tab || event == Event::ArrowUp ||
+                 event == Event::ArrowDown)) {
+    passwordLogin_.field = passwordLogin_.field == 0 ? 1 : 0;
+    return true;
+  }
+  if (event == Event::Return) {
+    SubmitPasswordLogin();
+    return true;
+  }
+  if (twofa && passwordLogin_.field != 2) passwordLogin_.field = 2;
+
+  const int index = passwordLogin_.field;
+  if (index < 0 || index > 2) return true;
+  std::string* field = nullptr;
+  if (index == 0) {
+    field = &passwordLogin_.username;
+  } else if (index == 1) {
+    field = &passwordLogin_.password;
+  } else {
+    field = &passwordLogin_.code;
+  }
+  std::size_t& cursor = passwordLogin_.cursors[static_cast<std::size_t>(index)];
+
+  if (event == Event::Home) {
+    cursor = 0;
+    return true;
+  }
+  if (event == Event::End) {
+    cursor = field->size();
+    return true;
+  }
+  if (event == Event::ArrowLeft) {
+    cursor = Utf8Prev(*field, cursor);
+    return true;
+  }
+  if (event == Event::ArrowRight) {
+    cursor = Utf8Next(*field, cursor);
+    return true;
+  }
+  if (event == Event::Backspace) {
+    if (cursor > 0) {
+      const std::size_t previous = Utf8Prev(*field, cursor);
+      field->erase(previous, cursor - previous);
+      cursor = previous;
+    }
+    return true;
+  }
+  if (event == Event::Delete) {
+    if (cursor < field->size()) {
+      const std::size_t next = Utf8Next(*field, cursor);
+      field->erase(cursor, next - cursor);
+    }
+    return true;
+  }
+  if (event.is_character()) {
+    const std::string character = event.character();
+    if (!character.empty() &&
+        static_cast<unsigned char>(character[0]) >= 32 &&
+        character[0] != 127) {
+      field->insert(cursor, character);
+      cursor += character.size();
+    }
   }
   return true;
 }

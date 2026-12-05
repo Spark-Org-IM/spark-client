@@ -163,6 +163,13 @@ Result<nlohmann::json> ApiClient::GetJson(
 Result<nlohmann::json> ApiClient::PostJson(
     const std::string& path, const nlohmann::json& body,
     const std::map<std::string, std::string>& extra) {
+  return PostJsonWithCookie(path, body, "", nullptr, extra);
+}
+
+Result<nlohmann::json> ApiClient::PostJsonWithCookie(
+    const std::string& path, const nlohmann::json& body,
+    const std::string& cookie, std::string* cookie_out,
+    const std::map<std::string, std::string>& extra) {
   std::string origin;
   std::string prefix;
   std::string token;
@@ -187,12 +194,28 @@ Result<nlohmann::json> ApiClient::PostJson(
   if (!token.empty()) {
     headers.emplace("Authorization", "Bearer " + token);
   }
+  if (!cookie.empty()) headers.emplace("Cookie", cookie);
   headers = AddExtraHeaders(std::move(headers), extra);
 
   const std::string full = prefix + path;
   auto res = cli.Post(full.c_str(), headers, body.dump(), "application/json");
   if (!res) {
     return Result<nlohmann::json>::Err(NetworkError(res.error()));
+  }
+
+  // Keep only the session pair ("spark_admin=…"), never attributes such as
+  // Path or Expires. The server may rotate the id, so read it from every
+  // response of the sign-in exchange.
+  if (cookie_out != nullptr) {
+    cookie_out->clear();
+    for (const auto& [name, value] : res->headers) {
+      if (ToLower(name) != "set-cookie") continue;
+      const std::string pair = Trim(value.substr(0, value.find(';')));
+      if (pair.rfind("spark_admin=", 0) == 0) {
+        *cookie_out = pair;
+        break;
+      }
+    }
   }
   return HandleResponse(res->status, res->body);
 }
@@ -250,6 +273,48 @@ Result<DeviceToken> ApiClient::PollDeviceToken(const std::string& deviceCode) {
   } catch (const std::exception& e) {
     return Result<DeviceToken>::Err({0, "parse_error", e.what()});
   }
+}
+
+Result<nlohmann::json> ApiClient::LoginWithPassword(
+    const std::string& username, const std::string& password,
+    std::string* cookie) {
+  if (cookie != nullptr) cookie->clear();
+  nlohmann::json body{{"username", username}, {"password", password}};
+  return PostJsonWithCookie("/api/v2/auth/login", body, "", cookie);
+}
+
+Result<nlohmann::json> ApiClient::LoginWithTwoFactor(
+    const std::string& cookie, const std::string& code,
+    std::string* cookie_out) {
+  if (cookie_out != nullptr) *cookie_out = cookie;
+  // finishLogin() regenerates the session id; the response carries the new
+  // pair. Keeping the pending one would leave every later call unauthenticated.
+  std::string rotated;
+  auto r = PostJsonWithCookie("/api/v2/auth/login/2fa",
+                              nlohmann::json{{"code", code}}, cookie,
+                              &rotated);
+  if (r.ok && cookie_out != nullptr && !rotated.empty()) {
+    *cookie_out = rotated;
+  }
+  return r;
+}
+
+Result<DeviceToken> ApiClient::CreateTokenFromSession(
+    const std::string& cookie, const std::string& label) {
+  auto r = PostJsonWithCookie("/api/v2/me/tokens",
+                              nlohmann::json{{"label", label}}, cookie,
+                              nullptr);
+  if (!r.ok) return Result<DeviceToken>::Err(r.error);
+  try {
+    return Result<DeviceToken>::Ok(ParseDeviceToken(r.value));
+  } catch (const std::exception& e) {
+    return Result<DeviceToken>::Err({0, "parse_error", e.what()});
+  }
+}
+
+Result<nlohmann::json> ApiClient::LogoutSession(const std::string& cookie) {
+  return PostJsonWithCookie("/api/v2/auth/logout", nlohmann::json::object(),
+                            cookie, nullptr);
 }
 
 Result<nlohmann::json> ApiClient::RevokeToken(const std::string& id) {

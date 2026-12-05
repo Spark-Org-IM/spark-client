@@ -38,6 +38,7 @@ class App {
     Browse,
     LoginMenu,    // choose Spark ORG or forum sign-in
     Login,        // Spark ORG device-code flow
+    PasswordLogin, // Spark ORG username + password (+ second factor)
     ForumLogin,   // Flarum username / password form
     Settings,          // settings menu
     InstanceSettings,  // service sources / instance addresses
@@ -60,6 +61,21 @@ class App {
 
   struct LoginMenuState {
     int selected = 0;
+  };
+
+  // Username/password sign-in for the main site. Step 1 is username+password;
+  // when the account has a second factor the same state continues in step 2
+  // with the pending session cookie kept in memory only.
+  struct PasswordLoginState {
+    int field = 0;  // 0 username, 1 password, 2 second-factor code
+    bool twofa = false;
+    std::string username;
+    std::string password;
+    std::string code;
+    std::string cookie;  // spark_admin pair, never written to the config
+    std::array<std::size_t, 3> cursors{};
+    std::string status;
+    bool busy = false;
   };
 
   struct ForumLoginState {
@@ -182,6 +198,10 @@ class App {
   void PollLogin(DeviceCode code, int generation);
   void OnLoginSuccess(const DeviceToken& token);
   void CancelLogin();
+  void OpenPasswordLogin();
+  void CancelPasswordLogin();
+  void SubmitPasswordLogin();
+  void MintTokenFromSession(const std::string& cookie, int generation);
   void OpenLoginMenu();
   void OpenForumLogin();
   void SubmitForumLogin();
@@ -264,6 +284,7 @@ class App {
   ftxui::Element MeView();
   ftxui::Element LoginMenuView();
   ftxui::Element LoginView();
+  ftxui::Element PasswordLoginView();
   ftxui::Element ForumLoginView();
   ftxui::Element SettingsMenuView();
   ftxui::Element InstanceSettingsView();
@@ -282,6 +303,7 @@ class App {
   bool HandleEvent(ftxui::Event event);
   bool HandleSourceReviewKey(ftxui::Event event);
   bool HandleLoginMenuKey(ftxui::Event event);
+  bool HandlePasswordLoginKey(ftxui::Event event);
   bool HandleForumLoginKey(ftxui::Event event);
   bool HandleSettingsMenuKey(ftxui::Event event);
   bool HandleInstanceSettingsKey(ftxui::Event event);
@@ -321,8 +343,10 @@ class App {
   LoginState login_;
   LoginMenuState loginMenu_;
   ForumLoginState forumLogin_;
+  PasswordLoginState passwordLogin_;
   std::atomic<int> loginGeneration_{0};
   std::atomic<int> forumLoginGeneration_{0};
+  std::atomic<int> passwordLoginGeneration_{0};
 
   SourceReviewState sourceReview_;
   PluginMenuState pluginMenu_;

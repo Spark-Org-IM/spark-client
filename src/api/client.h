@@ -35,6 +35,23 @@ class ApiClient {
   Result<DeviceCode> StartDeviceCode(const std::vector<std::string>& scopes = {});
   Result<DeviceToken> PollDeviceToken(const std::string& deviceCode);
 
+  // Username + password sign-in. `cookie` receives the fresh `spark_admin`
+  // session cookie; a second-factor account needs it for LoginTwoFactor().
+  Result<nlohmann::json> LoginWithPassword(const std::string& username,
+                                           const std::string& password,
+                                           std::string* cookie);
+  // Second step of a password sign-in: authenticator or recovery code. The
+  // server rotates the session id on success, so `cookie` is replaced.
+  Result<nlohmann::json> LoginWithTwoFactor(const std::string& cookie,
+                                            const std::string& code,
+                                            std::string* cookie_out);
+  // Exchanges a freshly authenticated session for a long-lived personal
+  // token. A session cookie is never stored by the client.
+  Result<DeviceToken> CreateTokenFromSession(const std::string& cookie,
+                                             const std::string& label);
+  // Best-effort session invalidation after the token has been minted.
+  Result<nlohmann::json> LogoutSession(const std::string& cookie);
+
   Result<nlohmann::json> RevokeToken(const std::string& id);
 
   // Generic authenticated JSON request used by plugins and the extension
@@ -56,6 +73,12 @@ class ApiClient {
       const std::map<std::string, std::string>& headers = {});
   Result<nlohmann::json> PostJson(
       const std::string& path, const nlohmann::json& body,
+      const std::map<std::string, std::string>& headers = {});
+  // Post with an optional session cookie on the way in and the freshly issued
+  // Set-Cookie on the way out. Only the `spark_admin` pair is extracted.
+  Result<nlohmann::json> PostJsonWithCookie(
+      const std::string& path, const nlohmann::json& body,
+      const std::string& cookie, std::string* cookie_out,
       const std::map<std::string, std::string>& headers = {});
   Result<nlohmann::json> HandleResponse(int status, const std::string& body);
   void ApplyBaseUrlLocked();

@@ -22,6 +22,7 @@
 
 #include "qt/async.h"
 #include "qt/widgets.h"
+#include "util.h"
 
 namespace spark::qt {
 namespace {
@@ -404,10 +405,10 @@ void MePage::ShowPasswordLogin() {
       state->busy = true;
       state->submit->setEnabled(false);
       state->status->setText(Q(T(ctx_, "正在登录…", "Signing in…")));
-      ctx_.worker->Submit([this, generation, user, pass, state] {
+      ctx_.worker->Submit([this, generation, user, pass, state, mint] {
         std::string cookie;
         auto reply = ctx_.api->LoginWithPassword(user, pass, &cookie);
-        PostToMainThread([this, generation, reply, cookie, state] {
+        PostToMainThread([this, generation, reply, cookie, state, mint] {
           if (generation != login_generation_) return;
           state->busy = false;
           state->submit->setEnabled(true);
@@ -476,10 +477,10 @@ void MePage::ShowPasswordLogin() {
     state->submit->setEnabled(false);
     state->status->setText(Q(T(ctx_, "正在验证…", "Verifying…")));
     const std::string pending = state->cookie;
-    ctx_.worker->Submit([this, generation, pending, entered, state] {
+    ctx_.worker->Submit([this, generation, pending, entered, state, mint] {
       std::string rotated = pending;
       auto reply = ctx_.api->LoginWithTwoFactor(pending, entered, &rotated);
-      PostToMainThread([this, generation, reply, rotated, state] {
+      PostToMainThread([this, generation, reply, rotated, state, mint] {
         if (generation != login_generation_) return;
         state->busy = false;
         state->submit->setEnabled(true);

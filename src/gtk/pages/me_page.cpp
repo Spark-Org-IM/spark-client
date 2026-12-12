@@ -54,6 +54,9 @@ struct PasswordLoginUi {
   std::string login_username;
   // 0 username+password, 1 second factor, 2 sudo confirmation for the token.
   int phase = 0;
+  // The phase-2 code is a mailed one when the account has no TOTP/recovery
+  // code; /me/sudo/verify then needs method:"email".
+  bool sudo_email = false;
   bool busy = false;
   int generation = 0;
 };
@@ -542,7 +545,9 @@ void MePage::OnPasswordSubmit(GtkButton*, gpointer data) {
       gtk_widget_grab_focus(state->code);
       return;
     }
-    page->VerifySudoForToken(state, nlohmann::json{{"code", entered}});
+    nlohmann::json body{{"code", entered}};
+    if (state->sudo_email) body["method"] = "email";
+    page->VerifySudoForToken(state, body);
     return;
   }
 
@@ -822,6 +827,7 @@ void MePage::BeginSudoForToken(PasswordLoginUi* state) {
       }
       if (has_code) {
         state->phase = 2;
+        state->sudo_email = !has_totp;
         gtk_widget_set_sensitive(state->username, FALSE);
         gtk_widget_set_sensitive(state->password, FALSE);
         gtk_widget_set_sensitive(state->save_token, FALSE);

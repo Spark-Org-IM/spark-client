@@ -80,6 +80,10 @@ class App {
     std::string sudo_code;
     std::string sudo_password;
     bool sudo_use_password = false;
+    // True when the sudo code being entered was mailed to the account: the
+    // verify call must name the method, because the server otherwise assumes
+    // TOTP for bare codes.
+    bool sudo_email_code = false;
     std::array<std::size_t, 4> cursors{};
     std::string status;
     bool busy = false;

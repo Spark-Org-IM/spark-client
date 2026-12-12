@@ -561,7 +561,7 @@ void App::SubmitPasswordLogin() {
   passwordLogin_.status = T("正在验证…", "Verifying…");
   const std::string cookie = passwordLogin_.cookie;
   const std::string username = passwordLogin_.username;
-  worker_.Submit([this, cookie, code, generation] {
+  worker_.Submit([this, cookie, code, username, generation] {
     std::string rotated = cookie;
     auto reply = api_.LoginWithTwoFactor(cookie, code, &rotated);
     worker_.Post([this, reply, rotated, username, generation] {
@@ -713,6 +713,7 @@ void App::StartSudoForToken(int generation) {
       passwordLogin_.step = PasswordLoginState::Step::Sudo;
       passwordLogin_.field = 3;
       passwordLogin_.sudo_code.clear();
+      passwordLogin_.sudo_email_code = false;
       passwordLogin_.sudo_password = has_password ? passwordLogin_.password : "";
       passwordLogin_.cursors[3] = passwordLogin_.sudo_use_password
                                       ? passwordLogin_.sudo_password.size()
@@ -723,6 +724,7 @@ void App::StartSudoForToken(int generation) {
             "Enter the authenticator's current 6-digit code or a recovery "
             "code (for saving a token)");
       } else if (!has_password && !has_totp) {
+        passwordLogin_.sudo_email_code = emailed;
         passwordLogin_.status =
             emailed
                 ? T("验证码已发送到账号邮箱，请输入邮件里的验证码（用于保存令牌）",
@@ -763,6 +765,7 @@ void App::SubmitSudoForToken() {
     body["password"] = factor;
   } else {
     body["code"] = factor;
+    if (passwordLogin_.sudo_email_code) body["method"] = "email";
   }
 
   passwordLogin_.busy = true;
@@ -1931,8 +1934,8 @@ Element App::PasswordLoginView() {
         "会话已保存（约两周有效）。是否同时保存个人令牌，以便会话过期后自动"
         "续期？",
         "The session is saved (about two weeks). Also save a personal token "
-        "so the client keeps working after it expires?") |
-                        dim));
+        "so the client keeps working after it expires.")) |
+                    dim);
     lines.push_back(text(T("  y  保存个人令牌      Enter  只保留会话",
                           "  y  save a token        Enter  session only")));
   } else if (step == PasswordLoginState::Step::Sudo) {

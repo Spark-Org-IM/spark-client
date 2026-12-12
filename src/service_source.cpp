@@ -149,11 +149,11 @@ ServiceSourceResult FetchServiceSource(const std::string& url, bool insecure) {
   return ParseServiceSource(response->body);
 }
 
-int ProbeToken(const std::string& baseUrl, bool insecure,
-               const std::string& token) {
-  if (token.empty()) return 0;
+int ProbeCredential(const std::string& baseUrl, const Config& cfg) {
+  if (!cfg.HasCredentials()) return 1;
 
-  ApiClient client(baseUrl, insecure, token);
+  ApiClient client(baseUrl, cfg.insecure, cfg.token.plaintext);
+  if (!cfg.session.Empty()) client.SetSession(cfg.session.cookie);
   const auto result = client.Me();
   if (result.ok) return 1;
   if (result.error.status == 401 || result.error.status == 403) return 0;
@@ -182,10 +182,10 @@ SyncOutcome SyncInstanceConfig(Config& cfg) {
     if (cfg.instance.MainIsManual()) {
       // Manual value wins; refresh the automatic fallback only.
       cfg.instance.autoMain = home;
-    } else if (home == oldMain || cfg.token.Empty()) {
+    } else if (home == oldMain || !cfg.HasCredentials()) {
       cfg.instance.autoMain = home;
     } else {
-      switch (ProbeToken(home, cfg.insecure, cfg.token.plaintext)) {
+      switch (ProbeCredential(home, cfg)) {
         case 1:
           cfg.instance.autoMain = home;
           break;

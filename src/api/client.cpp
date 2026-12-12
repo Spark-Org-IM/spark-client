@@ -1,5 +1,6 @@
 #include "api/client.h"
 
+#include <algorithm>
 #include <regex>
 
 #include <httplib.h>
@@ -79,6 +80,21 @@ std::string ApiClient::Token() const {
   return token_;
 }
 
+void ApiClient::SetSession(std::string cookie) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  session_ = std::move(cookie);
+  if (!session_.empty()) sessionExpired_.store(false);
+}
+
+std::string ApiClient::Session() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return session_;
+}
+
+bool ApiClient::ConsumeSessionExpired() {
+  return sessionExpired_.exchange(false);
+}
+
 namespace {
 
 httplib::Headers AddExtraHeaders(
@@ -126,11 +142,13 @@ Result<nlohmann::json> ApiClient::GetJson(
   std::string origin;
   std::string prefix;
   std::string token;
+  std::string session;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     origin = schemeHostPort_;
     prefix = prefix_;
     token = token_;
+    session = session_;
   }
 
   httplib::Client cli(origin);
@@ -140,20 +158,36 @@ Result<nlohmann::json> ApiClient::GetJson(
   cli.set_follow_location(true);
   cli.enable_server_certificate_verification(!insecure_);
 
-  httplib::Headers headers = {
-      {"Accept", "application/json"},
-      {"User-Agent", "spark-tui/" SPARK_TUI_VERSION},
-  };
-  if (!token.empty()) {
-    headers.emplace("Authorization", "Bearer " + token);
-  }
-  headers = AddExtraHeaders(std::move(headers), extra);
-
   httplib::Params params;
   for (const auto& [key, value] : query) params.emplace(key, value);
-
   const std::string full = prefix + path;
-  auto res = cli.Get(full.c_str(), params, headers);
+
+  auto send = [&](bool use_session) {
+    httplib::Headers headers = {
+        {"Accept", "application/json"},
+        {"User-Agent", "spark-tui/" SPARK_TUI_VERSION},
+    };
+    if (use_session) {
+      headers.emplace("Cookie", session);
+    } else if (!token.empty()) {
+      headers.emplace("Authorization", "Bearer " + token);
+    }
+    headers = AddExtraHeaders(std::move(headers), extra);
+    return cli.Get(full.c_str(), params, headers);
+  };
+
+  auto res = send(!session.empty());
+  // A session cookie lasts about two weeks. When a token was saved as a
+  // fallback, keep the client usable after that: retry once with the bearer
+  // and drop the dead cookie.
+  if (res && res->status == 401 && !session.empty() && !token.empty()) {
+    sessionExpired_.store(true);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (session_ == session) session_.clear();
+    }
+    res = send(false);
+  }
   if (!res) {
     return Result<nlohmann::json>::Err(NetworkError(res.error()));
   }
@@ -169,16 +203,27 @@ Result<nlohmann::json> ApiClient::PostJson(
 Result<nlohmann::json> ApiClient::PostJsonWithCookie(
     const std::string& path, const nlohmann::json& body,
     const std::string& cookie, std::string* cookie_out,
-    const std::map<std::string, std::string>& extra) {
+    const std::map<std::string, std::string>& extra, bool use_stored) {
   std::string origin;
   std::string prefix;
   std::string token;
+  std::string stored;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     origin = schemeHostPort_;
     prefix = prefix_;
     token = token_;
+    stored = session_;
   }
+
+  // An explicitly supplied cookie is a one-off (sign-in exchange); otherwise
+  // the stored session is the default credential.
+  const bool explicit_cookie = !cookie.empty();
+  const std::string credential_cookie =
+      explicit_cookie ? cookie : (use_stored ? stored : std::string{});
+  // Anonymous sign-in endpoints must not carry the old bearer either: a fresh
+  // login should never be attributed to a stored token.
+  const bool allow_token = use_stored;
 
   httplib::Client cli(origin);
   cli.set_connection_timeout(5, 0);
@@ -187,18 +232,32 @@ Result<nlohmann::json> ApiClient::PostJsonWithCookie(
   cli.set_follow_location(true);
   cli.enable_server_certificate_verification(!insecure_);
 
-  httplib::Headers headers = {
-      {"Accept", "application/json"},
-      {"User-Agent", "spark-tui/" SPARK_TUI_VERSION},
-  };
-  if (!token.empty()) {
-    headers.emplace("Authorization", "Bearer " + token);
-  }
-  if (!cookie.empty()) headers.emplace("Cookie", cookie);
-  headers = AddExtraHeaders(std::move(headers), extra);
-
   const std::string full = prefix + path;
-  auto res = cli.Post(full.c_str(), headers, body.dump(), "application/json");
+
+  auto send = [&](bool use_cookie) {
+    httplib::Headers headers = {
+        {"Accept", "application/json"},
+        {"User-Agent", "spark-tui/" SPARK_TUI_VERSION},
+    };
+    if (use_cookie) {
+      headers.emplace("Cookie", credential_cookie);
+    } else if (allow_token && !token.empty()) {
+      headers.emplace("Authorization", "Bearer " + token);
+    }
+    headers = AddExtraHeaders(std::move(headers), extra);
+    return cli.Post(full.c_str(), headers, body.dump(), "application/json");
+  };
+
+  auto res = send(!credential_cookie.empty());
+  if (!explicit_cookie && use_stored && res && res->status == 401 &&
+      !credential_cookie.empty() && !token.empty()) {
+    sessionExpired_.store(true);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (session_ == credential_cookie) session_.clear();
+    }
+    res = send(false);
+  }
   if (!res) {
     return Result<nlohmann::json>::Err(NetworkError(res.error()));
   }
@@ -255,7 +314,8 @@ Result<DeviceCode> ApiClient::StartDeviceCode(
   nlohmann::json body = nlohmann::json::object();
   if (!scopes.empty()) body["scopes"] = scopes;
 
-  auto r = PostJson("/api/v2/auth/device/code", body);
+  auto r = PostJsonWithCookie("/api/v2/auth/device/code", body, "", nullptr,
+                              {}, false);
   if (!r.ok) return Result<DeviceCode>::Err(r.error);
   try {
     return Result<DeviceCode>::Ok(ParseDeviceCode(r.value));
@@ -265,8 +325,9 @@ Result<DeviceCode> ApiClient::StartDeviceCode(
 }
 
 Result<DeviceToken> ApiClient::PollDeviceToken(const std::string& deviceCode) {
-  auto r = PostJson("/api/v2/auth/device/token",
-                    nlohmann::json{{"device_code", deviceCode}});
+  auto r = PostJsonWithCookie("/api/v2/auth/device/token",
+                              nlohmann::json{{"device_code", deviceCode}}, "",
+                              nullptr, {}, false);
   if (!r.ok) return Result<DeviceToken>::Err(r.error);
   try {
     return Result<DeviceToken>::Ok(ParseDeviceToken(r.value));
@@ -280,7 +341,7 @@ Result<nlohmann::json> ApiClient::LoginWithPassword(
     std::string* cookie) {
   if (cookie != nullptr) cookie->clear();
   nlohmann::json body{{"username", username}, {"password", password}};
-  return PostJsonWithCookie("/api/v2/auth/login", body, "", cookie);
+  return PostJsonWithCookie("/api/v2/auth/login", body, "", cookie, {}, false);
 }
 
 Result<nlohmann::json> ApiClient::LoginWithTwoFactor(
@@ -315,6 +376,20 @@ Result<DeviceToken> ApiClient::CreateTokenFromSession(
 Result<nlohmann::json> ApiClient::LogoutSession(const std::string& cookie) {
   return PostJsonWithCookie("/api/v2/auth/logout", nlohmann::json::object(),
                             cookie, nullptr);
+}
+
+Result<nlohmann::json> ApiClient::SudoStatus(int need) {
+  return GetJson("/api/v2/me/sudo.json",
+                 {{"need", std::to_string(std::max(1, need))}});
+}
+
+Result<nlohmann::json> ApiClient::SudoVerify(const nlohmann::json& body) {
+  return PostJson("/api/v2/me/sudo/verify",
+                  body.is_object() ? body : nlohmann::json::object());
+}
+
+Result<nlohmann::json> ApiClient::SudoSendCode() {
+  return PostJson("/api/v2/me/sudo/send-code", nlohmann::json::object());
 }
 
 Result<nlohmann::json> ApiClient::RevokeToken(const std::string& id) {

@@ -129,6 +129,7 @@ App::App(Options opts, Config cfg)
   // Service-source bridge for extensions. The host records the UI thread in
   // SetInstanceBridge, so this must run on the thread that owns the event
   // loop; Worker::Post hands queued calls back through Event::Custom.
+  api_.SetSession(cfg_.session.cookie);
   plugins_.SetInstanceBridge(
       PluginInstanceBridge{
           [this] { return PluginInstanceInfo(); },
@@ -141,7 +142,7 @@ App::App(Options opts, Config cfg)
 }
 
 int App::Run() {
-  LoadSiteSync();
+  LoadSiteAsync();
 
   lang_ = ResolveLanguageTag(cfg_.language, site_.languages,
                              site_.defaultLanguage);
@@ -180,20 +181,45 @@ int App::Run() {
 // Data loading
 // ---------------------------------------------------------------------------
 
-void App::LoadSiteSync() {
-  auto result = api_.Site();
-  if (!result.ok) {
-    SetStatus(T("无法加载站点: ", "Could not load site: ") +
-              result.error.ToString());
-    if (site_.languages.empty()) {
-      site_.name = "Spark ORG";
-      site_.defaultLanguage = "zh-cn";
-      site_.languages = {"zh-cn", "en-us"};
-    }
-    return;
-  }
-  site_ = result.value;
-  if (site_.languages.empty()) site_.languages.push_back(site_.defaultLanguage);
+// Site metadata decides the language list, but it must never block the event
+// loop: a slow or unreachable main server would otherwise freeze startup and
+// the window for as long as the HTTP timeouts allow.
+void App::LoadSiteAsync() {
+  if (siteLoading_) return;
+  siteLoading_ = true;
+  worker_.Submit([this] {
+    auto result = api_.Site();
+    worker_.Post([this, result = std::move(result)] {
+      siteLoading_ = false;
+      if (!result.ok) {
+        SetStatus(T("无法加载站点: ", "Could not load site: ") +
+                  result.error.ToString());
+        if (site_.languages.empty()) {
+          site_.name = "Spark ORG";
+          site_.defaultLanguage = "zh-cn";
+          site_.languages = {"zh-cn", "en-us"};
+        }
+      } else {
+        site_ = result.value;
+        if (site_.languages.empty()) {
+          site_.languages.push_back(site_.defaultLanguage);
+        }
+      }
+      ApplySiteInfo();
+    });
+  });
+}
+
+// Applies a newly fetched site record: the UI may have started with a
+// provisional language tag while the request was in flight.
+void App::ApplySiteInfo() {
+  const std::string lang =
+      ResolveLanguageTag(cfg_.language, site_.languages, site_.defaultLanguage);
+  if (lang.empty() || lang == lang_) return;
+  lang_ = lang;
+  extensions_.SetLanguage(lang_);
+  RebuildTopBar();
+  if (tab_ == Tab::Extensions) extensions_.Reload();
 }
 
 void App::LoadMe() {
@@ -206,12 +232,20 @@ void App::LoadMe() {
     auto result = api_.Me();
     worker_.Post([this, result] {
       meLoading_ = false;
+      if (api_.ConsumeSessionExpired()) {
+        cfg_.session = {};
+        SaveConfig();
+        SetStatus(T("会话已过期，已改用保存的个人令牌",
+                    "The session expired; using the saved personal token"));
+      }
       if (!result.ok) {
         SetStatus(T("读取账号失败: ", "Could not load account: ") +
                   result.error.ToString());
         if (result.error.status == 401) {
           api_.SetToken("");
+          api_.SetSession("");
           cfg_.token = {};
+          cfg_.session = {};
           SaveConfig();
           RefreshAuthUi();
         }
@@ -226,6 +260,7 @@ void App::LoadMe() {
       if (user->is_object() && user->contains("username") &&
           user->at("username").is_string()) {
         cfg_.token.username = user->at("username").get<std::string>();
+        cfg_.session.username = cfg_.token.username;
         SaveConfig();
       }
     });
@@ -319,6 +354,20 @@ void App::PollLogin(DeviceCode code, int generation) {
         continue;
       }
 
+      // A flaky link must not end the device-code flow: the browser approval
+      // may still arrive, so keep polling (with a mild backoff) until the
+      // code expires instead of dropping the user back to the sign-in menu.
+      if (result.error.status == 0 || result.error.status >= 500) {
+        worker_.Post([this, generation] {
+          if (generation == loginGeneration_.load()) {
+            login_.status = T("网络不稳定，正在重试…",
+                              "Network is unstable; retrying…");
+          }
+        });
+        interval = std::min(interval + 2, 30);
+        continue;
+      }
+
       worker_.Post([this, generation, result] {
         if (generation == loginGeneration_.load()) {
           login_.active = false;
@@ -355,6 +404,11 @@ void App::OnLoginSuccess(const DeviceToken& token) {
     if (token.token.contains("label") && token.token["label"].is_string()) {
       cfg_.token.label = token.token["label"].get<std::string>();
     }
+    if (token.token.contains("expires_at") &&
+        token.token.at("expires_at").is_string()) {
+      cfg_.token.expiresAt = token.token.at("expires_at").get<std::string>();
+    }
+    cfg_.token.expired = token.token.value("expired", false);
     cfg_.token.scopes.clear();
     if (token.token.contains("scopes") && token.token["scopes"].is_array()) {
       for (const auto& scope : token.token["scopes"]) {
@@ -366,6 +420,7 @@ void App::OnLoginSuccess(const DeviceToken& token) {
   }
 
   SaveConfig();
+  passwordLogin_ = PasswordLoginState{};
   login_.active = false;
   login_.status = T("登录成功", "Signed in");
   mode_ = Mode::Browse;
@@ -383,7 +438,9 @@ void App::CancelLogin() {
 void App::OpenPasswordLogin() {
   ++passwordLoginGeneration_;
   passwordLogin_ = PasswordLoginState{};
-  passwordLogin_.username = cfg_.token.username;
+  passwordLogin_.username = cfg_.session.username.empty()
+                                ? cfg_.token.username
+                                : cfg_.session.username;
   passwordLogin_.cursors[0] = passwordLogin_.username.size();
   mode_ = Mode::PasswordLogin;
   status_.clear();
@@ -394,6 +451,8 @@ void App::CancelPasswordLogin() {
   passwordLogin_.password.clear();
   passwordLogin_.code.clear();
   passwordLogin_.cookie.clear();
+  passwordLogin_.sudo_code.clear();
+  passwordLogin_.sudo_password.clear();
   passwordLogin_.busy = false;
   passwordLogin_.status.clear();
   mode_ = Mode::LoginMenu;
@@ -402,8 +461,18 @@ void App::CancelPasswordLogin() {
 void App::SubmitPasswordLogin() {
   if (passwordLogin_.busy) return;
 
+  if (passwordLogin_.step == PasswordLoginState::Step::AskToken) {
+    // "y" is handled in the key handler; Enter means "just the session".
+    FinishPasswordLogin();
+    return;
+  }
+  if (passwordLogin_.step == PasswordLoginState::Step::Sudo) {
+    SubmitSudoForToken();
+    return;
+  }
+
   const int generation = ++passwordLoginGeneration_;
-  if (!passwordLogin_.twofa) {
+  if (passwordLogin_.step == PasswordLoginState::Step::Credentials) {
     const std::string username = Trim(passwordLogin_.username);
     const std::string password = passwordLogin_.password;
     if (username.empty()) {
@@ -421,8 +490,7 @@ void App::SubmitPasswordLogin() {
     }
 
     passwordLogin_.busy = true;
-    passwordLogin_.status =
-        T("正在登录…", "Signing in…");
+    passwordLogin_.status = T("正在登录…", "Signing in…");
     worker_.Submit([this, username, password, generation] {
       std::string cookie;
       auto reply = api_.LoginWithPassword(username, password, &cookie);
@@ -452,10 +520,10 @@ void App::SubmitPasswordLogin() {
                   "The server returned no session for the second step");
             return;
           }
-          passwordLogin_.twofa = true;
+          passwordLogin_.step = PasswordLoginState::Step::TwoFactor;
           passwordLogin_.field = 2;
           passwordLogin_.cookie = cookie;
-          // The password is no longer needed; the pending session carries it.
+          // The pending session carries the password from here on.
           passwordLogin_.password.clear();
           passwordLogin_.cursors[1] = 0;
           passwordLogin_.cursors[2] = 0;
@@ -465,14 +533,14 @@ void App::SubmitPasswordLogin() {
                 "Enter the 6-digit authenticator code or a recovery code");
           return;
         }
-        // No second factor: the session is live, exchange it for a token.
         passwordLogin_.username = username;
-        MintTokenFromSession(cookie, generation);
+        AdoptSession(cookie, username, generation);
       });
     });
     return;
   }
 
+  // Second factor.
   const std::string code = Trim(passwordLogin_.code);
   if (code.empty()) {
     passwordLogin_.status = T("请输入验证码", "Enter the code");
@@ -481,8 +549,7 @@ void App::SubmitPasswordLogin() {
     return;
   }
   if (passwordLogin_.cookie.empty()) {
-    // The pending session disappeared (for example after an app restart).
-    passwordLogin_.twofa = false;
+    passwordLogin_.step = PasswordLoginState::Step::Credentials;
     passwordLogin_.field = 1;
     passwordLogin_.status =
         T("两步验证会话已失效，请重新输入密码",
@@ -493,10 +560,11 @@ void App::SubmitPasswordLogin() {
   passwordLogin_.busy = true;
   passwordLogin_.status = T("正在验证…", "Verifying…");
   const std::string cookie = passwordLogin_.cookie;
+  const std::string username = passwordLogin_.username;
   worker_.Submit([this, cookie, code, generation] {
     std::string rotated = cookie;
     auto reply = api_.LoginWithTwoFactor(cookie, code, &rotated);
-    worker_.Post([this, reply, rotated, generation] {
+    worker_.Post([this, reply, rotated, username, generation] {
       if (generation != passwordLoginGeneration_.load()) return;
       if (!reply.ok) {
         passwordLogin_.busy = false;
@@ -508,13 +576,13 @@ void App::SubmitPasswordLogin() {
           passwordLogin_.status =
               T("验证码错误次数过多，请重新输入密码",
                 "Too many wrong codes; enter the password again");
-          passwordLogin_.twofa = false;
+          passwordLogin_.step = PasswordLoginState::Step::Credentials;
           passwordLogin_.field = 1;
           passwordLogin_.cookie.clear();
           passwordLogin_.code.clear();
           passwordLogin_.cursors[2] = 0;
         } else if (error.code == "twofa_expired") {
-          passwordLogin_.twofa = false;
+          passwordLogin_.step = PasswordLoginState::Step::Credentials;
           passwordLogin_.field = 1;
           passwordLogin_.cookie.clear();
           passwordLogin_.code.clear();
@@ -533,37 +601,251 @@ void App::SubmitPasswordLogin() {
         return;
       }
       passwordLogin_.cookie = rotated;
-      MintTokenFromSession(rotated, generation);
+      AdoptSession(rotated, username, generation);
     });
   });
+}
+
+// The password sign-in produced a live browser session. It becomes the default
+// credential; the token is optional and only used to survive its expiry.
+void App::AdoptSession(const std::string& cookie, const std::string& username,
+                       int generation) {
+  if (generation != passwordLoginGeneration_.load()) return;
+  passwordLogin_.busy = false;
+  if (cookie.empty()) {
+    passwordLogin_.status =
+        T("服务器没有返回会话，无法登录",
+          "The server returned no session; cannot sign in");
+    return;
+  }
+
+  api_.SetSession(cookie);
+  cfg_.session.cookie = cookie;
+  cfg_.session.username = username;
+  cfg_.token.username = username;
+  SaveConfig();
+  RefreshAuthUi();
+  LoadMe();
+
+  if (!passwordLogin_.save_token) {
+    FinishPasswordLogin();
+    return;
+  }
+  passwordLogin_.cookie = cookie;
+  StartSudoForToken(generation);
+}
+
+void App::StartSudoForToken(int generation) {
+  passwordLogin_.status =
+      T("正在检查身份验证方式…", "Checking how to verify identity…");
+  passwordLogin_.busy = true;
+  worker_.Submit([this, generation] {
+    auto status = api_.SudoStatus(1);
+    bool has_totp = false;
+    bool has_email = false;
+    if (status.ok && status.value.value("required", true) &&
+        status.value.contains("methods") &&
+        status.value.at("methods").is_array()) {
+      for (const auto& method : status.value.at("methods")) {
+        if (!method.is_string()) continue;
+        const std::string name = method.get<std::string>();
+        if (name == "totp" || name == "recovery_code") has_totp = true;
+        if (name == "email") has_email = true;
+      }
+    }
+    // An account with only a passkey/GPG cannot elevate here; its verified
+    // mailbox can still mint the token with a mailed code.
+    bool emailed = false;
+    std::string email_error;
+    if (!has_totp && has_email && status.value.value("required", true)) {
+      auto sent = api_.SudoSendCode();
+      emailed = sent.ok;
+      if (!sent.ok) email_error = sent.error.ToString();
+    }
+    worker_.Post([this, status, generation, has_totp, emailed,
+                  email_error]() {
+      if (generation != passwordLoginGeneration_.load()) return;
+      passwordLogin_.busy = false;
+      if (!status.ok) {
+        passwordLogin_.status =
+            T("无法读取身份验证方式，已只保留会话（令牌未保存）。按 Enter 完成。",
+              "Could not read the verification methods; the session is kept "
+              "and no token was saved. Press Enter to finish.");
+        passwordLogin_.step = PasswordLoginState::Step::AskToken;
+        return;
+      }
+      const std::string sudo_cookie = api_.Session();
+      if (sudo_cookie.empty()) {
+        passwordLogin_.status =
+            T("会话已失效，无法保存令牌。按 Enter 完成。",
+              "The session is gone; no token was saved. Press Enter to finish.");
+        passwordLogin_.step = PasswordLoginState::Step::AskToken;
+        return;
+      }
+      if (!status.value.value("required", true)) {
+        MintTokenFromSession(sudo_cookie, generation);
+        return;
+      }
+      bool has_password = false;
+      bool has_code = false;
+      if (status.value.contains("methods") &&
+          status.value.at("methods").is_array()) {
+        for (const auto& method : status.value.at("methods")) {
+          if (!method.is_string()) continue;
+          const std::string name = method.get<std::string>();
+          if (name == "password") has_password = true;
+          if (name == "totp" || name == "email" || name == "recovery_code") {
+            has_code = true;
+          }
+        }
+      }
+      if (!has_password && !has_code) {
+        passwordLogin_.status = T(
+            "该账号的提权方式（通行密钥 / GPG / 第三方登录）在桌面端暂不支持，"
+            "已只保留会话。按 Enter 完成。",
+            "This account elevates with a passkey, GPG or a linked provider, "
+            "which the desktop client does not support yet; the session is "
+            "kept. Press Enter to finish.");
+        passwordLogin_.step = PasswordLoginState::Step::AskToken;
+        return;
+      }
+      passwordLogin_.sudo_use_password = has_password;
+      passwordLogin_.step = PasswordLoginState::Step::Sudo;
+      passwordLogin_.field = 3;
+      passwordLogin_.sudo_code.clear();
+      passwordLogin_.sudo_password = has_password ? passwordLogin_.password : "";
+      passwordLogin_.cursors[3] = passwordLogin_.sudo_use_password
+                                      ? passwordLogin_.sudo_password.size()
+                                      : 0;
+      if (!has_password && has_totp) {
+        passwordLogin_.status = T(
+            "请输入验证器当前的 6 位代码或一个恢复码（用于保存令牌）",
+            "Enter the authenticator's current 6-digit code or a recovery "
+            "code (for saving a token)");
+      } else if (!has_password && !has_totp) {
+        passwordLogin_.status =
+            emailed
+                ? T("验证码已发送到账号邮箱，请输入邮件里的验证码（用于保存令牌）",
+                    "A code was emailed to the account address; enter it to "
+                    "save a token")
+                : T("无法发送邮箱验证码，令牌未保存；按 Esc 只保留会话。",
+                    "Could not send the email code; no token was saved. Press "
+                    "Esc to keep the session only.") +
+                      (email_error.empty() ? "" : " " + email_error);
+      } else {
+        passwordLogin_.status =
+            T("请输入当前密码确认身份（用于保存令牌）",
+              "Enter your current password to confirm (for saving a token)");
+      }
+    });
+  });
+}
+
+void App::SubmitSudoForToken() {
+  if (passwordLogin_.busy) return;
+  const int generation = ++passwordLoginGeneration_;
+
+  const std::string factor =
+      passwordLogin_.sudo_use_password ? Trim(passwordLogin_.sudo_password)
+                                       : Trim(passwordLogin_.sudo_code);
+  if (factor.empty()) {
+    passwordLogin_.status =
+        passwordLogin_.sudo_use_password
+            ? T("请输入当前密码", "Enter your current password")
+            : T("请输入验证器代码或恢复码",
+                "Enter the authenticator or recovery code");
+    passwordLogin_.field = 3;
+    return;
+  }
+
+  nlohmann::json body = nlohmann::json::object();
+  if (passwordLogin_.sudo_use_password) {
+    body["password"] = factor;
+  } else {
+    body["code"] = factor;
+  }
+
+  passwordLogin_.busy = true;
+  passwordLogin_.status = T("正在确认身份…", "Verifying identity…");
+  worker_.Submit([this, body, generation] {
+    auto reply = api_.SudoVerify(body);
+    worker_.Post([this, reply, generation] {
+      if (generation != passwordLoginGeneration_.load()) return;
+      if (!reply.ok) {
+        passwordLogin_.busy = false;
+        const ApiError& error = reply.error;
+        if (error.code == "invalid_code" || error.code == "invalid_password") {
+          passwordLogin_.status =
+              T("验证码或密码不正确；令牌未保存，会话仍然有效。可再试一次，"
+                "或按 Esc 只保留会话。",
+                "The code or password is wrong; no token was saved and the "
+                "session is still valid. Try again, or press Esc to keep the "
+                "session only.");
+        } else if (error.code == "sudo_locked") {
+          passwordLogin_.status = T(
+              "验证失败次数过多，请稍后再试。按 Esc 只保留会话。",
+              "Too many failed verifications; try again later. Press Esc to "
+              "keep the session only.");
+          passwordLogin_.step = PasswordLoginState::Step::AskToken;
+        } else {
+          passwordLogin_.status =
+              T("身份确认失败: ", "Identity check failed: ") + error.ToString();
+        }
+        return;
+      }
+      const std::string cookie = api_.Session();
+      if (cookie.empty()) {
+        passwordLogin_.busy = false;
+        passwordLogin_.status =
+            T("会话已失效，令牌未保存。按 Enter 完成。",
+              "The session is gone; no token was saved. Press Enter to finish.");
+        passwordLogin_.step = PasswordLoginState::Step::AskToken;
+        return;
+      }
+      MintTokenFromSession(cookie, generation);
+    });
+  });
+}
+
+void App::FinishPasswordLogin() {
+  ++passwordLoginGeneration_;
+  passwordLogin_ = PasswordLoginState{};
+  mode_ = Mode::Browse;
+  SetStatus(T("登录成功（会话）", "Signed in (session)"));
+  RefreshAuthUi();
 }
 
 void App::MintTokenFromSession(const std::string& cookie, int generation) {
   if (cookie.empty()) {
     passwordLogin_.busy = false;
     passwordLogin_.status =
-        T("服务器没有返回会话，无法换取令牌",
-          "The server returned no session; cannot mint a token");
+        T("会话已失效，令牌未保存。按 Enter 完成。",
+          "The session is gone; no token was saved. Press Enter to finish.");
+    passwordLogin_.step = PasswordLoginState::Step::AskToken;
     return;
   }
+  passwordLogin_.busy = true;
   passwordLogin_.status =
-      T("正在换取个人令牌…", "Minting a personal token…");
-  const std::string label =
-      T("Spark 桌面客户端", "Spark desktop client");
+      T("正在保存个人令牌…", "Saving a personal token…");
+  const std::string label = T("Spark 桌面客户端", "Spark desktop client");
   worker_.Submit([this, cookie, label, generation] {
     auto token = api_.CreateTokenFromSession(cookie, label);
-    api_.LogoutSession(cookie);  // best effort: tokens are the credential now
     worker_.Post([this, token, generation] {
       if (generation != passwordLoginGeneration_.load()) return;
+      passwordLogin_.busy = false;
       if (!token.ok || token.value.plaintext.empty()) {
-        passwordLogin_.busy = false;
-        passwordLogin_.status = T(
-            "登录成功，但服务器没有签发个人令牌；请改用设备码登录",
-            "Signed in, but the server issued no personal token; use "
-            "device-code sign-in instead");
+        const std::string message =
+            token.ok ? T("服务器没有返回令牌明文", "No plaintext was returned")
+                     : token.error.ToString();
+        passwordLogin_.status =
+            T("登录成功，但令牌没有保存（", "Signed in, but the token was not "
+              "saved (") +
+            message +
+            T("）。会话仍然有效，按 Enter 完成。",
+              "). The session is still valid; press Enter to finish.");
+        passwordLogin_.step = PasswordLoginState::Step::AskToken;
         return;
       }
-      passwordLogin_ = PasswordLoginState{};
       OnLoginSuccess(token.value);
     });
   });
@@ -683,18 +965,22 @@ void App::LogoutForum() {
 void App::Logout() {
   const std::string token = api_.Token();
   const std::string id = cfg_.token.id;
+  const std::string cookie = api_.Session();
 
   api_.SetToken("");
+  api_.SetSession("");
   cfg_.token = {};
+  cfg_.session = {};
   me_ = nlohmann::json::object();
   SaveConfig();
   RefreshAuthUi();
   SetStatus(T("已登出", "Signed out"));
 
-  if (!id.empty() && !token.empty()) {
-    worker_.Submit([this, id, token] {
+  if ((!id.empty() && !token.empty()) || !cookie.empty()) {
+    worker_.Submit([this, id, token, cookie] {
       ApiClient temp(api_.BaseUrl(), api_.Insecure(), token);
-      temp.RevokeToken(id);
+      if (!id.empty() && !token.empty()) temp.RevokeToken(id);
+      if (!cookie.empty()) temp.LogoutSession(cookie);
     });
   }
 }
@@ -779,7 +1065,7 @@ void App::CycleUiLanguage() {
 
 void App::RefreshCurrent() {
   if (site_.name.empty()) {
-    LoadSiteSync();
+    LoadSiteAsync();
     lang_ = ResolveLanguageTag(cfg_.language, site_.languages,
                                site_.defaultLanguage);
     if (lang_.empty()) lang_ = "zh-cn";
@@ -800,13 +1086,20 @@ void App::RefreshCurrent() {
 
 void App::StartStartupSync() {
   if (!cfg_.syncOnStart || opts_.noSync) return;
+  // A slow link can keep the startup sync in flight for a while; remember it
+  // so a manual sync cannot run concurrently and race on the config.
+  if (syncing_ || settings_.syncing) return;
 
+  syncing_ = true;
   const int generation = instanceGeneration_;
   const std::string oldMain = cfg_.EffectiveMain();
   SetStatus(T("正在同步服务源…", "Syncing service source…"));
   StartInstanceSync(
       cfg_, worker_,
       [this, oldMain](const InstanceSyncApply& applied) {
+        syncing_ = false;
+        // A newer user action owns the UI now; only clear our flag.
+        if (applied.stale) return;
         if (!applied.ok) {
           SetStatus(T("服务源同步失败: ", "Service source sync failed: ") +
                     applied.error);
@@ -1039,7 +1332,7 @@ void App::ProbeSourceReview() {
   const int generation = ++sourceReview_.generation;
   const bool need_spark =
       sourceReview_.pending.EffectiveMain() != cfg_.EffectiveMain() &&
-      !sourceReview_.pending.token.Empty();
+      sourceReview_.pending.HasCredentials();
   const bool need_forum =
       sourceReview_.pending.EffectiveForum() != cfg_.EffectiveForum() &&
       !sourceReview_.pending.forum.Empty();
@@ -1058,8 +1351,7 @@ void App::ProbeSourceReview() {
     int spark = 2;
     int forum = 2;
     if (need_spark) {
-      spark = ProbeToken(snapshot.EffectiveMain(), snapshot.insecure,
-                         snapshot.token.plaintext);
+      spark = ProbeCredential(snapshot.EffectiveMain(), snapshot);
     }
     if (need_forum) {
       if (snapshot.forum.token.empty()) {
@@ -1096,8 +1388,8 @@ void App::ApplySourceReview() {
   if (sourceReview_.busy) return;
   if (sourceReview_.spark_probe < 1 || sourceReview_.forum_probe < 1) {
     sourceReview_.message =
-        T("令牌尚未验证通过，请先退出失效的登录或重试",
-          "Tokens are not verified; sign out or retry first");
+        T("登录凭据尚未验证通过，请先退出失效的登录或重试",
+          "The credentials are not verified; sign out or retry first");
     return;
   }
   if (sourceReview_.base_generation != instanceGeneration_) {
@@ -1224,7 +1516,10 @@ void App::ApplyInstanceChange() {
 
   api_.SetBaseUrl(cfg_.EffectiveMain());
   ResetContent();
-  LoadSiteSync();
+  // The new server may expose a different language list; refresh it in the
+  // background instead of stalling the sync callback on an HTTP request.
+  site_ = SiteInfo{};
+  LoadSiteAsync();
 
   lang_ = ResolveLanguageTag(cfg_.language, site_.languages,
                              site_.defaultLanguage);
@@ -1250,7 +1545,9 @@ void App::ResetContent() {
 // Helpers
 // ---------------------------------------------------------------------------
 
-bool App::LoggedIn() const { return !api_.Token().empty(); }
+bool App::LoggedIn() const {
+  return !api_.Token().empty() || !api_.Session().empty();
+}
 
 std::string App::ForumAccountLabel() const {
   if (!cfg_.forum.displayName.empty()) return cfg_.forum.displayName;
@@ -1464,7 +1761,7 @@ Element App::SourceReviewView() {
 
   lines.push_back(separator());
   if (sourceReview_.busy) {
-    lines.push_back(text(T("正在验证令牌…", "Checking tokens…")) |
+    lines.push_back(text(T("正在验证登录凭据…", "Checking credentials…")) |
                     color(Color::Yellow));
   }
 
@@ -1490,7 +1787,7 @@ Element App::SourceReviewView() {
         text(text_value) | color(tone),
     }));
   };
-  probe_line(T("Spark ORG 令牌", "Spark ORG token"),
+  probe_line(T("Spark ORG 凭据", "Spark ORG credential"),
              sourceReview_.spark_probe);
   probe_line(T("论坛令牌", "Forum token"), sourceReview_.forum_probe);
 
@@ -1519,9 +1816,9 @@ Element App::MeView() {
     return vbox({
                text(T("未登录", "Not signed in")) | bold,
                text(""),
-               text(T("按 L 打开登录菜单（Spark ORG 设备码 / 论坛账号）",
+               text(T("按 L 打开登录菜单（设备码 / 用户名密码 / 论坛账号）",
                       "Press L for the sign-in menu "
-                      "(Spark ORG device code / forum account)")) |
+                      "(device code / password / forum account)")) |
                    dim,
            }) |
            center;
@@ -1596,7 +1893,8 @@ Element App::PasswordLoginView() {
                    bool edit) -> Element {
     const bool active = passwordLogin_.field == index;
     const std::size_t cursor =
-        std::min(passwordLogin_.cursors[index], value.size());
+        std::min(passwordLogin_.cursors[static_cast<std::size_t>(index)],
+                 value.size());
     const std::string shown = masked ? MaskPassword(value) : value;
     const std::string before =
         masked ? MaskPassword(value.substr(0, cursor))
@@ -1620,43 +1918,104 @@ Element App::PasswordLoginView() {
     return hbox(std::move(row));
   };
 
+  const auto step = passwordLogin_.step;
   Elements lines;
   lines.push_back(text(T("Spark ORG 密码登录", "Spark ORG password sign-in")) |
                   bold);
-  lines.push_back(
-      text(T("密码只用于本次登录，成功后换取个人令牌并退出会话",
-             "The password is used once; the client mints a personal token "
-             "and drops the session")) |
-      dim);
   lines.push_back(separator());
-  lines.push_back(field(0, T("用户名 / 邮箱", "Username / email"),
-                        passwordLogin_.username, false, true));
-  if (!passwordLogin_.twofa) {
-    lines.push_back(field(1, T("密码", "Password"), passwordLogin_.password,
-                          true, true));
-  } else {
-    lines.push_back(field(1, T("密码", "Password"), passwordLogin_.password,
-                          true, false));
+
+  if (step == PasswordLoginState::Step::AskToken) {
+    lines.push_back(text(T("登录成功", "Signed in")) | bold |
+                    color(Color::Green));
+    lines.push_back(text(T(
+        "会话已保存（约两周有效）。是否同时保存个人令牌，以便会话过期后自动"
+        "续期？",
+        "The session is saved (about two weeks). Also save a personal token "
+        "so the client keeps working after it expires?") |
+                        dim));
+    lines.push_back(text(T("  y  保存个人令牌      Enter  只保留会话",
+                          "  y  save a token        Enter  session only")));
+  } else if (step == PasswordLoginState::Step::Sudo) {
+    lines.push_back(text(T("确认身份以保存令牌", "Confirm identity to save a token")) |
+                    bold);
+    lines.push_back(
+        text(T("令牌会在会话过期后自动续期；不保存则只会话有效。",
+               "The token keeps working after the session expires; without "
+               "it only the session works.")) |
+        dim);
+    lines.push_back(separator());
+    if (passwordLogin_.sudo_use_password) {
+      lines.push_back(field(3, T("当前密码", "Current password"),
+                            passwordLogin_.sudo_password, true, true));
+    } else {
+      lines.push_back(field(3, T("验证码 / 恢复码", "Code / recovery code"),
+                            passwordLogin_.sudo_code, false, true));
+    }
+  } else if (step == PasswordLoginState::Step::TwoFactor) {
+    lines.push_back(
+        text(T("两步验证", "Two-factor authentication")) | bold);
+    lines.push_back(separator());
+    lines.push_back(field(0, T("用户名 / 邮箱", "Username / email"),
+                          passwordLogin_.username, false, false));
     lines.push_back(field(2, T("验证码 / 恢复码", "Code / recovery code"),
                           passwordLogin_.code, false, true));
     lines.push_back(text(T("验证器 6 位代码或一次性恢复码，10 分钟内有效",
                            "6-digit authenticator code or a one-time "
                            "recovery code; valid for 10 minutes")) |
                     dim);
+  } else {
+    lines.push_back(
+        text(T("用账号密码登录，默认保存浏览器会话；也可以额外保存个人令牌。",
+               "Sign in with the account password. The browser session is "
+               "stored by default; a personal token is optional.")) |
+        dim);
+    lines.push_back(separator());
+    lines.push_back(field(0, T("用户名 / 邮箱", "Username / email"),
+                          passwordLogin_.username, false, true));
+    lines.push_back(field(1, T("密码", "Password"), passwordLogin_.password,
+                          true, true));
+    const bool token_focus = passwordLogin_.field == 4;
+    lines.push_back(hbox({
+        text(token_focus ? "▶ " : "  ") |
+            color(token_focus ? Color::Cyan : Color::GrayDark),
+        text(passwordLogin_.save_token ? "[x] " : "[ ] ") |
+            color(passwordLogin_.save_token ? Color::Green : Color::GrayDark),
+        text(T("同时保存个人令牌（会话过期后自动续期）",
+               "Also save a personal token (keeps working after the session "
+               "expires)")),
+    }));
   }
+
   lines.push_back(separator());
   if (!passwordLogin_.status.empty()) {
     const bool error = passwordLogin_.status.find("失败") != std::string::npos ||
                        passwordLogin_.status.find("错误") != std::string::npos ||
+                       passwordLogin_.status.find("不正确") != std::string::npos ||
                        passwordLogin_.status.find("failed") != std::string::npos ||
-                       passwordLogin_.status.find("invalid") != std::string::npos;
+                       passwordLogin_.status.find("invalid") != std::string::npos ||
+                       passwordLogin_.status.find("wrong") != std::string::npos;
     lines.push_back(text(passwordLogin_.status) |
                     color(error ? Color::Red : Color::Yellow));
   }
-  lines.push_back(
-      text(T("Tab / ↑↓ 切换   Enter 登录 / 验证   Esc 返回",
-             "Tab / ↑↓ switch   Enter sign in / verify   Esc back")) |
-      dim);
+  if (step == PasswordLoginState::Step::AskToken) {
+    lines.push_back(text(T("y 保存令牌   Enter 只保留会话   Esc 只保留会话",
+                          "y save token   Enter session only   Esc session only")) |
+                    dim);
+  } else if (step == PasswordLoginState::Step::Sudo) {
+    lines.push_back(text(T("Enter 确认   Esc 只保留会话",
+                          "Enter confirm   Esc keep the session only")) |
+                    dim);
+  } else if (step == PasswordLoginState::Step::TwoFactor) {
+    lines.push_back(text(T("Enter 验证   Esc 取消登录",
+                          "Enter verify   Esc cancel")) |
+                    dim);
+  } else {
+    lines.push_back(
+        text(T("Tab / ↑↓ 切换   Space 勾选保存令牌   Enter 登录   Esc 返回",
+               "Tab / ↑↓ switch   Space toggles the token option   Enter sign "
+               "in   Esc back")) |
+        dim);
+  }
   return vbox(std::move(lines)) | border;
 }
 
@@ -2344,12 +2703,17 @@ Element App::HelpView() {
     add(T("  Esc              取消登录", "  Esc              cancel sign-in"));
   } else if (mode_ == Mode::PasswordLogin) {
     section("[密码登录]", "[Password sign-in]");
-    add(T("  Tab / ↑↓         切换用户名 / 密码",
-          "  Tab / ↑↓         switch username / password"));
-    add(T("  Enter            登录 / 提交验证码",
-          "  Enter            sign in / submit code"));
+    add(T("  Tab / ↑↓         切换用户名 / 密码 / 保存令牌",
+          "  Tab / ↑↓         switch username / password / save token"));
+    add(T("  Space / Enter    勾选“保存个人令牌”",
+          "  Space / Enter    toggle \"save personal token\""));
+    add(T("  Enter            登录 / 提交验证码 / 确认身份",
+          "  Enter            sign in / submit code / confirm"));
+    add(T("  y                会话过期后自动续期（保存令牌）",
+          "  y                save a token to outlive the session"));
     add(T("  输入             编辑", "  type             edit"));
-    add(T("  Esc              返回登录菜单", "  Esc              back to sign-in"));
+    add(T("  Esc              返回登录菜单 / 只保留会话",
+          "  Esc              back / keep the session only"));
   } else if (mode_ == Mode::ForumLogin) {
     section("[论坛登录]", "[Forum sign-in]");
     add(T("  Tab / ↑↓         切换用户名 / 密码",
@@ -4414,6 +4778,7 @@ bool App::HandleSourceReviewKey(Event event) {
     if (sourceReview_.spark_probe == 0) {
       Logout();
       sourceReview_.pending.token = {};
+      sourceReview_.pending.session = {};
       sourceReview_.spark_probe = 2;
       sourceReview_.logged_out_spark = true;
       changed = true;
@@ -4493,64 +4858,116 @@ bool App::HandleLoginMenuKey(Event event) {
 }
 
 bool App::HandlePasswordLoginKey(Event event) {
+  const auto step = passwordLogin_.step;
   if (event == Event::Escape) {
-    CancelPasswordLogin();
+    if (step == PasswordLoginState::Step::AskToken ||
+        step == PasswordLoginState::Step::Sudo) {
+      // The session is already stored; Esc just declines the token.
+      FinishPasswordLogin();
+    } else {
+      CancelPasswordLogin();
+    }
     return true;
   }
   if (passwordLogin_.busy) return true;
 
-  const bool twofa = passwordLogin_.twofa;
-  if (!twofa && (event == Event::Tab || event == Event::ArrowUp ||
-                 event == Event::ArrowDown)) {
-    passwordLogin_.field = passwordLogin_.field == 0 ? 1 : 0;
+  if (step == PasswordLoginState::Step::AskToken) {
+    if (event == Event::Character('y') || event == Event::Character('Y')) {
+      StartSudoForToken(++passwordLoginGeneration_);
+      return true;
+    }
+    if (event == Event::Return) {
+      FinishPasswordLogin();
+      return true;
+    }
     return true;
   }
-  if (event == Event::Return) {
-    SubmitPasswordLogin();
-    return true;
-  }
-  if (twofa && passwordLogin_.field != 2) passwordLogin_.field = 2;
 
-  const int index = passwordLogin_.field;
-  if (index < 0 || index > 2) return true;
-  std::string* field = nullptr;
-  if (index == 0) {
-    field = &passwordLogin_.username;
-  } else if (index == 1) {
-    field = &passwordLogin_.password;
+  std::string* active = nullptr;
+  std::size_t* cursor = nullptr;
+
+  if (step == PasswordLoginState::Step::Sudo) {
+    passwordLogin_.field = 3;
+    active = passwordLogin_.sudo_use_password ? &passwordLogin_.sudo_password
+                                              : &passwordLogin_.sudo_code;
+    cursor = &passwordLogin_.cursors[3];
+    if (event == Event::Return) {
+      SubmitSudoForToken();
+      return true;
+    }
+  } else if (step == PasswordLoginState::Step::TwoFactor) {
+    passwordLogin_.field = 2;
+    active = &passwordLogin_.code;
+    cursor = &passwordLogin_.cursors[2];
+    if (event == Event::Return) {
+      SubmitPasswordLogin();
+      return true;
+    }
   } else {
-    field = &passwordLogin_.code;
+    // Credentials: username, password and the "save token" row.
+    if (event == Event::Tab) {
+      passwordLogin_.field =
+          passwordLogin_.field == 0 ? 1 : (passwordLogin_.field == 1 ? 4 : 0);
+      return true;
+    }
+    if (event == Event::TabReverse) {
+      passwordLogin_.field =
+          passwordLogin_.field == 0 ? 4 : (passwordLogin_.field == 4 ? 1 : 0);
+      return true;
+    }
+    if (event == Event::ArrowUp || event == Event::ArrowDown) {
+      passwordLogin_.field = passwordLogin_.field == 0 ? 1 : 0;
+      return true;
+    }
+    if (passwordLogin_.field == 4) {
+      if (event == Event::Character(' ') || event == Event::Return) {
+        passwordLogin_.save_token = !passwordLogin_.save_token;
+        return true;
+      }
+      return true;
+    }
+    if (event == Event::Return) {
+      SubmitPasswordLogin();
+      return true;
+    }
+    if (passwordLogin_.field == 0) {
+      active = &passwordLogin_.username;
+      cursor = &passwordLogin_.cursors[0];
+    } else {
+      active = &passwordLogin_.password;
+      cursor = &passwordLogin_.cursors[1];
+    }
   }
-  std::size_t& cursor = passwordLogin_.cursors[static_cast<std::size_t>(index)];
 
+  if (active == nullptr || cursor == nullptr) return true;
   if (event == Event::Home) {
-    cursor = 0;
+    *cursor = 0;
     return true;
   }
   if (event == Event::End) {
-    cursor = field->size();
+    *cursor = active->size();
     return true;
   }
   if (event == Event::ArrowLeft) {
-    cursor = Utf8Prev(*field, cursor);
+    *cursor = Utf8Prev(*active, *cursor);
     return true;
   }
   if (event == Event::ArrowRight) {
-    cursor = Utf8Next(*field, cursor);
+    *cursor = Utf8Next(*active, *cursor);
     return true;
   }
   if (event == Event::Backspace) {
-    if (cursor > 0) {
-      const std::size_t previous = Utf8Prev(*field, cursor);
-      field->erase(previous, cursor - previous);
-      cursor = previous;
+    if (*cursor > 0) {
+      const std::size_t previous = Utf8Prev(*active, *cursor);
+      active->erase(previous, *cursor - previous);
+      *cursor = previous;
     }
     return true;
   }
   if (event == Event::Delete) {
-    if (cursor < field->size()) {
-      const std::size_t next = Utf8Next(*field, cursor);
-      field->erase(cursor, next - cursor);
+    if (*cursor < active->size()) {
+      const std::size_t next = Utf8Next(*active, *cursor);
+      active->erase(*cursor, next - *cursor);
     }
     return true;
   }
@@ -4559,8 +4976,8 @@ bool App::HandlePasswordLoginKey(Event event) {
     if (!character.empty() &&
         static_cast<unsigned char>(character[0]) >= 32 &&
         character[0] != 127) {
-      field->insert(cursor, character);
-      cursor += character.size();
+      active->insert(*cursor, character);
+      *cursor += character.size();
     }
   }
   return true;

@@ -117,7 +117,9 @@ void ExtensionPage::OpenItemId(const std::string& id) {
 }
 
 void ExtensionPage::Load(const std::string& item, const std::string& next) {
-  if (loading_) return;
+  // A newer request supersedes the one on the wire: on a slow link the user
+  // can click another row while the first reply is still pending, and the
+  // generation counter discards the stale reply.
   const int generation = ++generation_;
   loading_ = true;
 
@@ -186,6 +188,8 @@ void ExtensionPage::ShowStatus(const std::string& title,
 
 void ExtensionPage::RenderView() {
   ClearLayout(content_layout_);
+  form_busy_ = false;
+  submit_button_ = nullptr;
   const std::string type =
       view_.is_object() ? view_.value("type", std::string{}) : std::string{};
   if (type == "list") {
@@ -326,6 +330,8 @@ void ExtensionPage::RenderDetail() {
   connect(back, &QPushButton::clicked, this, [this] {
     form_ = nlohmann::json();
     entries_.clear();
+    form_busy_ = false;
+    submit_button_ = nullptr;
     const std::string back_item =
         view_.is_object() ? view_.value("back_item", std::string{})
                           : std::string{};
@@ -534,12 +540,15 @@ void ExtensionPage::RenderForm() {
 
   auto* actions = new QHBoxLayout;
   QPushButton* submit = MakeButton(T(ctx_, "提交", "Submit"));
+  submit_button_ = submit;
   connect(submit, &QPushButton::clicked, this, [this] { SubmitForm(); });
   actions->addWidget(submit);
   QPushButton* cancel = MakeButton(T(ctx_, "取消", "Cancel"));
   connect(cancel, &QPushButton::clicked, this, [this] {
     form_ = nlohmann::json();
     entries_.clear();
+    form_busy_ = false;
+    submit_button_ = nullptr;
     if (!item_.empty()) {
       Load(item_, {});
       return;
@@ -553,6 +562,7 @@ void ExtensionPage::RenderForm() {
 }
 
 void ExtensionPage::SubmitForm() {
+  if (form_busy_) return;
   const auto& fields = ArrayField(form_, "fields");
   nlohmann::json values = nlohmann::json::object();
   for (std::size_t i = 0; i < fields.size() && i < entries_.size(); ++i) {
@@ -569,6 +579,8 @@ void ExtensionPage::SubmitForm() {
   nlohmann::json document = form_;
   document["values"] = std::move(values);
 
+  form_busy_ = true;
+  if (submit_button_ != nullptr) submit_button_->setEnabled(false);
   const std::string pluginId = plugin_id_;
   const int generation = ++generation_;
   ctx_.worker->Submit([this, generation, pluginId, document] {
@@ -580,9 +592,14 @@ void ExtensionPage::SubmitForm() {
     PostToMainThread([this, generation, ok, view, message, error] {
       if (generation != generation_) return;
       if (!ok) {
+        // Keep the form editable and allow a retry after a failed submit.
+        form_busy_ = false;
+        if (submit_button_ != nullptr) submit_button_->setEnabled(true);
         if (ctx_.toast) ctx_.toast(error);
         return;
       }
+      // On success the view (or reload) replaces the form; leave the button
+      // disabled until RenderView discards it.
       if (!message.empty() && ctx_.toast) ctx_.toast(message);
       const std::string type =
           view.is_object() ? view.value("type", std::string{}) : std::string{};

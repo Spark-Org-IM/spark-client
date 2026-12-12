@@ -63,17 +63,24 @@ class App {
     int selected = 0;
   };
 
-  // Username/password sign-in for the main site. Step 1 is username+password;
-  // when the account has a second factor the same state continues in step 2
-  // with the pending session cookie kept in memory only.
+  // Username/password sign-in for the main site. The session cookie is the
+  // default credential; after signing in the user may ask for a personal
+  // token as well, which keeps the client usable after the cookie expires.
+  // The pending cookies stay in memory only.
   struct PasswordLoginState {
-    int field = 0;  // 0 username, 1 password, 2 second-factor code
-    bool twofa = false;
+    enum class Step { Credentials, TwoFactor, AskToken, Sudo };
+
+    Step step = Step::Credentials;
+    int field = 0;  // 0 username, 1 password, 2 code, 3 sudo factor
+    bool save_token = false;  // "同时保存个人令牌" checkbox
     std::string username;
     std::string password;
     std::string code;
-    std::string cookie;  // spark_admin pair, never written to the config
-    std::array<std::size_t, 3> cursors{};
+    std::string cookie;
+    std::string sudo_code;
+    std::string sudo_password;
+    bool sudo_use_password = false;
+    std::array<std::size_t, 4> cursors{};
     std::string status;
     bool busy = false;
   };
@@ -185,7 +192,8 @@ class App {
   };
 
   // Data loading ------------------------------------------------------------
-  void LoadSiteSync();
+  void LoadSiteAsync();
+  void ApplySiteInfo();
   void LoadMe();
   void StartSourceReview(Config pending, std::vector<std::string> changes);
   void ProbeSourceReview();
@@ -201,6 +209,11 @@ class App {
   void OpenPasswordLogin();
   void CancelPasswordLogin();
   void SubmitPasswordLogin();
+  void AdoptSession(const std::string& cookie, const std::string& username,
+                    int generation);
+  void StartSudoForToken(int generation);
+  void SubmitSudoForToken();
+  void FinishPasswordLogin();
   void MintTokenFromSession(const std::string& cookie, int generation);
   void OpenLoginMenu();
   void OpenForumLogin();
@@ -337,6 +350,7 @@ class App {
 
   nlohmann::json me_;
   bool meRaw_ = false;
+  bool siteLoading_ = false;
   bool meLoading_ = false;
   int meScroll_ = 0;
 

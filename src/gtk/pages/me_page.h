@@ -6,6 +6,8 @@
 #include <atomic>
 #include <string>
 
+#include <nlohmann/json.hpp>
+
 #include "gtk/page.h"
 
 namespace spark::gtk {
@@ -34,8 +36,13 @@ class MePage : public Page {
   void ShowError(const std::string& message);
   void ShowLoginDialog();
   void ShowPasswordLogin();
+  void AdoptSession(PasswordLoginUi* state, const std::string& cookie,
+                    const std::string& user);
+  void BeginSudoForToken(PasswordLoginUi* state);
+  void VerifySudoForToken(PasswordLoginUi* state, const nlohmann::json& body);
   void MintSessionToken(const std::string& cookie, int generation,
                         PasswordLoginUi* state);
+  void FinishSessionLogin();
   void PollLogin(const DeviceCode& code, int generation);
   void SaveToken(const DeviceToken& token);
   void SignOut();

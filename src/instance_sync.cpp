@@ -19,8 +19,13 @@ void StartInstanceSync(Config& cfg, Worker& worker,
       InstanceSyncApply applied;
       applied.error = outcome.error;
       // A newer user action may have changed the addresses while the sync was
-      // in flight; in that case both the result and the error are stale.
-      if (still_current && !still_current()) return;
+      // in flight; in that case both the result and the error are stale, but
+      // the caller still needs its completion callback to clear its flags.
+      if (still_current && !still_current()) {
+        applied.stale = true;
+        if (done) done(applied);
+        return;
+      }
       if (!outcome.success) {
         if (done) done(applied);
         return;

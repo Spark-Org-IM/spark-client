@@ -26,8 +26,23 @@ struct StoredToken {
   // unknown (for example a token saved before scopes were stored); frontends
   // then keep every action visible.
   std::vector<std::string> scopes;
+  // ISO-8601 expiry as reported by the server; empty means "no expiry known"
+  // (either an old token or one minted without expiresAt/expiresDays).
+  std::string expiresAt;
+  bool expired = false;
 
   bool Empty() const { return plaintext.empty(); }
+};
+
+// A browser session cookie ("spark_admin=…"). It is the default credential:
+// it keeps sudo mode and the session-only endpoints working, at the cost of
+// expiring after roughly two weeks. When a token is stored as well, requests
+// fall back to the token after the session expires.
+struct StoredSession {
+  std::string cookie;
+  std::string username;
+
+  bool Empty() const { return cookie.empty(); }
 };
 
 // Flarum credentials are independent from the Spark ORG account. Only the
@@ -84,6 +99,7 @@ struct Config {
   bool syncOnStart = true;
   bool showRawDetails = false;
   StoredToken token;
+  StoredSession session;
   ForumAccount forum;
   // Order and flags of the configurable top bar / navigation entries.
   std::vector<TopBarPref> topBar;
@@ -111,6 +127,8 @@ struct Config {
   std::string EffectiveMain() const { return instance.EffectiveMain(); }
   std::string EffectiveStatus() const { return instance.EffectiveStatus(); }
   std::string EffectiveForum() const { return instance.EffectiveForum(); }
+
+  bool HasCredentials() const { return !token.Empty() || !session.Empty(); }
 };
 
 }  // namespace spark

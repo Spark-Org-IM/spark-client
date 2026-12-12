@@ -56,6 +56,12 @@ const spark_plugin_api* spark_plugin_entry(uint32_t host_abi_version);
   `request`，条件写退化为普通写；
 - 2xx 的空响应体（例如 `DELETE` 的 204）按成功处理，插件拿到 `{}`，不会
   因为“不是 JSON”报 `invalid_json`；
+- 请求使用前端当前的凭据：优先浏览器会话 Cookie（0.7.0 起），没有会话或
+  会话过期时才用个人令牌。服务端 0.16+ 的敏感写操作要 sudo 升权，插件自己
+  调 `GET /api/v2/me/sudo.json?need=N` 和 `POST /api/v2/me/sudo/verify`：
+  一次只交一种因子，`{"password":"…"}` 或 `{"code":"…"}`（邮箱验证码再加
+  `"method":"email"`）。升权记录在前端这份凭据上，之后的写请求即可通过；
+  表单里放可选 `password` / `text` 字段收集因子即可，不要自己保存密码；
 - `settings_json`：实例地址（`main` / `status` / `forum`）、界面语言、插件
   私有数据目录；`forum` 是论坛地址，**不含令牌**；
 - `log`；

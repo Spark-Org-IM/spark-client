@@ -157,6 +157,9 @@ Application::Application(AdwApplication* app, Config config,
       config_(std::move(config)),
       api_(config_.EffectiveMain(), config_.insecure, config_.token.plaintext),
       plugins_(&api_, &config_) {
+  // The browser session is the default credential; the token is the fallback
+  // after it expires. Both come from the same config file.
+  api_.SetSession(config_.session.cookie);
   startup_sync_ = startup_sync;
   plugins_.LoadAll();
   worker_ = std::make_unique<Worker>([this] {
@@ -1738,11 +1741,14 @@ void Application::ShowSettings() {
   adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(accounts),
                                   T(ctx, "账号", "Accounts").c_str());
   AddInfoRow(accounts, "Spark ORG",
-             config_.token.Empty()
+             !config_.HasCredentials()
                  ? T(ctx, "未登录", "Not signed in")
-                 : (config_.token.username.empty()
+                 : (config_.token.username.empty() &&
+                            config_.session.username.empty()
                         ? T(ctx, "已登录", "Signed in")
-                        : config_.token.username));
+                        : (config_.token.username.empty()
+                               ? config_.session.username
+                               : config_.token.username)));
   AddInfoRow(accounts, T(ctx, "论坛账号", "Forum account"),
              config_.forum.Empty()
                  ? T(ctx, "未登录", "Not signed in")

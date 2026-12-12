@@ -1014,10 +1014,12 @@ nlohmann::json PluginHost::AuthStatus(const std::string& pluginId) const {
   }
   if (kind == "host" && service == "api") {
     const StoredToken& token = config_->token;
-    nlohmann::json user = {{"id", token.id},
-                           {"username", token.username},
-                           {"label", token.label}};
-    return {{"authenticated", !token.Empty()},
+    nlohmann::json user = {
+        {"id", token.id},
+        {"username", token.username.empty() ? config_->session.username
+                                            : token.username},
+        {"label", token.label}};
+    return {{"authenticated", config_->HasCredentials()},
             {"service", "api"},
             {"user", std::move(user)}};
   }

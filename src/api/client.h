@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -20,6 +21,13 @@ class ApiClient {
 
   void SetToken(std::string token);
   std::string Token() const;
+
+  // Browser session cookie ("spark_admin=…"). When set it is sent as the
+  // credential and takes precedence over the bearer token; a 401 then falls
+  // back to the token once, and ConsumeSessionExpired() reports the switch.
+  void SetSession(std::string cookie);
+  std::string Session() const;
+  bool ConsumeSessionExpired();
 
   // The base URL may change at runtime when a service-source sync selects a
   // different main server. Safe to call while worker threads are requesting.
@@ -52,6 +60,13 @@ class ApiClient {
   // Best-effort session invalidation after the token has been minted.
   Result<nlohmann::json> LogoutSession(const std::string& cookie);
 
+  // Sudo mode (0.16+): a self-write with no live elevation answers 403
+  // sudo_required. GET /me/sudo.json reports `required`, `methods` and the
+  // level this account can reach; POST /me/sudo/verify elevates one factor.
+  Result<nlohmann::json> SudoStatus(int need = 1);
+  Result<nlohmann::json> SudoVerify(const nlohmann::json& body);
+  Result<nlohmann::json> SudoSendCode();
+
   Result<nlohmann::json> RevokeToken(const std::string& id);
 
   // Generic authenticated JSON request used by plugins and the extension
@@ -76,10 +91,14 @@ class ApiClient {
       const std::map<std::string, std::string>& headers = {});
   // Post with an optional session cookie on the way in and the freshly issued
   // Set-Cookie on the way out. Only the `spark_admin` pair is extracted.
+  // `use_stored` picks up the stored session when no cookie is passed; the
+  // anonymous endpoints (device code, password login) must disable it so a
+  // stale session cannot leak into a fresh sign-in.
   Result<nlohmann::json> PostJsonWithCookie(
       const std::string& path, const nlohmann::json& body,
       const std::string& cookie, std::string* cookie_out,
-      const std::map<std::string, std::string>& headers = {});
+      const std::map<std::string, std::string>& headers = {},
+      bool use_stored = true);
   Result<nlohmann::json> HandleResponse(int status, const std::string& body);
   void ApplyBaseUrlLocked();
 
@@ -88,8 +107,11 @@ class ApiClient {
   std::string prefix_;          // optional path prefix, no trailing slash
   bool insecure_ = false;
 
-  // Protects baseUrl_ / schemeHostPort_ / prefix_ / token_.
+  // Protects baseUrl_ / schemeHostPort_ / prefix_ / token_ / session_.
   mutable std::mutex mutex_;
-  std::string token_;};
+  std::string token_;
+  std::string session_;
+  std::atomic<bool> sessionExpired_{false};
+};
 
 }  // namespace spark

@@ -21,6 +21,9 @@ struct InstanceSyncApply {
   bool mainRejected = false;
   bool forumHeld = false;
   bool forumRejected = false;
+  // The frontend asked to drop a superseded result: nothing was written, and
+  // the callback still runs so the caller can clear its "sync running" state.
+  bool stale = false;
   std::string mainUrl;
   std::string statusUrl;
   std::string forumUrl;
@@ -32,7 +35,8 @@ struct InstanceSyncApply {
 //
 // `still_current` is optional. It runs on the UI thread right before the merge
 // and lets a frontend drop a result that a newer user action has superseded;
-// when it returns false nothing is written and `done` is not called.
+// when it returns false nothing is written and `done` is called with
+// `stale = true` so the caller can clear its "sync in progress" state.
 //
 // Call on the UI thread. Callers own the "sync in progress" state and are
 // expected to ignore overlapping calls; the sync never mutates `cfg` on a

@@ -128,6 +128,16 @@ Config Config::Load(const std::string& path) {
     }
     if (const auto username = ReadText(*auth, "username")) {
       cfg.token.username = *username;
+      cfg.session.username = *username;
+    }
+    if (const auto expires = ReadText(*auth, "token_expires_at")) {
+      cfg.token.expiresAt = *expires;
+    }
+    if (const auto session = ReadText(*auth, "session")) {
+      cfg.session.cookie = *session;
+    }
+    if (const auto session_user = ReadText(*auth, "session_username")) {
+      cfg.session.username = *session_user;
     }
     if (const toml::array* scopes = (*auth)["scopes"].as_array()) {
       for (const auto& item : *scopes) {
@@ -247,12 +257,17 @@ toml::table BuildRoot(const Config& cfg) {
   root.insert_or_assign("instance", std::move(instance));
   root.insert_or_assign("ui", std::move(ui));
 
-  if (!cfg.token.Empty()) {
+  if (!cfg.token.Empty() || !cfg.session.Empty()) {
     toml::table auth;
-    auth.insert_or_assign("token", cfg.token.plaintext);
+    if (!cfg.token.plaintext.empty()) {
+      auth.insert_or_assign("token", cfg.token.plaintext);
+    }
     if (!cfg.token.id.empty()) auth.insert_or_assign("token_id", cfg.token.id);
     if (!cfg.token.label.empty()) {
       auth.insert_or_assign("token_label", cfg.token.label);
+    }
+    if (!cfg.token.expiresAt.empty()) {
+      auth.insert_or_assign("token_expires_at", cfg.token.expiresAt);
     }
     if (!cfg.token.username.empty()) {
       auth.insert_or_assign("username", cfg.token.username);
@@ -261,6 +276,12 @@ toml::table BuildRoot(const Config& cfg) {
       toml::array scopes;
       for (const std::string& scope : cfg.token.scopes) scopes.push_back(scope);
       auth.insert_or_assign("scopes", std::move(scopes));
+    }
+    if (!cfg.session.cookie.empty()) {
+      auth.insert_or_assign("session", cfg.session.cookie);
+    }
+    if (!cfg.session.username.empty()) {
+      auth.insert_or_assign("session_username", cfg.session.username);
     }
     root.insert_or_assign("auth", std::move(auth));
   }

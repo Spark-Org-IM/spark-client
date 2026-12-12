@@ -164,6 +164,9 @@ Application::Application(Config config, bool startup_sync)
     : config_(std::move(config)),
       api_(config_.EffectiveMain(), config_.insecure, config_.token.plaintext),
       plugins_(&api_, &config_) {
+  // The browser session is the default credential; the token is the fallback
+  // after it expires. Both come from the same config file.
+  api_.SetSession(config_.session.cookie);
   startup_sync_ = startup_sync;
   plugins_.LoadAll();
   worker_ = std::make_unique<Worker>([this] {
@@ -1690,11 +1693,14 @@ void Application::ShowSettings() {
   auto* accounts = new QFormLayout;
   accounts->addRow(
       Q("Spark ORG"),
-      MakeLabel(config_.token.Empty()
+      MakeLabel(!config_.HasCredentials()
                     ? T(ctx, "未登录", "Not signed in")
-                    : (config_.token.username.empty()
+                    : (config_.token.username.empty() &&
+                               config_.session.username.empty()
                            ? T(ctx, "已登录", "Signed in")
-                           : config_.token.username),
+                           : (config_.token.username.empty()
+                                  ? config_.session.username
+                                  : config_.token.username)),
                 false, true));
   accounts->addRow(
       Q(T(ctx, "论坛账号", "Forum account")),

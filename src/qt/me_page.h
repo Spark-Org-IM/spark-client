@@ -40,6 +40,7 @@ class MePage : public Page {
   void ShowPasswordLogin();
   void PollLogin(const DeviceCode& code, int generation);
   void SaveToken(const DeviceToken& token);
+  void FinishSessionLogin();
   void SignOut();
   void FinishSignOut();
 

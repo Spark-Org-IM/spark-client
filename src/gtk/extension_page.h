@@ -71,12 +71,16 @@ class ExtensionPage : public Page {
   nlohmann::json view_;
   nlohmann::json form_;
   std::vector<GtkWidget*> entries_;  // GtkEntry or GtkTextView, per form field
+  GtkWidget* submit_button_ = nullptr;
   std::string item_;
   std::string next_;
   std::string query_;  // value of the optional list input (search)
   int generation_ = 0;
   bool loading_ = false;
   bool loaded_ = false;
+  // A submit is on the wire. The reply may take a while, so ignore further
+  // clicks instead of creating duplicate replies or private messages.
+  bool form_busy_ = false;
 };
 
 }  // namespace spark::gtk

@@ -28,10 +28,10 @@ ServiceSourceResult ParseServiceSource(const std::string& body);
 // Fetches and parses a sync URL.
 ServiceSourceResult FetchServiceSource(const std::string& url, bool insecure);
 
-// Probes a personal token against `baseUrl` via GET /api/v2/me.json.
+// Probes the stored credential (session cookie first, then token) against
+// `baseUrl` via GET /api/v2/me.json.
 // Returns 1 = accepted, 0 = rejected, -1 = unreachable/server error.
-int ProbeToken(const std::string& baseUrl, bool insecure,
-               const std::string& token);
+int ProbeCredential(const std::string& baseUrl, const Config& cfg);
 
 struct SyncOutcome {
   bool success = false;

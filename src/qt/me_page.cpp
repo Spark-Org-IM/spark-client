@@ -1,5 +1,6 @@
 #include "qt/me_page.h"
 
+#include <QCheckBox>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -46,8 +47,11 @@ struct PasswordLoginState {
   QLineEdit* code = nullptr;
   QLabel* status = nullptr;
   QPushButton* submit = nullptr;
+  QCheckBox* save_token = nullptr;
   std::string cookie;
-  bool twofa = false;
+  std::string login_username;
+  // 0 username+password, 1 second factor, 2 sudo confirmation for the token.
+  int phase = 0;
   bool busy = false;
 };
 
@@ -128,7 +132,7 @@ void MePage::Load() {
   loading_ = true;
   loaded_ = false;
 
-  if (ctx_.config == nullptr || ctx_.config->token.Empty()) {
+  if (ctx_.config == nullptr || !ctx_.config->HasCredentials()) {
     loading_ = false;
     loaded_ = true;
     ShowStatus(
@@ -149,18 +153,31 @@ void MePage::Load() {
       if (generation != generation_) return;
       loading_ = false;
       loaded_ = true;
+      if (ctx_.api->ConsumeSessionExpired()) {
+        if (ctx_.config != nullptr) {
+          ctx_.config->session = {};
+          ctx_.config->Save();
+        }
+        if (ctx_.toast) {
+          ctx_.toast(T(ctx_, "会话已过期，已改用保存的个人令牌",
+                       "The session expired; using the saved personal token"));
+        }
+      }
 
       if (!result.ok) {
         if (result.error.status == 401) {
           ctx_.api->SetToken("");
+          ctx_.api->SetSession("");
           if (ctx_.config != nullptr) {
             ctx_.config->token = {};
+            ctx_.config->session = {};
             ctx_.config->Save();
           }
           if (ctx_.auth_changed) ctx_.auth_changed();
           ShowStatus(T(ctx_, "登录已过期", "Session expired"),
-                     T(ctx_, "令牌已失效，请重新登录。",
-                        "The stored token is no longer valid; sign in again."),
+                     T(ctx_, "登录凭据已失效，请重新登录。",
+                        "The stored credentials are no longer valid; sign in "
+                        "again."),
                      MakeLoginActions());
           return;
         }
@@ -315,11 +332,14 @@ void MePage::ShowPasswordLogin() {
   layout->setSpacing(12);
   layout->addWidget(MakeDimLabel(
       T(ctx_,
-        "密码只用于换取个人令牌，不会保存。启用两步验证的账号还需要验证器"
-        " 6 位代码或一次性恢复码。",
-        "The password is only used to mint a personal token and is not "
-        "saved. Two-factor accounts also need the 6-digit authenticator code "
-        "or a recovery code."),
+        "密码只用于本次登录。登录后默认保存浏览器会话（约两周）；可以额外"
+        "保存个人令牌，让客户端在会话过期后继续工作。启用两步验证的账号还需"
+        "要验证器 6 位代码或一次性恢复码。",
+        "The password is used only for this sign-in. A browser session (about "
+        "two weeks) is stored by default; optionally also save a personal "
+        "token so the client keeps working after it expires. Two-factor "
+        "accounts also need the 6-digit authenticator code or a recovery "
+        "code."),
       true));
 
   auto* form = new QFormLayout;
@@ -337,9 +357,18 @@ void MePage::ShowPasswordLogin() {
   code->setVisible(false);
   layout->addLayout(form);
 
+  auto* save_token = new QCheckBox(
+      Q(T(ctx_, "同时保存个人令牌（会话过期后自动续期）",
+          "Also save a personal token (keeps working after the session "
+          "expires)")));
+  save_token->setChecked(false);
+  layout->addWidget(save_token);
+  state->save_token = save_token;
+
   auto* status = MakeDimLabel(Q(""), true);
   status->setWordWrap(true);
   layout->addWidget(status);
+  state->status = status;
   layout->addStretch(1);
 
   auto* buttons = new QHBoxLayout;
@@ -347,12 +376,13 @@ void MePage::ShowPasswordLogin() {
   auto* submit = new QPushButton(Q(T(ctx_, "登录", "Sign in")));
   submit->setDefault(true);
   buttons->addWidget(submit);
+  state->submit = submit;
   auto* cancel = new QPushButton(Q(T(ctx_, "取消", "Cancel")));
   buttons->addWidget(cancel);
   layout->addLayout(buttons);
 
-  // Exchange the authenticated session cookie for a long-lived personal
-  // token. The cookie itself is never stored.
+  // Exchange the live session for a long-lived personal token. The session is
+  // kept as the default credential; the token only fills in after it expires.
   auto mint = [this, generation, state]() {
     if (ctx_.worker == nullptr || ctx_.api == nullptr) {
       state->status->setText(Q(T(ctx_, "后台工作线程不可用。",
@@ -361,22 +391,21 @@ void MePage::ShowPasswordLogin() {
     }
     state->submit->setEnabled(false);
     state->status->setText(
-        Q(T(ctx_, "正在换取个人令牌…", "Minting a personal token…")));
+        Q(T(ctx_, "正在保存个人令牌…", "Saving a personal token…")));
     const std::string cookie = state->cookie;
     const std::string label =
         T(ctx_, "Spark 桌面客户端", "Spark desktop client");
     ctx_.worker->Submit([this, generation, cookie, label, state] {
       auto token = ctx_.api->CreateTokenFromSession(cookie, label);
-      ctx_.api->LogoutSession(cookie);  // best effort: the token is the credential
       PostToMainThread([this, generation, token, state] {
         if (generation != login_generation_) return;
+        state->submit->setEnabled(true);
         if (!token.ok || token.value.plaintext.empty()) {
-          state->submit->setEnabled(true);
           state->status->setText(Q(T(
               ctx_,
-              "登录成功，但服务器没有签发个人令牌；请改用浏览器登录",
-              "Signed in, but the server issued no personal token; use "
-              "browser sign-in instead")));
+              "登录成功，但令牌没有保存；会话仍然有效。关闭窗口即可。",
+              "Signed in, but the token was not saved; the session is still "
+              "valid. Close the dialog to continue.")));
           return;
         }
         SaveToken(token.value);
@@ -384,322 +413,355 @@ void MePage::ShowPasswordLogin() {
     });
   };
 
-  connect(cancel, &QPushButton::clicked, dialog, &QDialog::reject);
-  connect(submit, &QPushButton::clicked, this, [this, generation, state, mint] {
-    if (state->busy) return;
-    if (!state->twofa) {
-      const std::string user = Trim(S(state->username->text()));
-      const std::string pass = S(state->password->text());
-      if (user.empty()) {
-        state->status->setText(
-            Q(T(ctx_, "请输入用户名或邮箱", "Enter a username or email")));
-        state->username->setFocus();
-        return;
-      }
-      if (pass.empty()) {
-        state->status->setText(Q(T(ctx_, "请输入密码", "Enter your password")));
-        state->password->setFocus();
-        return;
-      }
-      if (ctx_.worker == nullptr || ctx_.api == nullptr) return;
-      state->busy = true;
-      state->submit->setEnabled(false);
-      state->status->setText(Q(T(ctx_, "正在登录…", "Signing in…")));
-      ctx_.worker->Submit([this, generation, user, pass, state, mint] {
-        std::string cookie;
-        auto reply = ctx_.api->LoginWithPassword(user, pass, &cookie);
-        PostToMainThread([this, generation, reply, cookie, state, mint] {
-          if (generation != login_generation_) return;
-          state->busy = false;
-          state->submit->setEnabled(true);
-          if (!reply.ok) {
-            const std::string code = reply.error.code;
-            if (code == "invalid_credentials") {
-              state->status->setText(Q(T(ctx_, "用户名或密码错误",
-                                          "Incorrect username or password")));
-            } else if (code == "login_locked") {
-              state->status->setText(
-                  Q(T(ctx_, "尝试次数过多，账号已临时锁定，请稍后再试",
-                      "Too many attempts; the account is temporarily locked")));
-            } else {
-              state->status->setText(
-                  Q(T(ctx_, "登录失败: ", "Sign-in failed: ") +
-                    reply.error.ToString()));
-            }
-            return;
-          }
-          if (reply.value.value("twofaRequired", false)) {
-            if (cookie.empty()) {
-              state->status->setText(
-                  Q(T(ctx_, "服务器没有返回会话，无法完成两步验证",
-                      "The server returned no session for the second step")));
-              return;
-            }
-            state->cookie = cookie;
-            state->twofa = true;
-            state->username->setEnabled(false);
-            state->password->setEnabled(false);
-            state->password->clear();
-            state->code_label->setVisible(true);
-            state->code->setVisible(true);
-            state->code->setFocus();
-            state->status->setText(
-                Q(T(ctx_, "请输入验证器 6 位代码或一次性恢复码",
-                    "Enter the 6-digit authenticator code or a recovery code")));
-            return;
-          }
-          state->cookie = cookie;
-          mint();
-        });
-      });
-      return;
-    }
-
-    const std::string entered = Trim(S(state->code->text()));
-    if (entered.empty()) {
-      state->status->setText(Q(T(ctx_, "请输入验证码", "Enter the code")));
-      state->code->setFocus();
-      return;
-    }
-    if (state->cookie.empty()) {
-      state->twofa = false;
-      state->status->setText(
-          Q(T(ctx_, "两步验证会话已失效，请重新输入密码",
-              "The second-step session expired; enter the password again")));
-      state->username->setEnabled(true);
-      state->password->setEnabled(true);
-      state->code_label->setVisible(false);
-      state->code->setVisible(false);
-      return;
-    }
+  // Send one sudo factor. On success the token is minted with the live
+  // session; a failure keeps the session and lets the user retry.
+  auto verify_sudo = [this, generation, state, mint](const nlohmann::json& body) {
     if (ctx_.worker == nullptr || ctx_.api == nullptr) return;
     state->busy = true;
     state->submit->setEnabled(false);
-    state->status->setText(Q(T(ctx_, "正在验证…", "Verifying…")));
-    const std::string pending = state->cookie;
-    ctx_.worker->Submit([this, generation, pending, entered, state, mint] {
-      std::string rotated = pending;
-      auto reply = ctx_.api->LoginWithTwoFactor(pending, entered, &rotated);
-      PostToMainThread([this, generation, reply, rotated, state, mint] {
+    state->status->setText(Q(T(ctx_, "正在确认身份…", "Verifying identity…")));
+    ctx_.worker->Submit([this, generation, body, state, mint] {
+      auto reply = ctx_.api->SudoVerify(body);
+      PostToMainThread([this, generation, reply, state, mint] {
         if (generation != login_generation_) return;
         state->busy = false;
         state->submit->setEnabled(true);
         if (!reply.ok) {
           const std::string code = reply.error.code;
-          if (code == "invalid_code") {
-            state->status->setText(Q(T(ctx_, "验证码无效或已使用",
-                                        "The code is invalid or already used")));
-          } else if (code == "too_many_attempts") {
-            state->status->setText(
-                Q(T(ctx_, "验证码错误次数过多，请重新输入密码",
-                    "Too many wrong codes; enter the password again")));
-          } else if (code == "twofa_expired") {
-            state->status->setText(
-                Q(T(ctx_, "两步验证会话已过期，请重新输入密码",
-                    "The second-step session expired; enter the password again")));
-          } else if (code == "twofa_locked") {
-            state->status->setText(
-                Q(T(ctx_, "两步验证已被锁定，请用恢复码或联系管理员",
-                    "Two-factor is locked; use a recovery code or contact an "
-                    "admin")));
-          } else {
-            state->status->setText(
-                Q(T(ctx_, "验证失败: ", "Verification failed: ") +
-                  reply.error.ToString()));
-          }
-          if (code == "too_many_attempts" || code == "twofa_expired") {
-            state->twofa = false;
-            state->cookie.clear();
-            state->code->clear();
-            state->username->setEnabled(true);
-            state->password->setEnabled(true);
-            state->code_label->setVisible(false);
-            state->code->setVisible(false);
-            state->password->setFocus();
-          }
+          state->status->setText(Q(
+              code == "sudo_locked"
+                  ? T(ctx_, "验证失败次数过多，请稍后再试；会话仍然有效。",
+                      "Too many failed verifications; try again later. The "
+                      "session is still valid.")
+                  : T(ctx_, "身份确认失败，令牌未保存；会话仍然有效，可再试一次。",
+                      "Identity check failed; no token was saved. The session "
+                      "is still valid; try again.")));
           return;
         }
-        state->cookie = rotated;
         mint();
       });
     });
-  });
+  };
 
-  login_dialog_ = dialog;
-  connect(dialog, &QDialog::finished, this, [this](int) {
-    ++login_generation_;
-    login_dialog_ = nullptr;
-  });
-
-  state->username = username;
-  state->password = password;
-  state->code_label = code_label;
-  state->code = code;
-  state->status = status;
-  state->submit = submit;
-
-  dialog->setAttribute(Qt::WA_DeleteOnClose);
-  dialog->open();
-}
-
-void MePage::ShowLoginDialog() {
-  // One dialog at a time: a second click would otherwise leave the first
-  // dialog's poll loop orphaned and clobber login_dialog_.
-  if (login_dialog_ != nullptr) {
-    login_dialog_->raise();
-    login_dialog_->activateWindow();
-    return;
-  }
-  const int generation = ++login_generation_;
-
-  auto* dialog = new QDialog(root_ != nullptr ? root_->window() : nullptr);
-  dialog->setWindowTitle(Q(T(ctx_, "登录", "Sign in")));
-  dialog->setMinimumWidth(460);
-
-  auto* layout = new QVBoxLayout(dialog);
-  layout->setContentsMargins(24, 20, 24, 20);
-  layout->setSpacing(12);
-
-  auto* title = MakeHeading(Q(T(ctx_, "在浏览器中确认登录", "Confirm in your browser")));
-  title->setWordWrap(true);
-  layout->addWidget(title);
-
-  auto* code = MakeLabel(Q(""), true, true);
-  QFont code_font = code->font();
-  code_font.setPointSizeF(code_font.pointSizeF() + 8.0);
-  code_font.setBold(true);
-  code->setFont(code_font);
-  layout->addWidget(code);
-
-  auto* link = new QLabel;
-  link->setTextFormat(Qt::RichText);
-  link->setOpenExternalLinks(true);
-  link->setWordWrap(true);
-  layout->addWidget(link);
-
-  auto* status = MakeDimLabel(Q(T(ctx_, "正在申请设备码…", "Requesting a device code…")), true);
-  layout->addWidget(status);
-
-  auto* open = new QPushButton(Q(T(ctx_, "在浏览器打开", "Open in browser")));
-  open->setEnabled(false);
-  layout->addWidget(open);
-
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-  buttons->button(QDialogButtonBox::Close)->setText(Q(T(ctx_, "关闭", "Close")));
-  layout->addWidget(buttons);
-  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-  // Closing the dialog cancels the poll loop.
-  login_dialog_ = dialog;
-  connect(dialog, &QDialog::finished, this, [this](int) {
-    ++login_generation_;
-    login_dialog_ = nullptr;
-  });
-
-  auto code_ptr = std::make_shared<DeviceCode>();
-  connect(open, &QPushButton::clicked, this, [code_ptr] {
-    const std::string target = code_ptr->verificationUriComplete.empty()
-                                   ? code_ptr->verificationUri
-                                   : code_ptr->verificationUriComplete;
-    if (!target.empty()) QDesktopServices::openUrl(QUrl(Q(target)));
-  });
-  if (ctx_.worker == nullptr || ctx_.api == nullptr) {
-    status->setText(Q(T(ctx_, "后台工作线程不可用。",
-                         "The background worker is not available.")));
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->open();
-    return;
-  }
-
-  ctx_.worker->Submit([this, generation, code_ptr, code, link, status, open] {
-    auto result = ctx_.api->StartDeviceCode();
-    PostToMainThread([this, generation, result, code_ptr, code, link, status,
-                      open] {
-      if (generation != login_generation_) return;
-      if (!result.ok) {
-        status->setText(Q(T(ctx_, "申请失败: ", "Request failed: ") +
-                          result.error.ToString()));
-        return;
-      }
-      *code_ptr = result.value;
-      const std::string user_code = code_ptr->userCode;
-      code->setText(Q(user_code));
-      std::string url = code_ptr->verificationUriComplete.empty()
-                            ? code_ptr->verificationUri
-                            : code_ptr->verificationUriComplete;
-      if (url.empty()) url = code_ptr->verificationUri;
-      link->setText(Q("<a href=\"" + url + "\">" + url + "</a>"));
-      status->setText(Q(T(ctx_, "等待浏览器确认…", "Waiting for approval…")));
-      open->setEnabled(!url.empty());
-      PollLogin(*code_ptr, generation);
-    });
-  });
-
-  dialog->setAttribute(Qt::WA_DeleteOnClose);
-  dialog->open();
-}
-
-void MePage::PollLogin(const DeviceCode& code, int generation) {
-  if (ctx_.worker == nullptr || ctx_.api == nullptr) return;
-  ctx_.worker->Submit([this, code, generation] {
-    using namespace std::chrono;
-    const auto deadline = steady_clock::now() + seconds(code.expiresIn);
-    int interval = std::max(1, code.interval);
-
-    while (!ctx_.worker->Stopping() && generation == login_generation_ &&
-           steady_clock::now() < deadline) {
-      for (int i = 0; i < interval * 4; ++i) {
-        if (ctx_.worker->Stopping() || generation != login_generation_) return;
-        std::this_thread::sleep_for(milliseconds(250));
-      }
-      auto result = ctx_.api->PollDeviceToken(code.deviceCode);
-      if (generation != login_generation_) return;
-      if (result.ok) {
-        const DeviceToken token = result.value;
-        PostToMainThread([this, generation, token] {
-          if (generation != login_generation_) return;
-          SaveToken(token);
-        });
-        return;
-      }
-      if (result.error.code == "authorization_pending") continue;
-      if (result.error.code == "slow_down") {
-        interval += 5;
-        continue;
-      }
-      const std::string message = result.error.ToString();
-      PostToMainThread([this, generation, message] {
-        if (generation != login_generation_) return;
-        ++login_generation_;
-        if (login_dialog_ != nullptr) {
-          QDialog* dialog = login_dialog_;
-          login_dialog_ = nullptr;
-          dialog->accept();
-        }
-        ShowStatus(T(ctx_, "登录失败", "Sign-in failed"), message, nullptr);
-      });
+  auto adopt = [this, generation, state, mint, verify_sudo](
+                   const std::string& cookie, const std::string& user) {
+    if (generation != login_generation_) return;
+    if (cookie.empty()) {
+      state->status->setText(
+          Q(T(ctx_, "服务器没有返回会话，无法登录",
+              "The server returned no session; cannot sign in")));
       return;
     }
-
-    PostToMainThread([this, generation] {
-      if (generation != login_generation_) return;
-      ++login_generation_;
-      if (login_dialog_ != nullptr) {
-        QDialog* dialog = login_dialog_;
-        login_dialog_ = nullptr;
-        dialog->accept();
+    if (ctx_.api != nullptr) ctx_.api->SetSession(cookie);
+    if (ctx_.config != nullptr) {
+      ctx_.config->session.cookie = cookie;
+      ctx_.config->session.username = user;
+      ctx_.config->token.username = user;
+      ctx_.config->Save();
+    }
+    state->cookie = cookie;
+    if (ctx_.auth_changed) ctx_.auth_changed();
+    if (!state->save_token->isChecked()) {
+      FinishSessionLogin();
+      return;
+    }
+    state->status->setText(
+        Q(T(ctx_, "正在检查身份验证方式…", "Checking how to verify…")));
+    if (ctx_.worker == nullptr || ctx_.api == nullptr) return;
+    ctx_.worker->Submit([this, generation, state, mint, verify_sudo] {
+      auto status = ctx_.api->SudoStatus(1);
+      // A passkey/GPG account can still elevate with its verified mailbox;
+      // ask for that code up front instead of offering an unusable prompt.
+      bool emailed = false;
+      std::string email_error;
+      if (status.ok && status.value.value("required", true) &&
+          status.value.contains("methods") &&
+          status.value.at("methods").is_array()) {
+        bool has_totp = false;
+        bool has_email = false;
+        for (const auto& method : status.value.at("methods")) {
+          if (!method.is_string()) continue;
+          const std::string name = method.get<std::string>();
+          if (name == "totp" || name == "recovery_code") has_totp = true;
+          if (name == "email") has_email = true;
+        }
+        if (!has_totp && has_email) {
+          auto sent = ctx_.api->SudoSendCode();
+          emailed = sent.ok;
+          if (!sent.ok) email_error = sent.error.ToString();
+        }
       }
-      ShowStatus(T(ctx_, "设备码已过期", "The device code expired"),
-                 T(ctx_, "请重新点击“登录”。", "Choose Sign in again."),
-                 nullptr);
+      PostToMainThread([this, generation, state, status, mint, verify_sudo,
+                        emailed, email_error] {
+        if (generation != login_generation_) return;
+        if (!status.ok) {
+          FinishSessionLogin();
+          return;
+        }
+        if (!status.value.value("required", true)) {
+          mint();
+          return;
+        }
+        bool has_password = false;
+        bool has_code = false;
+        bool has_totp = false;
+        if (status.value.contains("methods") &&
+            status.value.at("methods").is_array()) {
+          for (const auto& method : status.value.at("methods")) {
+            if (!method.is_string()) continue;
+            const std::string name = method.get<std::string>();
+            if (name == "password") has_password = true;
+            if (name == "totp" || name == "email" ||
+                name == "recovery_code") {
+              has_code = true;
+            }
+            if (name == "totp" || name == "recovery_code") has_totp = true;
+          }
+        }
+        if (has_password) {
+          const std::string pass = S(state->password->text());
+          if (!pass.empty()) {
+            verify_sudo(nlohmann::json{{"password", pass}});
+            return;
+          }
+        }
+        if (has_code) {
+          state->phase = 2;
+          state->username->setEnabled(false);
+          state->password->setEnabled(false);
+          state->save_token->setEnabled(false);
+          state->code_label->setText(
+              Q(T(ctx_, "身份确认", "Confirm identity")));
+          state->code->clear();
+          state->code_label->setVisible(true);
+          state->code->setVisible(true);
+          state->code->setFocus();
+          if (has_totp) {
+            state->code->setPlaceholderText(
+                Q(T(ctx_, "验证器当前的 6 位代码或一个恢复码",
+                    "The authenticator's current 6-digit code or a recovery "
+                    "code")));
+            state->status->setText(
+                Q(T(ctx_, "为了保存令牌，请再输入一个验证器代码或恢复码。",
+                    "To save a token, enter another authenticator code or a "
+                    "recovery code.")));
+          } else {
+            state->code->setPlaceholderText(
+                Q(T(ctx_, "邮件里的 6 位验证码", "The 6-digit emailed code")));
+            state->status->setText(
+                Q(emailed
+                      ? T(ctx_, "验证码已发送到账号邮箱；输入后即可保存令牌。",
+                          "A code was emailed to the account address; enter "
+                          "it to save a token.")
+                      : T(ctx_, "无法发送邮箱验证码，令牌未保存；关闭窗口即可。",
+                          "Could not send the email code; no token was saved. "
+                          "Close the dialog to continue.") +
+                            (email_error.empty() ? std::string{}
+                                                 : " " + email_error)));
+          }
+          return;
+        }
+        state->status->setText(Q(T(
+            ctx_,
+            "该账号的提权方式（通行密钥 / GPG / 第三方登录）在桌面端暂不支持，"
+            "已只保存会话。关闭窗口即可。",
+            "This account elevates with a passkey, GPG or a linked provider, "
+            "which the desktop client does not support yet; only the session "
+            "was saved. Close the dialog to continue.")));
+      });
     });
+  };
+
+  connect(cancel, &QPushButton::clicked, dialog, &QDialog::reject);
+  connect(submit, &QPushButton::clicked, this,
+          [this, generation, state, adopt, verify_sudo] {
+            if (state->busy) return;
+            if (state->phase == 2) {
+              const std::string entered = Trim(S(state->code->text()));
+              if (entered.empty()) {
+                state->status->setText(
+                    Q(T(ctx_, "请输入验证码", "Enter the code")));
+                state->code->setFocus();
+                return;
+              }
+              verify_sudo(nlohmann::json{{"code", entered}});
+              return;
+            }
+            if (state->phase == 0) {
+              const std::string user = Trim(S(state->username->text()));
+              const std::string pass = S(state->password->text());
+              if (user.empty()) {
+                state->status->setText(
+                    Q(T(ctx_, "请输入用户名或邮箱", "Enter a username or email")));
+                state->username->setFocus();
+                return;
+              }
+              if (pass.empty()) {
+                state->status->setText(
+                    Q(T(ctx_, "请输入密码", "Enter your password")));
+                state->password->setFocus();
+                return;
+              }
+              if (ctx_.worker == nullptr || ctx_.api == nullptr) return;
+              state->busy = true;
+              state->submit->setEnabled(false);
+              state->status->setText(
+                  Q(T(ctx_, "正在登录…", "Signing in…")));
+              ctx_.worker->Submit([this, generation, user, pass, state, adopt] {
+                std::string cookie;
+                auto reply = ctx_.api->LoginWithPassword(user, pass, &cookie);
+                PostToMainThread([this, generation, reply, cookie, user, state,
+                                  adopt] {
+                  if (generation != login_generation_) return;
+                  state->busy = false;
+                  state->submit->setEnabled(true);
+                  if (!reply.ok) {
+                    const std::string code = reply.error.code;
+                    if (code == "invalid_credentials") {
+                      state->status->setText(
+                          Q(T(ctx_, "用户名或密码错误",
+                              "Incorrect username or password")));
+                    } else if (code == "login_locked") {
+                      state->status->setText(Q(T(
+                          ctx_,
+                          "尝试次数过多，账号已临时锁定，请稍后再试",
+                          "Too many attempts; the account is temporarily "
+                          "locked")));
+                    } else {
+                      state->status->setText(
+                          Q(T(ctx_, "登录失败: ", "Sign-in failed: ") +
+                            reply.error.ToString()));
+                    }
+                    return;
+                  }
+                  if (reply.value.value("twofaRequired", false)) {
+                    if (cookie.empty()) {
+                      state->status->setText(Q(T(
+                          ctx_,
+                          "服务器没有返回会话，无法完成两步验证",
+                          "The server returned no session for the second "
+                          "step")));
+                      return;
+                    }
+                    state->cookie = cookie;
+                    state->login_username = user;
+                    state->phase = 1;
+                    state->username->setEnabled(false);
+                    state->password->setEnabled(false);
+                    state->password->clear();
+                    state->code_label->setVisible(true);
+                    state->code->setVisible(true);
+                    state->code->setFocus();
+                    state->status->setText(Q(T(
+                        ctx_,
+                        "请输入验证器 6 位代码或一次性恢复码",
+                        "Enter the 6-digit authenticator code or a recovery "
+                        "code")));
+                    return;
+                  }
+                  state->login_username = user;
+                  adopt(cookie, user);
+                });
+              });
+              return;
+            }
+
+            // phase 1: the login second factor.
+            const std::string entered = Trim(S(state->code->text()));
+            if (entered.empty()) {
+              state->status->setText(
+                  Q(T(ctx_, "请输入验证码", "Enter the code")));
+              state->code->setFocus();
+              return;
+            }
+            if (state->cookie.empty()) {
+              state->phase = 0;
+              state->status->setText(Q(T(
+                  ctx_, "两步验证会话已失效，请重新输入密码",
+                  "The second-step session expired; enter the password again")));
+              state->username->setEnabled(true);
+              state->password->setEnabled(true);
+              state->code_label->setVisible(false);
+              state->code->setVisible(false);
+              return;
+            }
+            if (ctx_.worker == nullptr || ctx_.api == nullptr) return;
+            state->busy = true;
+            state->submit->setEnabled(false);
+            state->status->setText(Q(T(ctx_, "正在验证…", "Verifying…")));
+            const std::string pending = state->cookie;
+            const std::string user = state->login_username;
+            ctx_.worker->Submit([this, generation, pending, entered, user,
+                                 state, adopt] {
+              std::string rotated = pending;
+              auto reply =
+                  ctx_.api->LoginWithTwoFactor(pending, entered, &rotated);
+              PostToMainThread([this, generation, reply, rotated, user, state,
+                                adopt] {
+                if (generation != login_generation_) return;
+                state->busy = false;
+                state->submit->setEnabled(true);
+                if (!reply.ok) {
+                  const std::string code = reply.error.code;
+                  if (code == "invalid_code") {
+                    state->status->setText(Q(T(ctx_, "验证码无效或已使用",
+                                                "The code is invalid or "
+                                                "already used")));
+                  } else if (code == "too_many_attempts") {
+                    state->status->setText(Q(T(
+                        ctx_, "验证码错误次数过多，请重新输入密码",
+                        "Too many wrong codes; enter the password again")));
+                  } else if (code == "twofa_expired") {
+                    state->status->setText(Q(T(
+                        ctx_, "两步验证会话已过期，请重新输入密码",
+                        "The second-step session expired; enter the password "
+                        "again")));
+                  } else if (code == "twofa_locked") {
+                    state->status->setText(Q(T(
+                        ctx_, "两步验证已被锁定，请用恢复码或联系管理员",
+                        "Two-factor is locked; use a recovery code or contact "
+                        "an admin")));
+                  } else {
+                    state->status->setText(
+                        Q(T(ctx_, "验证失败: ", "Verification failed: ") +
+                          reply.error.ToString()));
+                  }
+                  if (code == "too_many_attempts" ||
+                      code == "twofa_expired") {
+                    state->phase = 0;
+                    state->cookie.clear();
+                    state->code->clear();
+                    state->username->setEnabled(true);
+                    state->password->setEnabled(true);
+                    state->code_label->setVisible(false);
+                    state->code->setVisible(false);
+                    state->password->setFocus();
+                  }
+                  return;
+                }
+                state->cookie = rotated;
+                adopt(rotated, user);
+              });
+            });
+          });
+
+  login_dialog_ = dialog;
+  connect(dialog, &QDialog::finished, this, [this](int) {
+    ++login_generation_;
+    login_dialog_ = nullptr;
   });
+
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->open();
 }
 
 void MePage::SaveToken(const DeviceToken& token) {
   if (ctx_.api != nullptr) ctx_.api->SetToken(token.plaintext);
   if (ctx_.config != nullptr) {
     ctx_.config->token.plaintext = token.plaintext;
-    ctx_.config->token.username.clear();
+    if (ctx_.config->token.username.empty()) {
+      ctx_.config->token.username = ctx_.config->session.username;
+    }
     if (token.token.is_object()) {
       const nlohmann::json& object = token.token;
       if (object.contains("username") && object.at("username").is_string()) {
@@ -718,6 +780,12 @@ void MePage::SaveToken(const DeviceToken& token) {
       if (object.contains("label") && object.at("label").is_string()) {
         ctx_.config->token.label = object.at("label").get<std::string>();
       }
+      if (object.contains("expires_at") &&
+          object.at("expires_at").is_string()) {
+        ctx_.config->token.expiresAt =
+            object.at("expires_at").get<std::string>();
+      }
+      ctx_.config->token.expired = object.value("expired", false);
       ctx_.config->token.scopes.clear();
       if (object.contains("scopes") && object.at("scopes").is_array()) {
         for (const auto& scope : object.at("scopes")) {
@@ -741,22 +809,38 @@ void MePage::SaveToken(const DeviceToken& token) {
   if (ctx_.toast) ctx_.toast(T(ctx_, "登录成功", "Signed in"));
 }
 
+void MePage::FinishSessionLogin() {
+  ++login_generation_;
+  if (login_dialog_ != nullptr) {
+    QDialog* dialog = login_dialog_;
+    login_dialog_ = nullptr;
+    dialog->accept();
+  }
+  loaded_ = false;
+  if (ctx_.auth_changed) ctx_.auth_changed();
+  Load();
+  if (ctx_.toast) ctx_.toast(T(ctx_, "登录成功（会话）", "Signed in (session)"));
+}
+
 void MePage::SignOut() {
   if (signing_out_) return;
   const std::string token = ctx_.api != nullptr ? ctx_.api->Token() : "";
   const std::string id =
       ctx_.config != nullptr ? ctx_.config->token.id : "";
-  // Revoke with the old bearer token before dropping it locally, like the TUI.
-  // A failed revoke still signs the user out.
-  if (ctx_.api != nullptr && ctx_.worker != nullptr && !id.empty() &&
-      !token.empty()) {
+  const std::string cookie =
+      ctx_.api != nullptr ? ctx_.api->Session() : "";
+  // Revoke with the old credentials before dropping them locally, like the
+  // TUI. A failed revoke still signs the user out.
+  if (ctx_.api != nullptr && ctx_.worker != nullptr &&
+      ((!id.empty() && !token.empty()) || !cookie.empty())) {
     signing_out_ = true;
     ShowStatus(T(ctx_, "正在退出…", "Signing out…"), "");
     const std::string base = ctx_.api->BaseUrl();
     const bool insecure = ctx_.api->Insecure();
-    ctx_.worker->Submit([this, base, insecure, id, token] {
+    ctx_.worker->Submit([this, base, insecure, id, token, cookie] {
       ApiClient client(base, insecure, token);
-      client.RevokeToken(id);
+      if (!id.empty() && !token.empty()) client.RevokeToken(id);
+      if (!cookie.empty()) client.LogoutSession(cookie);
       PostToMainThread([this] { FinishSignOut(); });
     });
     return;
@@ -767,9 +851,13 @@ void MePage::SignOut() {
 void MePage::FinishSignOut() {
   signing_out_ = false;
   ++generation_;
-  if (ctx_.api != nullptr) ctx_.api->SetToken("");
+  if (ctx_.api != nullptr) {
+    ctx_.api->SetToken("");
+    ctx_.api->SetSession("");
+  }
   if (ctx_.config != nullptr) {
     ctx_.config->token = {};
+    ctx_.config->session = {};
     ctx_.config->Save();
   }
   loaded_ = false;

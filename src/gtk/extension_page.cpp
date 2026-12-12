@@ -96,7 +96,9 @@ void ExtensionPage::OnShown() {
 void ExtensionPage::Refresh() { Load(item_, {}); }
 
 void ExtensionPage::Load(const std::string& item, const std::string& next) {
-  if (loading_) return;
+  // A newer request supersedes the one on the wire: on a slow link the user
+  // can click another row while the first reply is still pending, and the
+  // generation counter discards the stale reply.
   const int generation = ++generation_;
   loading_ = true;
 
@@ -150,6 +152,8 @@ void ExtensionPage::Load(const std::string& item, const std::string& next) {
 
 void ExtensionPage::RenderView() {
   ClearBox(content_);
+  form_busy_ = false;
+  submit_button_ = nullptr;
   const std::string type =
       view_.is_object() ? view_.value("type", std::string{}) : std::string{};
   if (type == "list") {
@@ -456,6 +460,7 @@ void ExtensionPage::RenderForm() {
   GtkWidget* submit =
       MakePillButton(T(ctx_, "提交", "Submit"), "object-select-symbolic",
                      G_CALLBACK(&ExtensionPage::OnSubmit), this);
+  submit_button_ = submit;
   gtk_box_append(GTK_BOX(actions), submit);
   GtkWidget* cancel =
       MakePillButton(T(ctx_, "取消", "Cancel"), "process-stop-symbolic",
@@ -467,6 +472,7 @@ void ExtensionPage::RenderForm() {
 }
 
 void ExtensionPage::SubmitForm() {
+  if (form_busy_) return;
   const auto& fields = ArrayField(form_, "fields");
   nlohmann::json values = nlohmann::json::object();
   for (std::size_t i = 0; i < fields.size() && i < entries_.size(); ++i) {
@@ -509,6 +515,10 @@ void ExtensionPage::SubmitForm() {
   nlohmann::json document = form_;
   document["values"] = std::move(values);
 
+  form_busy_ = true;
+  if (submit_button_ != nullptr) {
+    gtk_widget_set_sensitive(submit_button_, FALSE);
+  }
   const std::string pluginId = plugin_id_;
   const int generation = ++generation_;
   ctx_.worker->Submit([this, generation, pluginId, document] {
@@ -520,9 +530,15 @@ void ExtensionPage::SubmitForm() {
     PostToMainThread([this, generation, ok, view, message, error] {
       if (generation != generation_) return;
       if (!ok) {
+        // Keep the form editable and allow a retry after a failed submit.
+        form_busy_ = false;
+        if (submit_button_ != nullptr) {
+          gtk_widget_set_sensitive(submit_button_, TRUE);
+        }
         if (ctx_.toast) ctx_.toast(error);
         return;
       }
+      // On success the view replaces the form; RenderView clears the state.
       if (!message.empty() && ctx_.toast) ctx_.toast(message);
       const std::string type =
           view.is_object() ? view.value("type", std::string{}) : std::string{};
@@ -596,12 +612,14 @@ void ExtensionPage::RunPageShortcut(const std::string& id) {
   nlohmann::json context = {{"page", id_}};
   if (!item_.empty()) context["item"] = item_;
   const std::string pluginId = plugin_id_;
-  ctx_.worker->Submit([this, pluginId, id, context] {
+  const int generation = ++generation_;
+  ctx_.worker->Submit([this, pluginId, id, context, generation] {
     nlohmann::json result;
     std::string error;
     const bool ok = ctx_.plugins->RunShortcut(
         "shortcut:" + pluginId + ":" + id, context, result, error);
-    PostToMainThread([this, ok, result, error] {
+    PostToMainThread([this, ok, result, error, generation] {
+      if (generation != generation_) return;
       if (!ok) {
         ctx_.toast(error);
         return;
@@ -659,6 +677,8 @@ void ExtensionPage::OnBack(GtkButton*, gpointer data) {
   auto* self = static_cast<ExtensionPage*>(data);
   self->form_ = nlohmann::json();
   self->entries_.clear();
+  self->form_busy_ = false;
+  self->submit_button_ = nullptr;
   const std::string back_item =
       self->view_.is_object()
           ? self->view_.value("back_item", std::string{})
@@ -679,6 +699,8 @@ void ExtensionPage::OnReply(GtkButton*, gpointer data) {
   auto* self = static_cast<ExtensionPage*>(data);
   if (!self->view_.is_object() || !self->view_.contains("form")) return;
   ClearBox(self->content_);
+  self->form_busy_ = false;
+  self->submit_button_ = nullptr;
   self->RenderForm();
 }
 

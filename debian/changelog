@@ -5,11 +5,17 @@ spark-client (0.7.0) trixie; urgency=medium
     供账户扩展显示 TOTP 密钥、恢复码和新令牌明文。
   * sparkapp-tui / sparkapp-gtk / sparkapp-qt 的 Recommends 补上
     sparkapp-extension-service-source 和 sparkapp-extension-account。
+  * 登录凭据改为“会话 Cookie 默认、个人令牌可选”：设备码或用户名密码登录
+    后先保存浏览器会话（`spark_admin`，约两周）；密码登录表单里有可勾选的
+    “同时保存个人令牌”，勾选后经 sudo（0.16+ 的 `/me/sudo.json` 与
+    `/me/sudo/verify`）升权再铸造令牌，供会话过期后自动续期。没有令牌时会话
+    过期就重新登录，密码与会话 Cookie 不写日志。
+  * 请求层 Cookie 优先：401 时自动回退到已保存的令牌一次，并清除失效 Cookie
+    与配置文件里的会话；`/me` 页报告“会话已过期，已改用保存的个人令牌”。
   * TUI 登录菜单新增“用户名密码登录”：先走 `/api/v2/auth/login`，账号启用
-    两步验证时在同一个会话里提交验证器代码或恢复码，成功后用该会话换取
-    长期个人令牌并立即退出会话。密码与会话 Cookie 只留在内存，不写配置。
-  * Qt / GTK 的账号页也提供“用户名密码登录”，流程与 TUI 相同（含两步验证
-    与错误码提示）；浏览器设备码登录仍保留，未登录页并排列出两种方式。
+    两步验证时在同一个会话里提交验证器代码或恢复码，再按表单勾选决定是否
+    保存令牌。Qt / GTK 的账号页流程一致（含两步验证与错误码提示）；浏览器
+    设备码登录仍保留，未登录页并排列出两种方式。
   * 扩展表单新增 `select` 字段（TUI 用 Space/Enter 循环，Qt 用下拉框，
     GTK 用 `GtkDropDown`），提交选项的 `value`。供论坛扩展的帖子操作表单
     选择动作与帖子。

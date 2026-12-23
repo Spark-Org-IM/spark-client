@@ -1,3 +1,4 @@
+#include <set>
 #include "gtk/extension_page.h"
 
 #include <gdk/gdkkeysyms.h>
@@ -8,6 +9,7 @@
 
 #include "gtk/async.h"
 #include "gtk/widgets.h"
+#include "markdown.h"
 #include "util.h"
 
 namespace spark::gtk {
@@ -41,6 +43,20 @@ std::string LocalizedLabel(const nlohmann::json& label,
   return {};
 }
 
+std::vector<nlohmann::json> FormsOf(const nlohmann::json& view) {
+  std::vector<nlohmann::json> forms;
+  if (!view.is_object()) return forms;
+  if (view.contains("forms") && view.at("forms").is_array()) {
+    for (const auto& form : view.at("forms")) {
+      if (form.is_object()) forms.push_back(form);
+    }
+  }
+  if (forms.empty() && view.contains("form") && view.at("form").is_object()) {
+    forms.push_back(view.at("form"));
+  }
+  return forms;
+}
+
 void ClearBox(GtkWidget* box) {
   GtkWidget* child = gtk_widget_get_first_child(box);
   while (child != nullptr) {
@@ -48,6 +64,65 @@ void ClearBox(GtkWidget* box) {
     gtk_box_remove(GTK_BOX(box), child);
     child = next;
   }
+}
+
+// Applies a Markdown toolbar action to the selection (or caret) of a
+// GtkTextView. GtkTextIter offsets are Unicode characters while the shared
+// helper works on UTF-8 bytes, so convert both ways.
+void ApplyMarkdownToTextView(GtkTextView* view, MarkdownAction action) {
+  if (!GTK_IS_TEXT_VIEW(view)) return;
+  GtkTextBuffer* buffer = gtk_text_view_get_buffer(view);
+  GtkTextIter start{};
+  GtkTextIter end{};
+  gtk_text_buffer_get_bounds(buffer, &start, &end);
+  gchar* raw = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
+  std::string text = raw == nullptr ? std::string{} : std::string(raw);
+  g_free(raw);
+
+  GtkTextIter sel_start{};
+  GtkTextIter sel_end{};
+  if (!gtk_text_buffer_get_selection_bounds(buffer, &sel_start, &sel_end)) {
+    gtk_text_buffer_get_iter_at_mark(buffer, &sel_start,
+                                     gtk_text_buffer_get_insert(buffer));
+    sel_end = sel_start;
+  }
+  const int char_start = gtk_text_iter_get_offset(&sel_start);
+  const int char_end = gtk_text_iter_get_offset(&sel_end);
+  const auto char_to_byte = [&text](int chars) -> std::size_t {
+    const glong bytes =
+        g_utf8_offset_to_pointer(text.c_str(), chars) - text.c_str();
+    return static_cast<std::size_t>(bytes < 0 ? 0 : bytes);
+  };
+  const MarkdownResult result =
+      ApplyMarkdownAction(text, char_to_byte(char_start),
+                          char_to_byte(char_end), action);
+  const auto byte_to_char = [&result](std::size_t offset) -> int {
+    const std::size_t clamped = std::min(offset, result.text.size());
+    const gchar* base = result.text.c_str();
+    return static_cast<int>(
+        g_utf8_pointer_to_offset(base, base + clamped));
+  };
+  gtk_text_buffer_set_text(buffer, result.text.c_str(),
+                           static_cast<gint>(result.text.size()));
+  GtkTextIter new_start{};
+  GtkTextIter new_end{};
+  gtk_text_buffer_get_iter_at_offset(buffer, &new_start,
+                                     byte_to_char(result.selectionStart));
+  gtk_text_buffer_get_iter_at_offset(buffer, &new_end,
+                                     byte_to_char(result.selectionEnd));
+  gtk_text_buffer_select_range(buffer, &new_start, &new_end);
+  gtk_text_view_scroll_to_iter(view, &new_end, 0.0, FALSE, 0.0, 0.0);
+  gtk_widget_grab_focus(GTK_WIDGET(view));
+}
+
+void OnMarkdownButton(GtkButton* button, gpointer) {
+  GtkWidget* view = GTK_WIDGET(
+      g_object_get_data(G_OBJECT(button), "spark-markdown-view"));
+  if (view == nullptr) return;
+  const int action = GPOINTER_TO_INT(
+      g_object_get_data(G_OBJECT(button), "spark-markdown-action"));
+  ApplyMarkdownToTextView(GTK_TEXT_VIEW(view),
+                          static_cast<MarkdownAction>(action));
 }
 
 }  // namespace
@@ -136,9 +211,22 @@ void ExtensionPage::Load(const std::string& item, const std::string& next) {
 
       if (append && type == "list" && view_.is_object() &&
           view_["items"].is_array()) {
-        for (const auto& entry : ArrayField(view, "items")) {
-          view_["items"].push_back(entry);
+        nlohmann::json items = ArrayField(view_, "items");
+        std::set<std::string> seen;
+        for (const auto& entry : items) {
+          const std::string id =
+              entry.is_object() ? entry.value("id", std::string{}) : "";
+          if (!id.empty()) seen.insert(id);
         }
+        for (const auto& entry : ArrayField(view, "items")) {
+          const std::string id =
+              entry.is_object() ? entry.value("id", std::string{}) : "";
+          if (!id.empty() && !seen.insert(id).second) continue;
+          items.push_back(entry);
+        }
+        nlohmann::json merged = view;
+        merged["items"] = std::move(items);
+        view_ = std::move(merged);
         RenderList();
         return;
       }
@@ -163,6 +251,7 @@ void ExtensionPage::RenderView() {
   } else if (type == "text") {
     RenderText();
   } else if (view_.is_object() && view_.contains("form")) {
+    form_ = view_.at("form");
     RenderForm();
   } else {
     ShowStatus("dialog-warning-symbolic",
@@ -253,11 +342,13 @@ void ExtensionPage::RenderList() {
     gtk_box_append(GTK_BOX(content_), import);
   }
 
-  if (view_.is_object() && view_.contains("form")) {
-    GtkWidget* compose =
-        MakePillButton(view_.at("form").value("title", T(ctx_, "新建", "New")),
-                       "list-add-symbolic",
-                       G_CALLBACK(&ExtensionPage::OnReply), this);
+  const std::vector<nlohmann::json> forms = FormsOf(view_);
+  for (std::size_t i = 0; i < forms.size(); ++i) {
+    GtkWidget* compose = MakePillButton(
+        forms[i].value("title", T(ctx_, "新建", "New")), "list-add-symbolic",
+        G_CALLBACK(&ExtensionPage::OnFormButton), this);
+    g_object_set_data(G_OBJECT(compose), "spark-form-index",
+                      GINT_TO_POINTER(static_cast<int>(i)));
     gtk_widget_set_halign(compose, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(content_), compose);
   }
@@ -360,11 +451,14 @@ void ExtensionPage::RenderDetail() {
     gtk_box_append(GTK_BOX(content_), import);
   }
 
-  if (view_.is_object() && view_.contains("form")) {
-    GtkWidget* reply =
-        MakePillButton(view_.at("form").value("title", T(ctx_, "回复", "Reply")),
-                       "mail-reply-sender-symbolic",
-                       G_CALLBACK(&ExtensionPage::OnReply), this);
+  const std::vector<nlohmann::json> forms = FormsOf(view_);
+  for (std::size_t i = 0; i < forms.size(); ++i) {
+    GtkWidget* reply = MakePillButton(
+        forms[i].value("title", T(ctx_, "回复", "Reply")),
+        "mail-reply-sender-symbolic",
+        G_CALLBACK(&ExtensionPage::OnFormButton), this);
+    g_object_set_data(G_OBJECT(reply), "spark-form-index",
+                      GINT_TO_POINTER(static_cast<int>(i)));
     gtk_widget_set_halign(reply, GTK_ALIGN_START);
     gtk_box_append(GTK_BOX(content_), reply);
   }
@@ -383,7 +477,7 @@ void ExtensionPage::RenderText() {
 }
 
 void ExtensionPage::RenderForm() {
-  form_ = view_.at("form");
+  if (!form_.is_object()) form_ = view_.value("form", nlohmann::json::object());
   entries_.clear();
 
   const std::string title =
@@ -440,6 +534,41 @@ void ExtensionPage::RenderForm() {
         gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(text_view),
                                     GTK_WRAP_WORD_CHAR);
         gtk_widget_set_size_request(text_view, -1, 140);
+        GtkWidget* toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+        struct Spec {
+          MarkdownAction action;
+          const char* label;
+          const char* zh;
+          const char* en;
+        };
+        static const Spec kSpecs[] = {
+            {MarkdownAction::Bold, "B", "粗体", "Bold"},
+            {MarkdownAction::Italic, "I", "斜体", "Italic"},
+            {MarkdownAction::Link, "Link", "链接", "Link"},
+            {MarkdownAction::Heading, "H2", "标题", "Heading"},
+            {MarkdownAction::Bullet, "•", "无序列表", "Bullet list"},
+            {MarkdownAction::Numbered, "1.", "有序列表", "Numbered list"},
+            {MarkdownAction::Quote, ">", "引用", "Quote"},
+            {MarkdownAction::Code, "</>", "代码", "Code"},
+        };
+        for (const Spec& spec : kSpecs) {
+          const std::string label =
+              spec.action == MarkdownAction::Link
+                  ? T(ctx_, spec.zh, spec.en)
+                  : std::string(spec.label);
+          GtkWidget* button = gtk_button_new_with_label(label.c_str());
+          gtk_widget_add_css_class(button, "flat");
+          gtk_widget_set_tooltip_text(button, T(ctx_, spec.zh, spec.en).c_str());
+          g_object_set_data(G_OBJECT(button), "spark-markdown-view",
+                            text_view);
+          g_object_set_data(
+              G_OBJECT(button), "spark-markdown-action",
+              GINT_TO_POINTER(static_cast<int>(spec.action)));
+          g_signal_connect(button, "clicked",
+                           G_CALLBACK(OnMarkdownButton), nullptr);
+          gtk_box_append(GTK_BOX(toolbar), button);
+        }
+        gtk_box_append(GTK_BOX(content_), toolbar);
         GtkWidget* scrolled = MakeScrolled(text_view);
         gtk_widget_add_css_class(scrolled, "card");
         input = text_view;
@@ -701,6 +830,17 @@ void ExtensionPage::OnReply(GtkButton*, gpointer data) {
   ClearBox(self->content_);
   self->form_busy_ = false;
   self->submit_button_ = nullptr;
+  self->RenderForm();
+}
+
+void ExtensionPage::OnFormButton(GtkButton* button, gpointer data) {
+  auto* self = static_cast<ExtensionPage*>(data);
+  const int index = GPOINTER_TO_INT(
+      g_object_get_data(G_OBJECT(button), "spark-form-index"));
+  const std::vector<nlohmann::json> forms = FormsOf(self->view_);
+  if (index < 0 || index >= static_cast<int>(forms.size())) return;
+  self->form_ = forms[static_cast<std::size_t>(index)];
+  ClearBox(self->content_);
   self->RenderForm();
 }
 

@@ -4,6 +4,8 @@
 #include <gdk/gdkkeysyms.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <ctime>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -210,9 +212,9 @@ Application::Application(AdwApplication* app, Config config,
             // A changed forum address is probed with the current token on the
             // worker; a later rejection is reported through Toast, so the
             // request counts as accepted as soon as it enters that flow.
-            SaveInstanceOverrides(std::move(main), std::move(status),
-                                  std::move(forum), std::move(sync));
-            return true;
+            return SaveInstanceOverrides(std::move(main), std::move(status),
+                                         std::move(forum), std::move(sync),
+                                         &error);
           },
           [this](std::string& error) { return SyncServiceSource(&error); }},
       [](std::function<void()> fn) { PostToMainThread(std::move(fn)); });
@@ -239,37 +241,35 @@ void Application::StartStartupSync() {
   StartInstanceSync(
       config_, *worker_, [this, lang, old_main](const InstanceSyncApply& applied) {
         syncing_ = false;
-        if (!applied.ok) return;
+        if (applied.stale || !applied.ok) return;
         const auto t = [&lang](const char* zh, const char* en) {
           return Tr(zh, en, lang);
         };
         if (applied.mainChanged) {
           ApplyInstanceChange();
-          Toast(t("主服务器已更新: ", "Main server updated: ") +
-                applied.mainUrl);
-        } else if (applied.mainRejected) {
-          Toast(t("新主服务器不接受旧令牌，已保留 ",
-                  "The new main server rejected the old token; kept ") +
-                old_main +
-                t("；请在设置中退出登录后再切换",
-                  "; sign out in Settings before switching"));
+          if (applied.mainSignedOut) {
+            Toast(t("主服务器已更新并已退出登录，请重新登录: ",
+                    "Main server updated; signed out, sign in again: ") +
+                  applied.mainUrl);
+          } else {
+            Toast(t("主服务器已更新: ", "Main server updated: ") +
+                  applied.mainUrl);
+          }
         } else if (applied.mainHeld) {
           Toast(t("服务源已同步；新主服务器不可达，保留 ",
                   "Service source synced; new main server unreachable, "
                   "kept ") +
                 old_main);
-        } else if (applied.forumRejected) {
-          Toast(t("新论坛服务器不接受旧令牌，已保留原论坛地址",
-                  "The new forum server rejected the old token; kept the old "
-                  "forum address"));
-        } else if (applied.forumHeld) {
-          Toast(t("新论坛服务器不可达，已保留原论坛地址",
-                  "The new forum server is unreachable; kept the old forum "
-                  "address"));
         } else if (applied.forumChanged) {
           RefreshPages();
-          Toast(t("论坛地址已更新: ", "Forum address updated: ") +
-                applied.forumUrl);
+          if (applied.forumSignedOut) {
+            Toast(t("论坛地址已更新，请重新登录论坛: ",
+                    "Forum address updated; sign in again: ") +
+                  applied.forumUrl);
+          } else {
+            Toast(t("论坛地址已更新: ", "Forum address updated: ") +
+                  applied.forumUrl);
+          }
         }
       });
 }
@@ -286,10 +286,11 @@ void Application::RefreshPages() {
   for (const auto& page : pages_) page->Refresh();
 }
 
-void Application::SaveInstanceOverrides(std::optional<std::string> main,
+bool Application::SaveInstanceOverrides(std::optional<std::string> main,
                                         std::optional<std::string> status,
                                         std::optional<std::string> forum,
-                                        std::optional<std::string> sync) {
+                                        std::optional<std::string> sync,
+                                        std::string* error) {
   Config pending = config_;
   if (main) {
     pending.instance.mainOverride =
@@ -314,60 +315,90 @@ void Application::SaveInstanceOverrides(std::optional<std::string> main,
   const auto t = [&lang](const char* zh, const char* en) {
     return Tr(zh, en, lang);
   };
-  const bool main_changed = pending.EffectiveMain() != config_.EffectiveMain();
+  const bool all_main_changed =
+      pending.EffectiveMain() != config_.EffectiveMain();
+  const bool all_forum_changed =
+      pending.EffectiveForum() != config_.EffectiveForum();
   const bool status_changed =
       pending.EffectiveStatus() != config_.EffectiveStatus();
-  const bool forum_changed =
-      pending.EffectiveForum() != config_.EffectiveForum();
   const bool sync_changed =
       pending.instance.syncUrl != config_.instance.syncUrl;
-  if (!main_changed && !status_changed && !forum_changed && !sync_changed) {
+
+  // Manual address changes do not probe the old credential: a main server
+  // change conflicts with the signed-in account and is skipped, keeping the
+  // form value so it can be saved after signing out. Other fields still save.
+  const bool main_conflict = all_main_changed && config_.HasCredentials();
+  if (main_conflict) {
+    pending.instance.mainOverride = config_.instance.mainOverride;
+  }
+  const bool main_changed =
+      pending.EffectiveMain() != config_.EffectiveMain();
+
+  // A forum token belongs to the old forum server; changing the address clears
+  // it locally instead of probing the new server with the old token.
+  const bool forum_signed_out = all_forum_changed && !config_.forum.Empty();
+  if (all_forum_changed) {
+    pending.forum = ForumAccount{};
+  }
+
+  if (!main_changed && !status_changed && !all_forum_changed && !sync_changed) {
+    if (main_conflict) {
+      const std::string message = t(
+          "主服务器地址与当前登录冲突，未保存主服务器；请退出登录后再保存",
+          "The main server conflicts with the signed-in account; sign out "
+          "before saving it");
+      if (error != nullptr) *error = message;
+      Toast(message);
+      return false;
+    }
     Toast(t("没有变更", "No changes"));
-    return;
+    return true;
   }
 
-  // A forum token issued by the old server may not be accepted by the new
-  // one; probe it first so a rejected save never leaves the token dangling.
-  if (forum_changed && !config_.forum.Empty()) {
-    const std::string forum_url = pending.EffectiveForum();
-    const bool insecure = config_.insecure;
-    const std::string token = config_.forum.token;
-    worker_->Submit([this, lang, pending, forum_url, insecure, token] {
-      std::string error;
-      const bool ok = ForumTokenWorks(forum_url, insecure, token, error);
-      PostToMainThread([this, lang, pending, ok] {
-        if (!ok) {
-          Toast(Tr("新论坛地址不接受现有论坛令牌，请先退出论坛登录",
-                   "The new forum address rejected the current forum token; "
-                   "sign out of the forum first",
-                   lang));
-          return;
-        }
-        CommitInstanceOverrides(pending);
-      });
-    });
-    return;
-  }
-  CommitInstanceOverrides(pending);
-}
-
-void Application::CommitInstanceOverrides(const Config& pending) {
-  const std::string lang = UiLanguage(config_);
-  const bool main_changed = pending.EffectiveMain() != config_.EffectiveMain();
+  const Config previous = config_;
   config_.instance.mainOverride = pending.instance.mainOverride;
   config_.instance.statusOverride = pending.instance.statusOverride;
   config_.instance.forumOverride = pending.instance.forumOverride;
   // A changed sync source applies to the next sync, never immediately: an
   // implicit fetch here would surprise the user and race the settings flow.
   config_.instance.syncUrl = pending.instance.syncUrl;
-  config_.Save();
+  if (forum_signed_out || all_forum_changed) {
+    config_.forum = pending.forum;
+  }
+  if (!config_.Save()) {
+    const std::string message =
+        config_.loadError.empty() ? t("无法保存配置", "Could not save the configuration")
+                                  : config_.loadError;
+    config_ = previous;
+    if (error != nullptr) *error = message;
+    Toast(message);
+    return false;
+  }
 
   if (main_changed) {
     ApplyInstanceChange();
   } else {
     RefreshPages();
   }
-  Toast(Tr("地址已保存", "Addresses saved", lang));
+  if (main_conflict) {
+    const std::string message = t(
+        "主服务器地址与当前登录冲突，未保存主服务器；其他变更已保存。"
+        "请退出登录后重新保存主服务器地址",
+        "The main server conflicts with the signed-in account, so it was not "
+        "saved; other changes were saved. Sign out, then save the main "
+        "server again");
+    if (error != nullptr) *error = message;
+    Toast(message);
+    return false;
+  }
+  if (forum_signed_out) {
+    Toast(t("地址已保存；论坛地址已更改，请重新登录论坛",
+            "Addresses saved; the forum address changed, sign in to the "
+            "forum again"));
+  } else {
+    Toast(t("地址已保存", "Addresses saved"));
+  }
+  return true;
 }
 
 bool Application::SyncServiceSource(std::string* error) {
@@ -389,36 +420,36 @@ bool Application::SyncServiceSource(std::string* error) {
   StartInstanceSync(
       config_, *worker_, [this, ctx](const InstanceSyncApply& applied) {
         syncing_ = false;
+        if (applied.stale) return;
         if (!applied.ok) {
           Toast(T(ctx, "同步失败: ", "Sync failed: ") + applied.error);
           return;
         }
         if (applied.mainChanged) {
           ApplyInstanceChange();
-          Toast(T(ctx, "已同步；主服务器: ", "Synced; main server: ") +
-                applied.mainUrl);
-        } else if (applied.mainRejected) {
-          Toast(T(ctx,
-                  "已同步；新主服务器不接受旧令牌，已保留原地址。"
-                  "请先在设置中退出登录",
-                  "Synced; the new main server rejected the old token. "
-                  "Sign out in Settings first"));
+          if (applied.mainSignedOut) {
+            Toast(T(ctx, "已同步；主服务器已切换并已退出登录，请重新登录: ",
+                     "Synced; main server switched and signed out; sign in "
+                     "again: ") +
+                  applied.mainUrl);
+          } else {
+            Toast(T(ctx, "已同步；主服务器: ", "Synced; main server: ") +
+                  applied.mainUrl);
+          }
         } else if (applied.mainHeld) {
           Toast(T(ctx, "已同步；新主服务器不可达，保留原地址",
                    "Synced; new main server unreachable, kept the old "
                    "address"));
-        } else if (applied.forumRejected) {
-          Toast(T(ctx, "已同步；新论坛服务器不接受旧令牌，已保留原论坛地址",
-                   "Synced; the new forum server rejected the old token; "
-                   "kept the old forum address"));
-        } else if (applied.forumHeld) {
-          Toast(T(ctx, "已同步；新论坛服务器不可达，已保留原论坛地址",
-                   "Synced; the new forum server is unreachable; kept the "
-                   "old forum address"));
         } else if (applied.forumChanged) {
           RefreshPages();
-          Toast(T(ctx, "已同步；论坛: ", "Synced; forum: ") +
-                applied.forumUrl);
+          if (applied.forumSignedOut) {
+            Toast(T(ctx, "已同步；论坛地址已更新，请重新登录论坛: ",
+                     "Synced; forum address updated, sign in again: ") +
+                  applied.forumUrl);
+          } else {
+            Toast(T(ctx, "已同步；论坛: ", "Synced; forum: ") +
+                  applied.forumUrl);
+          }
         } else if (applied.statusChanged) {
           Toast(T(ctx, "已同步；状态服务器: ", "Synced; status server: ") +
                 applied.statusUrl);
@@ -1086,11 +1117,47 @@ void Application::Toast(const std::string& message) {
   adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(toast_overlay_), toast);
 }
 
+std::string PluginDisplayName(const std::vector<PluginInfo>& plugins,
+                              const std::string& pluginId) {
+  for (const PluginInfo& info : plugins) {
+    if (info.id == pluginId) {
+      return info.name.empty() ? info.id : info.name;
+    }
+  }
+  return pluginId;
+}
+
 void Application::DrainPluginNotifications() {
+  unsigned int serial = 0;
   for (const PluginNotification& notification :
        plugins_.DrainNotifications()) {
     if (notification.message.empty()) continue;
+    const std::string title =
+        PluginDisplayName(plugins_.Plugins(), notification.pluginId);
     Toast(notification.message);
+    if (!config_.desktopNotifications || app_ == nullptr) continue;
+    GNotification* gnotification =
+        g_notification_new(title.empty() ? "Spark ORG" : title.c_str());
+    g_notification_set_body(gnotification, notification.message.c_str());
+    g_notification_set_priority(
+        gnotification,
+        notification.level >= 2
+            ? G_NOTIFICATION_PRIORITY_HIGH
+            : (notification.level == 1 ? G_NOTIFICATION_PRIORITY_NORMAL
+                                       : G_NOTIFICATION_PRIORITY_LOW));
+    GIcon* icon = g_themed_icon_new("spark-tui");
+    g_notification_set_icon(gnotification, icon);
+    g_object_unref(icon);
+    // A unique id keeps successive notices from replacing each other in the
+    // notification centre. The pointer tie-breaker avoids collisions when two
+    // drains happen within the same second.
+    const std::string id =
+        "spark-notice-" + std::to_string(std::time(nullptr)) + "-" +
+        std::to_string(++serial) + "-" +
+        std::to_string(reinterpret_cast<std::uintptr_t>(this) & 0xffff);
+    g_application_send_notification(G_APPLICATION(app_), id.c_str(),
+                                    gnotification);
+    g_object_unref(gnotification);
   }
 }
 
@@ -1502,6 +1569,30 @@ void Application::ShowSettings() {
 
   adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
                            ADW_PREFERENCES_GROUP(instances));
+
+  GtkWidget* notify_group = adw_preferences_group_new();
+  adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(notify_group),
+                                  T(ctx, "通知", "Notifications").c_str());
+  adw_preferences_group_set_description(
+      ADW_PREFERENCES_GROUP(notify_group),
+      T(ctx,
+        "扩展报告的新通知会同时显示在窗口内；开启后还会发送桌面系统通知。",
+        "New notices reported by extensions appear in the window; when "
+        "enabled they are also sent as desktop notifications.")
+          .c_str());
+  GtkWidget* desktop_notify = adw_switch_row_new();
+  adw_preferences_row_set_title(
+      ADW_PREFERENCES_ROW(desktop_notify),
+      T(ctx, "桌面通知", "Desktop notifications").c_str());
+  adw_switch_row_set_active(ADW_SWITCH_ROW(desktop_notify),
+                            config_.desktopNotifications);
+  g_signal_connect(desktop_notify, "notify::active",
+                   G_CALLBACK(&Application::OnDesktopNotificationsToggled),
+                   this);
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(notify_group),
+                            desktop_notify);
+  adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
+                           ADW_PREFERENCES_GROUP(notify_group));
 
   GtkWidget* appearance = adw_preferences_group_new();
   adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(appearance),
@@ -2090,6 +2181,14 @@ void Application::OnLanguageChanged(GObject* object, GParamSpec*, gpointer data)
 void Application::OnRawToggled(GObject* object, GParamSpec*, gpointer data) {
   auto* self = static_cast<Application*>(data);
   self->config_.showRawDetails = adw_switch_row_get_active(ADW_SWITCH_ROW(object));
+  self->config_.Save();
+}
+
+void Application::OnDesktopNotificationsToggled(GObject* object, GParamSpec*,
+                                                gpointer data) {
+  auto* self = static_cast<Application*>(data);
+  self->config_.desktopNotifications =
+      adw_switch_row_get_active(ADW_SWITCH_ROW(object)) != 0;
   self->config_.Save();
 }
 

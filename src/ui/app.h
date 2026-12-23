@@ -75,11 +75,14 @@ class App {
     bool save_token = false;  // "同时保存个人令牌" checkbox
     std::string username;
     std::string password;
+    std::string saved_password;
     std::string code;
     std::string cookie;
     std::string sudo_code;
     std::string sudo_password;
     bool sudo_use_password = false;
+    bool sudo_tried_password = false;
+    bool sudo_email_sent = false;
     // True when the sudo code being entered was mailed to the account: the
     // verify call must name the method, because the server otherwise assumes
     // TOTP for bare codes.
@@ -217,6 +220,8 @@ class App {
                     int generation);
   void StartSudoForToken(int generation);
   void SubmitSudoForToken();
+  void CheckSudoForToken(int generation, const nlohmann::json& status,
+                         bool after_verify);
   void FinishPasswordLogin();
   void MintTokenFromSession(const std::string& cookie, int generation);
   void OpenLoginMenu();

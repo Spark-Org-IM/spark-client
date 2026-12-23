@@ -50,11 +50,11 @@ class Application {
   // "leave unchanged"; an engaged optional with an empty string clears the
   // override. `sync` empty falls back to kDefaultSyncUrl. A new forum address
   // is probed with the current token before the change is committed.
-  void SaveInstanceOverrides(std::optional<std::string> main,
+  bool SaveInstanceOverrides(std::optional<std::string> main,
                              std::optional<std::string> status,
                              std::optional<std::string> forum,
-                             std::optional<std::string> sync = std::nullopt);
-  void CommitInstanceOverrides(const Config& pending);
+                             std::optional<std::string> sync = std::nullopt,
+                             std::string* error = nullptr);
   // Shared by the settings "Sync now" button and the plugin instance bridge.
   // Returns false with `error` when a sync is already running or cannot start;
   // on success the outcome is reported through Toast and ApplyInstanceChange.
@@ -119,6 +119,8 @@ class Application {
   static void OnLanguageChanged(GObject* object, GParamSpec* spec,
                                 gpointer data);
   static void OnRawToggled(GObject* object, GParamSpec* spec, gpointer data);
+  static void OnDesktopNotificationsToggled(GObject* object, GParamSpec* spec,
+                                            gpointer data);
   static void OnSaveSyncSource(GtkButton* button, gpointer data);
   static void OnSyncNow(GtkButton* button, gpointer data);
   static void OnSaveInstanceOverrides(GtkButton* button, gpointer data);

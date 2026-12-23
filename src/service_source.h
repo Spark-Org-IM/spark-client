@@ -44,6 +44,10 @@ struct SyncOutcome {
   bool statusHeld = false;
   bool forumHeld = false;
   bool forumRejected = false;
+  // The old main/forum credentials were cleared (and, best effort, revoked)
+  // because the effective server changed.
+  bool mainSignedOut = false;
+  bool forumSignedOut = false;
   std::string mainUrl;
   std::string statusUrl;
   std::string forumUrl;
@@ -53,12 +57,14 @@ struct SyncOutcome {
 // manual override > last synced value > built-in default.
 //
 // Automatic sync never overwrites a manual override; it only refreshes the
-// cached auto value. If the effective main or forum server changes while a
-// token is stored, the token is probed against the new server first:
+// cached auto value. If the effective main server changes while credentials
+// are stored, the old credential is probed against the new server first:
 //  - accepted    -> apply the new address and keep the login;
-//  - rejected    -> hold the old address; the user must sign out from the
-//                   source-review flow before switching;
+//  - rejected    -> revoke on the old server, clear local credentials and
+//                   apply the new address (the user signs in again);
 //  - unreachable -> hold the old address and retry on the next sync.
+// A changed effective forum server simply clears the local Flarum login, as
+// its token belongs to the old forum.
 SyncOutcome SyncInstanceConfig(Config& cfg);
 
 }  // namespace spark

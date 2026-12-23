@@ -154,6 +154,7 @@ set(SPARK_CORE_SOURCES
   src/api/models.cpp
   src/forum/auth.cpp
   src/shortcut.cpp
+  src/markdown.cpp
   src/ui/render_detail.cpp
   src/plugin/host.cpp
   src/plugin/store.cpp
@@ -293,6 +294,7 @@ if(SPARK_TUI_BUILD_QT)
     src/qt/extension_page.cpp
     src/qt/icons/icons.qrc
     src/qt/me_page.cpp
+    src/qt/notifications.cpp
     src/qt/plugins_page.cpp
     src/qt/widgets.cpp
   )
@@ -304,11 +306,29 @@ if(SPARK_TUI_BUILD_QT)
   # the archive layout (exe at the root, Qt and the plugins in lib/) while
   # still linking Qt dynamically.
   if(WIN32)
+    # Windows toast notifications use C++/WinRT when the Windows SDK ships the
+    # winrt projection headers; otherwise the client falls back to the tray.
+    find_path(SPARK_CPPWINRT_INCLUDE_DIR
+      NAMES winrt/Windows.UI.Notifications.h
+      HINTS
+        "$ENV{WindowsSdkDir}/Include/$ENV{WindowsSDKVersion}/cppwinrt"
+        "$ENV{WindowsSdkDir}/Include/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/cppwinrt"
+        "$ENV{WindowsSdkDir}/cppwinrt"
+    )
     add_library(spark-qt-app SHARED ${SPARK_QT_APP_SOURCES})
     set_target_properties(spark-qt-app PROPERTIES
       OUTPUT_NAME sparkqt
       PREFIX "")
     target_link_libraries(spark-qt-app PRIVATE spark_core Qt6::Widgets)
+    if(SPARK_CPPWINRT_INCLUDE_DIR)
+      target_include_directories(spark-qt-app PRIVATE
+        "${SPARK_CPPWINRT_INCLUDE_DIR}")
+      target_link_libraries(spark-qt-app PRIVATE windowsapp)
+      target_compile_definitions(spark-qt-app PRIVATE SPARK_HAVE_WINRT=1)
+      message(STATUS "Qt: Windows toast via C++/WinRT (${SPARK_CPPWINRT_INCLUDE_DIR})")
+    else()
+      message(STATUS "Qt: C++/WinRT headers not found; using tray notifications")
+    endif()
     target_compile_definitions(spark-qt-app PRIVATE
       SPARK_TUI_VERSION="${PROJECT_VERSION}"
       SPARK_QT_BUILD_DLL)
@@ -323,7 +343,8 @@ if(SPARK_TUI_BUILD_QT)
     target_compile_options(spark-qt PRIVATE ${SPARK_TUI_WARNING_FLAGS})
   else()
     add_executable(spark-qt ${SPARK_QT_APP_SOURCES})
-    target_link_libraries(spark-qt PRIVATE spark_core Qt6::Widgets)
+    target_link_libraries(spark-qt PRIVATE spark_core Qt6::Widgets
+      ${CMAKE_DL_LIBS})
     target_compile_definitions(spark-qt PRIVATE
       SPARK_TUI_VERSION="${PROJECT_VERSION}"
       SPARK_QT_STANDALONE)

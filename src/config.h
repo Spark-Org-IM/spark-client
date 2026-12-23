@@ -98,6 +98,13 @@ struct Config {
   bool insecure = false;
   bool syncOnStart = true;
   bool showRawDetails = false;
+  // Desktop integration switches. System notifications use the platform's
+  // notification service (GNotification on GTK, libnotify on Linux Qt,
+  // WinRT Toast on Windows); the tray switches apply where a tray exists
+  // (Qt on Linux and Windows).
+  bool desktopNotifications = true;
+  bool trayIcon = false;
+  bool trayNotifications = true;
   StoredToken token;
   StoredSession session;
   ForumAccount forum;
@@ -113,6 +120,11 @@ struct Config {
   // Not serialised; where this config was loaded from / is saved to.
   std::string configPath;
 
+  // Set when an existing file could not be parsed. Save() refuses to
+  // overwrite such a file so credentials are never wiped by a default config.
+  bool loadFailed = false;
+  std::string loadError;
+
   // Internal: text of the file as this process last saw it, used to merge
   // concurrent writes from another frontend. Do not edit by hand.
   mutable std::string savedSnapshot;
@@ -122,7 +134,8 @@ struct Config {
   static Config Load(const std::string& path);
   // Writes the file. If another process changed it since it was loaded, the
   // fields it changed are kept (three-way merge) instead of being overwritten.
-  bool Save() const;
+  // The merged result is also written back to this object.
+  bool Save();
 
   std::string EffectiveMain() const { return instance.EffectiveMain(); }
   std::string EffectiveStatus() const { return instance.EffectiveStatus(); }

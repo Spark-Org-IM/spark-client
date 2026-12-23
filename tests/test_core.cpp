@@ -7,6 +7,7 @@
 
 #include "api/models.h"
 #include "config.h"
+#include "markdown.h"
 #include "shortcut.h"
 #include "service_source.h"
 #include "ui/render_detail.h"
@@ -219,6 +220,9 @@ int main() {
     cfg.insecure = true;
     cfg.syncOnStart = false;
     cfg.showRawDetails = true;
+    cfg.desktopNotifications = false;
+    cfg.trayIcon = true;
+    cfg.trayNotifications = false;
     cfg.token.plaintext = "spark_test";
     cfg.token.id = "42";
     cfg.token.label = "test";
@@ -260,6 +264,9 @@ int main() {
     CHECK(loaded.insecure);
     CHECK(loaded.syncOnStart == false);
     CHECK(loaded.showRawDetails);
+    CHECK(loaded.desktopNotifications == false);
+    CHECK(loaded.trayIcon == true);
+    CHECK(loaded.trayNotifications == false);
     CHECK(loaded.token.plaintext == "spark_test");
     CHECK(loaded.token.id == "42");
     CHECK(loaded.token.label == "test");
@@ -507,6 +514,79 @@ int main() {
           "Hello & world\n\nSecond");
     CHECK(StripHtml("&lt;tag&gt; &quot;x&quot; &#39;y&#39;") ==
           "<tag> \"x\" 'y'");
+  }
+
+  // Markdown toolbar helper ------------------------------------------------
+  {
+    using spark::ApplyMarkdownAction;
+    using spark::MarkdownAction;
+    using spark::MarkdownWordAt;
+
+    const auto bold = ApplyMarkdownAction("hello world", 0, 5,
+                                          MarkdownAction::Bold);
+    CHECK(bold.text == "**hello** world");
+    CHECK(bold.selectionStart == 2 && bold.selectionEnd == 7);
+    const auto unbold =
+        ApplyMarkdownAction(bold.text, bold.selectionStart, bold.selectionEnd,
+                            MarkdownAction::Bold);
+    CHECK(unbold.text == "hello world");
+    CHECK(unbold.selectionStart == 0 && unbold.selectionEnd == 5);
+
+    const auto empty_bold =
+        ApplyMarkdownAction("ab", 1, 1, MarkdownAction::Bold);
+    CHECK(empty_bold.text == "a****b");
+    CHECK(empty_bold.selectionStart == 3 && empty_bold.selectionEnd == 3);
+
+    const auto link = ApplyMarkdownAction("hi", 0, 2, MarkdownAction::Link);
+    CHECK(link.text == "[hi](https://)");
+    CHECK(link.selectionStart == 5 && link.selectionEnd == 13);
+
+    const auto heading =
+        ApplyMarkdownAction("title\nbody", 0, 0, MarkdownAction::Heading);
+    CHECK(heading.text == "## title\nbody");
+    const auto unheading = ApplyMarkdownAction(
+        heading.text, heading.selectionStart, heading.selectionEnd,
+        MarkdownAction::Heading);
+    CHECK(unheading.text == "title\nbody");
+
+    const auto bullet =
+        ApplyMarkdownAction("one\ntwo", 0, 7, MarkdownAction::Bullet);
+    CHECK(bullet.text == "- one\n- two");
+    const auto unbullet = ApplyMarkdownAction(
+        bullet.text, bullet.selectionStart, bullet.selectionEnd,
+        MarkdownAction::Bullet);
+    CHECK(unbullet.text == "one\ntwo");
+
+    const auto numbered =
+        ApplyMarkdownAction("one\ntwo", 0, 7, MarkdownAction::Numbered);
+    CHECK(numbered.text == "1. one\n2. two");
+    const auto unnumbered = ApplyMarkdownAction(
+        numbered.text, numbered.selectionStart, numbered.selectionEnd,
+        MarkdownAction::Numbered);
+    CHECK(unnumbered.text == "one\ntwo");
+
+    const auto quote =
+        ApplyMarkdownAction("one\ntwo", 0, 7, MarkdownAction::Quote);
+    CHECK(quote.text == "> one\n> two");
+
+    const auto inline_code =
+        ApplyMarkdownAction("abc", 0, 3, MarkdownAction::Code);
+    CHECK(inline_code.text == "`abc`");
+    const auto fence =
+        ApplyMarkdownAction("a\nb", 0, 3, MarkdownAction::Code);
+    CHECK(fence.text == "```\na\nb\n```");
+
+    CHECK((MarkdownWordAt("hello world", 2) ==
+           std::make_pair<std::size_t, std::size_t>(0, 5)));
+    CHECK((MarkdownWordAt("hi there", 2) ==
+           std::make_pair<std::size_t, std::size_t>(2, 2)));
+    CHECK((MarkdownWordAt("你好 world", 3) ==
+           std::make_pair<std::size_t, std::size_t>(0, 6)));
+
+    MarkdownAction parsed = MarkdownAction::Bold;
+    CHECK(spark::ParseMarkdownAction("code", parsed) &&
+          parsed == MarkdownAction::Code);
+    CHECK(!spark::ParseMarkdownAction("nope", parsed));
   }
 
   if (g_failures != 0) {

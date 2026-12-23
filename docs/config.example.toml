@@ -36,6 +36,15 @@ insecure = false
 # Show raw JSON on detail pages. false = human-readable rendering (default).
 show_raw_details = false
 
+# Send extension notifications to the desktop notification service
+# (GNotification on GTK, libnotify on Linux Qt, WinRT Toast on Windows).
+desktop_notifications = true
+
+# Show the Qt frontend in the system tray, and use tray balloons when desktop
+# notifications are off or unavailable. Qt on Linux/Windows only.
+tray_icon = false
+tray_notifications = true
+
 # The [auth] table is written automatically after a successful device-code
 # login and removed on logout. The file is chmod 0600 because it holds a
 # bearer token.

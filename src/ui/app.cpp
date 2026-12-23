@@ -232,23 +232,36 @@ void App::LoadMe() {
     auto result = api_.Me();
     worker_.Post([this, result] {
       meLoading_ = false;
+      bool session_expired = false;
       if (api_.ConsumeSessionExpired()) {
+        session_expired = true;
         cfg_.session = {};
         SaveConfig();
-        SetStatus(T("会话已过期，已改用保存的个人令牌",
-                    "The session expired; using the saved personal token"));
+        if (!cfg_.token.Empty()) {
+          SetStatus(T("会话已过期，已改用保存的个人令牌",
+                      "The session expired; using the saved personal token"));
+        }
       }
       if (!result.ok) {
-        SetStatus(T("读取账号失败: ", "Could not load account: ") +
-                  result.error.ToString());
-        if (result.error.status == 401) {
+        const bool token_rejected = api_.ConsumeTokenRejected();
+        if (result.error.status == 401 && token_rejected &&
+            !cfg_.token.Empty()) {
           api_.SetToken("");
-          api_.SetSession("");
           cfg_.token = {};
-          cfg_.session = {};
           SaveConfig();
           RefreshAuthUi();
         }
+        if (result.error.status == 401 && !cfg_.HasCredentials()) {
+          me_ = nlohmann::json::object();
+          RefreshAuthUi();
+          SetStatus(T("登录凭据已失效，请重新登录",
+                      "The stored credentials are no longer valid; sign in "
+                      "again"));
+        } else {
+          SetStatus(T("读取账号失败: ", "Could not load account: ") +
+                    result.error.ToString());
+        }
+        (void)session_expired;
         return;
       }
       me_ = result.value;
@@ -393,31 +406,52 @@ void App::PollLogin(DeviceCode code, int generation) {
 
 void App::OnLoginSuccess(const DeviceToken& token) {
   api_.SetToken(token.plaintext);
-  cfg_.token.plaintext = token.plaintext;
-
+  const bool from_password_session = mode_ == Mode::PasswordLogin;
+  if (!from_password_session) {
+    // A fresh device-code sign-in replaces every old credential of the
+    // previous account instead of leaving a stale session or token metadata.
+    api_.SetSession("");
+    cfg_.session = StoredSession{};
+  }
+  StoredToken fresh;
+  fresh.plaintext = token.plaintext;
+  fresh.username = from_password_session ? cfg_.session.username
+                                         : cfg_.session.username;
   if (token.token.is_object()) {
-    if (token.token.contains("id")) {
-      cfg_.token.id = token.token["id"].is_string()
-                          ? token.token["id"].get<std::string>()
-                          : token.token["id"].dump();
+    const nlohmann::json& object = token.token;
+    if (object.contains("username") && object.at("username").is_string()) {
+      fresh.username = object.at("username").get<std::string>();
+    } else if (object.contains("user") && object.at("user").is_object() &&
+               object.at("user").contains("username") &&
+               object.at("user").at("username").is_string()) {
+      fresh.username =
+          object.at("user").at("username").get<std::string>();
     }
-    if (token.token.contains("label") && token.token["label"].is_string()) {
-      cfg_.token.label = token.token["label"].get<std::string>();
+    if (object.contains("id")) {
+      fresh.id = object.at("id").is_string()
+                     ? object.at("id").get<std::string>()
+                     : object.at("id").dump();
     }
-    if (token.token.contains("expires_at") &&
-        token.token.at("expires_at").is_string()) {
-      cfg_.token.expiresAt = token.token.at("expires_at").get<std::string>();
+    if (object.contains("label") && object.at("label").is_string()) {
+      fresh.label = object.at("label").get<std::string>();
     }
-    cfg_.token.expired = token.token.value("expired", false);
-    cfg_.token.scopes.clear();
-    if (token.token.contains("scopes") && token.token["scopes"].is_array()) {
-      for (const auto& scope : token.token["scopes"]) {
+    if (object.contains("expires_at") &&
+        object.at("expires_at").is_string()) {
+      fresh.expiresAt = object.at("expires_at").get<std::string>();
+    } else if (object.contains("expiresAt") &&
+               object.at("expiresAt").is_string()) {
+      fresh.expiresAt = object.at("expiresAt").get<std::string>();
+    }
+    fresh.expired = object.value("expired", false);
+    if (object.contains("scopes") && object.at("scopes").is_array()) {
+      for (const auto& scope : object.at("scopes")) {
         if (scope.is_string()) {
-          cfg_.token.scopes.push_back(scope.get<std::string>());
+          fresh.scopes.push_back(scope.get<std::string>());
         }
       }
     }
   }
+  cfg_.token = std::move(fresh);
 
   SaveConfig();
   passwordLogin_ = PasswordLoginState{};
@@ -476,8 +510,7 @@ void App::SubmitPasswordLogin() {
     const std::string username = Trim(passwordLogin_.username);
     const std::string password = passwordLogin_.password;
     if (username.empty()) {
-      passwordLogin_.status =
-          T("请输入用户名或邮箱", "Enter your username or email");
+      passwordLogin_.status = T("请输入用户名", "Enter your username");
       passwordLogin_.field = 0;
       passwordLogin_.cursors[0] = passwordLogin_.username.size();
       return;
@@ -494,7 +527,7 @@ void App::SubmitPasswordLogin() {
     worker_.Submit([this, username, password, generation] {
       std::string cookie;
       auto reply = api_.LoginWithPassword(username, password, &cookie);
-      worker_.Post([this, reply, cookie, username, generation] {
+      worker_.Post([this, reply, cookie, username, password, generation] {
         if (generation != passwordLoginGeneration_.load()) return;
         if (!reply.ok) {
           passwordLogin_.busy = false;
@@ -523,6 +556,7 @@ void App::SubmitPasswordLogin() {
           passwordLogin_.step = PasswordLoginState::Step::TwoFactor;
           passwordLogin_.field = 2;
           passwordLogin_.cookie = cookie;
+          passwordLogin_.saved_password = password;
           // The pending session carries the password from here on.
           passwordLogin_.password.clear();
           passwordLogin_.cursors[1] = 0;
@@ -534,6 +568,7 @@ void App::SubmitPasswordLogin() {
           return;
         }
         passwordLogin_.username = username;
+        passwordLogin_.saved_password = password;
         AdoptSession(cookie, username, generation);
       });
     });
@@ -620,9 +655,11 @@ void App::AdoptSession(const std::string& cookie, const std::string& username,
   }
 
   api_.SetSession(cookie);
+  api_.SetToken("");
+  cfg_.token = StoredToken{};
+  cfg_.session = StoredSession{};
   cfg_.session.cookie = cookie;
   cfg_.session.username = username;
-  cfg_.token.username = username;
   SaveConfig();
   RefreshAuthUi();
   LoadMe();
@@ -641,106 +678,167 @@ void App::StartSudoForToken(int generation) {
   passwordLogin_.busy = true;
   worker_.Submit([this, generation] {
     auto status = api_.SudoStatus(1);
-    bool has_totp = false;
-    bool has_email = false;
-    if (status.ok && status.value.value("required", true) &&
-        status.value.contains("methods") &&
-        status.value.at("methods").is_array()) {
-      for (const auto& method : status.value.at("methods")) {
-        if (!method.is_string()) continue;
-        const std::string name = method.get<std::string>();
-        if (name == "totp" || name == "recovery_code") has_totp = true;
-        if (name == "email") has_email = true;
-      }
-    }
-    // An account with only a passkey/GPG cannot elevate here; its verified
-    // mailbox can still mint the token with a mailed code.
-    bool emailed = false;
-    std::string email_error;
-    if (!has_totp && has_email && status.value.value("required", true)) {
-      auto sent = api_.SudoSendCode();
-      emailed = sent.ok;
-      if (!sent.ok) email_error = sent.error.ToString();
-    }
-    worker_.Post([this, status, generation, has_totp, emailed,
-                  email_error]() {
+    worker_.Post([this, status, generation] {
       if (generation != passwordLoginGeneration_.load()) return;
       passwordLogin_.busy = false;
+      CheckSudoForToken(generation, status.ok ? status.value
+                                               : nlohmann::json::object(),
+                        false);
       if (!status.ok) {
         passwordLogin_.status =
             T("无法读取身份验证方式，已只保留会话（令牌未保存）。按 Enter 完成。",
               "Could not read the verification methods; the session is kept "
               "and no token was saved. Press Enter to finish.");
         passwordLogin_.step = PasswordLoginState::Step::AskToken;
-        return;
-      }
-      const std::string sudo_cookie = api_.Session();
-      if (sudo_cookie.empty()) {
-        passwordLogin_.status =
-            T("会话已失效，无法保存令牌。按 Enter 完成。",
-              "The session is gone; no token was saved. Press Enter to finish.");
-        passwordLogin_.step = PasswordLoginState::Step::AskToken;
-        return;
-      }
-      if (!status.value.value("required", true)) {
-        MintTokenFromSession(sudo_cookie, generation);
-        return;
-      }
-      bool has_password = false;
-      bool has_code = false;
-      if (status.value.contains("methods") &&
-          status.value.at("methods").is_array()) {
-        for (const auto& method : status.value.at("methods")) {
-          if (!method.is_string()) continue;
-          const std::string name = method.get<std::string>();
-          if (name == "password") has_password = true;
-          if (name == "totp" || name == "email" || name == "recovery_code") {
-            has_code = true;
-          }
-        }
-      }
-      if (!has_password && !has_code) {
-        passwordLogin_.status = T(
-            "该账号的提权方式（通行密钥 / GPG / 第三方登录）在桌面端暂不支持，"
-            "已只保留会话。按 Enter 完成。",
-            "This account elevates with a passkey, GPG or a linked provider, "
-            "which the desktop client does not support yet; the session is "
-            "kept. Press Enter to finish.");
-        passwordLogin_.step = PasswordLoginState::Step::AskToken;
-        return;
-      }
-      passwordLogin_.sudo_use_password = has_password;
-      passwordLogin_.step = PasswordLoginState::Step::Sudo;
-      passwordLogin_.field = 3;
-      passwordLogin_.sudo_code.clear();
-      passwordLogin_.sudo_email_code = false;
-      passwordLogin_.sudo_password = has_password ? passwordLogin_.password : "";
-      passwordLogin_.cursors[3] = passwordLogin_.sudo_use_password
-                                      ? passwordLogin_.sudo_password.size()
-                                      : 0;
-      if (!has_password && has_totp) {
-        passwordLogin_.status = T(
-            "请输入验证器当前的 6 位代码或一个恢复码（用于保存令牌）",
-            "Enter the authenticator's current 6-digit code or a recovery "
-            "code (for saving a token)");
-      } else if (!has_password && !has_totp) {
-        passwordLogin_.sudo_email_code = emailed;
-        passwordLogin_.status =
-            emailed
-                ? T("验证码已发送到账号邮箱，请输入邮件里的验证码（用于保存令牌）",
-                    "A code was emailed to the account address; enter it to "
-                    "save a token")
-                : T("无法发送邮箱验证码，令牌未保存；按 Esc 只保留会话。",
-                    "Could not send the email code; no token was saved. Press "
-                    "Esc to keep the session only.") +
-                      (email_error.empty() ? "" : " " + email_error);
-      } else {
-        passwordLogin_.status =
-            T("请输入当前密码确认身份（用于保存令牌）",
-              "Enter your current password to confirm (for saving a token)");
       }
     });
   });
+}
+
+void App::CheckSudoForToken(int generation, const nlohmann::json& status,
+                            bool after_verify) {
+  if (generation != passwordLoginGeneration_.load()) return;
+  passwordLogin_.busy = false;
+  if (!status.is_object() || status.empty()) {
+    passwordLogin_.status =
+        T("无法读取身份验证方式，已只保留会话（令牌未保存）。按 Enter 完成。",
+          "Could not read the verification methods; the session is kept and "
+          "no token was saved. Press Enter to finish.");
+    passwordLogin_.step = PasswordLoginState::Step::AskToken;
+    return;
+  }
+  if (!status.value("required", true)) {
+    const std::string cookie = passwordLogin_.cookie.empty()
+                                   ? api_.Session()
+                                   : passwordLogin_.cookie;
+    MintTokenFromSession(cookie, generation);
+    return;
+  }
+  const std::string cookie = passwordLogin_.cookie.empty()
+                                 ? api_.Session()
+                                 : passwordLogin_.cookie;
+  if (cookie.empty()) {
+    passwordLogin_.status =
+        T("会话已失效，令牌未保存。按 Enter 完成。",
+          "The session is gone; no token was saved. Press Enter to finish.");
+    passwordLogin_.step = PasswordLoginState::Step::AskToken;
+    return;
+  }
+
+  bool has_password = false;
+  bool has_totp = false;
+  bool has_email = false;
+  bool has_app = false;
+  if (status.contains("methods") && status.at("methods").is_array()) {
+    for (const auto& method : status.at("methods")) {
+      if (!method.is_string()) continue;
+      const std::string name = method.get<std::string>();
+      if (name == "password") has_password = true;
+      if (name == "totp" || name == "recovery_code") has_totp = true;
+      if (name == "email") has_email = true;
+      if (name == "app") has_app = true;
+    }
+  }
+  const int need = status.value("need", 1);
+  const int points = status.value("points", 0);
+
+  // Use the password from this sign-in once when it is an offered factor;
+  // an account without second factors may need password + email to reach the
+  // server's required point total.
+  if (has_password && !passwordLogin_.sudo_tried_password &&
+      !passwordLogin_.saved_password.empty()) {
+    passwordLogin_.sudo_tried_password = true;
+    passwordLogin_.sudo_use_password = true;
+    passwordLogin_.sudo_password = passwordLogin_.saved_password;
+    SubmitSudoForToken();
+    return;
+  }
+
+  // A second factor is still required after one verification: use the email
+  // code next when the account has a verified mailbox.
+  const bool use_email = has_email && (!has_totp || after_verify);
+  if (use_email) {
+    passwordLogin_.sudo_use_password = false;
+    passwordLogin_.sudo_email_code = true;
+    passwordLogin_.field = 3;
+    passwordLogin_.step = PasswordLoginState::Step::Sudo;
+    if (!passwordLogin_.sudo_email_sent) {
+      passwordLogin_.busy = true;
+      passwordLogin_.status =
+          T("正在发送邮箱验证码…", "Sending the email code…");
+      worker_.Submit([this, generation, need, points] {
+        auto sent = api_.SudoSendCode();
+        worker_.Post([this, sent, generation, need, points] {
+          if (generation != passwordLoginGeneration_.load()) return;
+          passwordLogin_.busy = false;
+          passwordLogin_.sudo_email_sent = sent.ok;
+          if (!sent.ok) {
+            passwordLogin_.status =
+                T("无法发送邮箱验证码，令牌未保存；按 Esc 只保留会话。",
+                  "Could not send the email code; no token was saved. Press "
+                  "Esc to keep the session only.") +
+                std::string(" ") + sent.error.ToString();
+            return;
+          }
+          passwordLogin_.status =
+              T("验证码已发送到账号邮箱，请输入邮件里的验证码（用于保存令牌）",
+                "A code was emailed to the account address; enter it to save a "
+                "token") +
+              T("（当前 ", " (current ") + std::to_string(points) + "/" +
+              std::to_string(need) + T(" 点）", " points)");
+        });
+      });
+      return;
+    }
+    passwordLogin_.status =
+        T("请继续输入邮箱验证码（用于保存令牌）",
+          "Enter the emailed code to continue saving the token") +
+        T("（当前 ", " (current ") + std::to_string(points) + "/" +
+        std::to_string(need) + T(" 点）", " points)");
+    return;
+  }
+
+  if (has_totp || (has_email && !has_totp)) {
+    passwordLogin_.sudo_use_password = false;
+    passwordLogin_.sudo_email_code = !has_totp;
+    passwordLogin_.step = PasswordLoginState::Step::Sudo;
+    passwordLogin_.field = 3;
+    passwordLogin_.sudo_code.clear();
+    passwordLogin_.cursors[3] = 0;
+    if (passwordLogin_.status.empty() || after_verify) {
+      passwordLogin_.status =
+          T("为了保存令牌，请继续输入验证器代码或恢复码。",
+            "To save a token, enter another authenticator or recovery code.");
+    }
+    if (after_verify) {
+      passwordLogin_.status += T("（当前 ", " (current ") +
+                              std::to_string(points) + "/" +
+                              std::to_string(need) + T(" 点）", " points)");
+    }
+    return;
+  }
+
+  if (has_password) {
+    passwordLogin_.sudo_use_password = true;
+    passwordLogin_.step = PasswordLoginState::Step::Sudo;
+    passwordLogin_.field = 3;
+    passwordLogin_.sudo_password.clear();
+    passwordLogin_.cursors[3] = 0;
+    passwordLogin_.status =
+        T("请输入当前密码确认身份（用于保存令牌）",
+          "Enter your current password to confirm (for saving a token)");
+    return;
+  }
+
+  passwordLogin_.status = T(
+      "该账号的提权方式（通行密钥 / GPG / 第三方登录 / 手机批准）在桌面端暂"
+      "不支持，已只保留会话。按 Enter 完成。",
+      "This account elevates with a passkey, GPG, a linked provider or phone "
+      "approval, which the desktop client does not support here yet; the "
+      "session is kept. Press Enter to finish.");
+  (void)has_app;
+  passwordLogin_.step = PasswordLoginState::Step::AskToken;
+  passwordLogin_.step = PasswordLoginState::Step::AskToken;
 }
 
 void App::SubmitSudoForToken() {
@@ -754,8 +852,8 @@ void App::SubmitSudoForToken() {
     passwordLogin_.status =
         passwordLogin_.sudo_use_password
             ? T("请输入当前密码", "Enter your current password")
-            : T("请输入验证器代码或恢复码",
-                "Enter the authenticator or recovery code");
+            : T("请输入验证码或恢复码",
+                "Enter the code or recovery code");
     passwordLogin_.field = 3;
     return;
   }
@@ -772,9 +870,9 @@ void App::SubmitSudoForToken() {
   passwordLogin_.status = T("正在确认身份…", "Verifying identity…");
   worker_.Submit([this, body, generation] {
     auto reply = api_.SudoVerify(body);
-    worker_.Post([this, reply, generation] {
-      if (generation != passwordLoginGeneration_.load()) return;
-      if (!reply.ok) {
+    if (!reply.ok) {
+      worker_.Post([this, reply, generation] {
+        if (generation != passwordLoginGeneration_.load()) return;
         passwordLogin_.busy = false;
         const ApiError& error = reply.error;
         if (error.code == "invalid_code" || error.code == "invalid_password") {
@@ -789,23 +887,32 @@ void App::SubmitSudoForToken() {
               "验证失败次数过多，请稍后再试。按 Esc 只保留会话。",
               "Too many failed verifications; try again later. Press Esc to "
               "keep the session only.");
-          passwordLogin_.step = PasswordLoginState::Step::AskToken;
         } else {
           passwordLogin_.status =
               T("身份确认失败: ", "Identity check failed: ") + error.ToString();
         }
-        return;
-      }
-      const std::string cookie = api_.Session();
-      if (cookie.empty()) {
+      });
+      return;
+    }
+    // A single factor may not reach the server's point threshold (for example
+    // password + email); re-read the live requirement before minting.
+    auto after = api_.SudoStatus(1);
+    worker_.Post([this, after, generation] {
+      if (generation != passwordLoginGeneration_.load()) return;
+      if (!after.ok) {
         passwordLogin_.busy = false;
         passwordLogin_.status =
-            T("会话已失效，令牌未保存。按 Enter 完成。",
-              "The session is gone; no token was saved. Press Enter to finish.");
-        passwordLogin_.step = PasswordLoginState::Step::AskToken;
+            T("无法确认提权状态，令牌未保存；按 Esc 只保留会话。",
+              "Could not read the elevation state; no token was saved. Press "
+              "Esc to keep the session only.");
         return;
       }
-      MintTokenFromSession(cookie, generation);
+      passwordLogin_.sudo_code.clear();
+      passwordLogin_.sudo_password.clear();
+      // The password factor was already consumed; the next step may need a
+      // code or a second channel.
+      passwordLogin_.sudo_tried_password = true;
+      CheckSudoForToken(generation, after.value, true);
     });
   });
 }
@@ -979,11 +1086,18 @@ void App::Logout() {
   RefreshAuthUi();
   SetStatus(T("已登出", "Signed out"));
 
-  if ((!id.empty() && !token.empty()) || !cookie.empty()) {
-    worker_.Submit([this, id, token, cookie] {
+  if (!cookie.empty()) {
+    // Like Android, an explicit sign-out revokes only the active credential:
+    // the session when present, otherwise the personal token. The fallback
+    // token is dropped locally either way.
+    worker_.Submit([this, cookie] {
+      ApiClient temp(api_.BaseUrl(), api_.Insecure());
+      temp.LogoutSession(cookie);
+    });
+  } else if (!id.empty() && !token.empty()) {
+    worker_.Submit([this, id, token] {
       ApiClient temp(api_.BaseUrl(), api_.Insecure(), token);
-      if (!id.empty() && !token.empty()) temp.RevokeToken(id);
-      if (!cookie.empty()) temp.LogoutSession(cookie);
+      temp.RevokeToken(id);
     });
   }
 }
@@ -1110,31 +1224,29 @@ void App::StartStartupSync() {
         }
         if (applied.mainChanged) {
           ApplyInstanceChange();
-          SetStatus(T("主服务器已更新: ", "Main server updated: ") +
-                    applied.mainUrl);
-        } else if (applied.mainRejected) {
-          SetStatus(
-              T("新主服务器不接受旧令牌，已保留 ",
-                "The new main server rejected the old token; kept ") +
-              oldMain +
-              T("；请在设置中退出登录后再切换",
-                "; sign out in Settings before switching"));
+          if (applied.mainSignedOut) {
+            SetStatus(T("主服务器已更新并已退出登录，请重新登录: ",
+                        "Main server updated; signed out, sign in again: ") +
+                      applied.mainUrl);
+          } else {
+            SetStatus(T("主服务器已更新: ", "Main server updated: ") +
+                      applied.mainUrl);
+          }
         } else if (applied.mainHeld) {
           SetStatus(T("服务源已同步；新主服务器不可达，保留 ",
                       "Service source synced; new main server unreachable, "
                       "kept ") +
                     oldMain);
-        } else if (applied.forumRejected) {
-          SetStatus(T("新论坛服务器不接受旧令牌，已保留原论坛地址",
-                      "The new forum server rejected the old token; kept the "
-                      "old forum address"));
-        } else if (applied.forumHeld) {
-          SetStatus(T("新论坛服务器不可达，已保留原论坛地址",
-                      "The new forum server is unreachable; kept the old "
-                      "forum address"));
         } else if (applied.forumChanged) {
-          SetStatus(T("论坛地址已更新: ", "Forum address updated: ") +
-                    applied.forumUrl);
+          extensions_.Reload();
+          if (applied.forumSignedOut) {
+            SetStatus(T("论坛地址已更新，请重新登录论坛: ",
+                        "Forum address updated; sign in again: ") +
+                      applied.forumUrl);
+          } else {
+            SetStatus(T("论坛地址已更新: ", "Forum address updated: ") +
+                      applied.forumUrl);
+          }
         } else {
           status_.clear();
         }
@@ -1258,21 +1370,11 @@ nlohmann::json App::PluginInstanceInfo() const {
 
 bool App::ApplyPluginInstanceSettings(const nlohmann::json& overrides,
                                       std::string& error) {
-  // A pending source review owns sourceReview_; a second request would
-  // silently discard the user's confirmation screen.
-  if (mode_ == Mode::SourceReview || sourceReview_.busy) {
-    error = T("正在确认服务源变更，请稍候",
-              "A service-source review is already in progress");
-    return false;
-  }
-
   Config pending = cfg_;
   auto read = [&overrides](const char* key) -> const nlohmann::json* {
     const auto it = overrides.find(key);
     return it == overrides.end() ? nullptr : &*it;
   };
-  // The host already normalises URLs and maps null to ""; this only has to
-  // turn the cleared values back into "no override".
   auto assign = [](const nlohmann::json* value,
                    std::optional<std::string>& out) {
     if (value == nullptr || !value->is_string()) return;
@@ -1290,32 +1392,63 @@ bool App::ApplyPluginInstanceSettings(const nlohmann::json& overrides,
   assign(read("status"), pending.instance.statusOverride);
   assign(read("forum"), pending.instance.forumOverride);
 
-  std::vector<std::string> changes;
-  auto add_change = [&](const std::string& label, const std::string& from,
-                        const std::string& to) {
-    changes.push_back(label + ": " + from + " -> " + to);
-  };
-  if (pending.instance.syncUrl != cfg_.instance.syncUrl) {
-    add_change(T("同步源", "Sync source"), cfg_.instance.syncUrl,
-               pending.instance.syncUrl);
-  }
-  if (pending.EffectiveMain() != cfg_.EffectiveMain()) {
-    add_change(T("主服务器", "Main server"), cfg_.EffectiveMain(),
-               pending.EffectiveMain());
-  }
-  if (pending.EffectiveStatus() != cfg_.EffectiveStatus()) {
-    add_change(T("状态服务器", "Status server"), cfg_.EffectiveStatus(),
-               pending.EffectiveStatus());
-  }
-  if (pending.EffectiveForum() != cfg_.EffectiveForum()) {
-    add_change(T("论坛服务器", "Forum server"), cfg_.EffectiveForum(),
-               pending.EffectiveForum());
+  const bool all_main_changed =
+      pending.EffectiveMain() != cfg_.EffectiveMain();
+  const bool all_forum_changed =
+      pending.EffectiveForum() != cfg_.EffectiveForum();
+  const bool status_changed =
+      pending.EffectiveStatus() != cfg_.EffectiveStatus();
+  const bool sync_changed =
+      pending.instance.syncUrl != cfg_.instance.syncUrl;
+  const bool main_conflict = all_main_changed && cfg_.HasCredentials();
+  if (main_conflict) pending.instance.mainOverride = cfg_.instance.mainOverride;
+  const bool main_changed =
+      pending.EffectiveMain() != cfg_.EffectiveMain();
+  const bool forum_signed_out = all_forum_changed && !cfg_.forum.Empty();
+  if (all_forum_changed) pending.forum = ForumAccount{};
+
+  if (!main_changed && !status_changed && !all_forum_changed && !sync_changed) {
+    if (main_conflict) {
+      error = T("主服务器地址与当前登录冲突，未保存主服务器；请退出登录后再保存",
+                "The main server conflicts with the signed-in account; sign "
+                "out before saving it");
+      SetStatus(error);
+      return false;
+    }
+    return true;
   }
 
-  if (changes.empty()) return true;
-  // Reuse the normal confirmation flow: a new forum address is probed with
-  // the current token and the user still confirms before anything is saved.
-  StartSourceReview(std::move(pending), std::move(changes));
+  const Config previous = cfg_;
+  cfg_.instance = pending.instance;
+  if (all_forum_changed) cfg_.forum = pending.forum;
+  ++instanceGeneration_;
+  if (!cfg_.Save()) {
+    cfg_ = previous;
+    error = T("无法保存配置", "Could not save the configuration");
+    SetStatus(error);
+    return false;
+  }
+  if (main_changed) {
+    ApplyInstanceChange();
+  } else if (all_forum_changed) {
+    extensions_.Reload();
+  }
+  if (main_conflict) {
+    error = T("主服务器地址与当前登录冲突，未保存主服务器；其他变更已保存。"
+              "请退出登录后重新保存主服务器地址",
+              "The main server conflicts with the signed-in account, so it "
+              "was not saved; other changes were saved. Sign out, then save "
+              "the main server again");
+    SetStatus(error);
+    return false;
+  }
+  if (forum_signed_out) {
+    SetStatus(T("地址已保存；论坛地址已更改，请重新登录论坛",
+                "Addresses saved; the forum address changed, sign in to the "
+                "forum again"));
+  } else {
+    SetStatus(T("地址已保存", "Addresses saved"));
+  }
   return true;
 }
 
@@ -1332,69 +1465,22 @@ void App::StartSourceReview(Config pending,
 
 void App::ProbeSourceReview() {
   if (sourceReview_.busy) return;
-  const int generation = ++sourceReview_.generation;
-  const bool need_spark =
+  ++sourceReview_.generation;
+  const bool main_conflict =
       sourceReview_.pending.EffectiveMain() != cfg_.EffectiveMain() &&
-      sourceReview_.pending.HasCredentials();
-  const bool need_forum =
-      sourceReview_.pending.EffectiveForum() != cfg_.EffectiveForum() &&
-      !sourceReview_.pending.forum.Empty();
-
-  sourceReview_.spark_probe = need_spark ? -2 : 2;
-  sourceReview_.forum_probe = need_forum ? -2 : 2;
+      cfg_.HasCredentials();
+  sourceReview_.spark_probe = main_conflict ? 0 : 2;
+  sourceReview_.forum_probe = 2;
+  sourceReview_.logged_out_spark = false;
+  sourceReview_.logged_out_forum = false;
   sourceReview_.message.clear();
-  if (!need_spark && !need_forum) {
-    sourceReview_.busy = false;
-    return;
-  }
-
-  sourceReview_.busy = true;
-  const Config snapshot = sourceReview_.pending;
-  worker_.Submit([this, snapshot, need_spark, need_forum, generation] {
-    int spark = 2;
-    int forum = 2;
-    if (need_spark) {
-      spark = ProbeCredential(snapshot.EffectiveMain(), snapshot);
-    }
-    if (need_forum) {
-      if (snapshot.forum.token.empty()) {
-        // Anonymous forum: there is no token to validate.
-        forum = 1;
-      } else {
-        std::string error;
-        if (ForumTokenWorks(snapshot.EffectiveForum(), snapshot.insecure,
-                            snapshot.forum.token, error)) {
-          forum = 1;
-        } else if (error.find("401") != std::string::npos ||
-                   error.find("403") != std::string::npos) {
-          forum = 0;
-        } else {
-          forum = -1;
-        }
-      }
-    }
-    worker_.Post([this, generation, spark, forum] {
-      if (generation != sourceReview_.generation) return;
-      sourceReview_.spark_probe = spark;
-      sourceReview_.forum_probe = forum;
-      sourceReview_.busy = false;
-    });
-  });
+  sourceReview_.busy = false;
 }
 
-bool App::SourceReviewBlocked() const {
-  if (sourceReview_.busy) return true;
-  return sourceReview_.spark_probe < 1 || sourceReview_.forum_probe < 1;
-}
+bool App::SourceReviewBlocked() const { return sourceReview_.busy; }
 
 void App::ApplySourceReview() {
   if (sourceReview_.busy) return;
-  if (sourceReview_.spark_probe < 1 || sourceReview_.forum_probe < 1) {
-    sourceReview_.message =
-        T("登录凭据尚未验证通过，请先退出失效的登录或重试",
-          "The credentials are not verified; sign out or retry first");
-    return;
-  }
   if (sourceReview_.base_generation != instanceGeneration_) {
     sourceReview_.message =
         T("服务源已在后台更新，请取消后重新编辑",
@@ -1402,30 +1488,48 @@ void App::ApplySourceReview() {
     return;
   }
 
-  const bool need_login = sourceReview_.logged_out_spark ||
-                          sourceReview_.logged_out_forum;
-  const bool spark_first = sourceReview_.logged_out_spark;
+  const bool all_main_changed =
+      sourceReview_.pending.EffectiveMain() != cfg_.EffectiveMain();
+  const bool main_conflict = all_main_changed && cfg_.HasCredentials();
+  const bool all_forum_changed =
+      sourceReview_.pending.EffectiveForum() != cfg_.EffectiveForum();
+  const bool forum_signed_out = all_forum_changed && !cfg_.forum.Empty();
 
-  cfg_ = sourceReview_.pending;
+  Config next = sourceReview_.pending;
+  if (main_conflict) next.instance.mainOverride = cfg_.instance.mainOverride;
+  if (all_forum_changed) next.forum = ForumAccount{};
+  const Config previous = cfg_;
+  cfg_ = next;
   ++instanceGeneration_;
-  SaveConfig();
+  if (!cfg_.Save()) {
+    cfg_ = previous;
+    sourceReview_.message = T("无法保存配置", "Could not save the configuration");
+    return;
+  }
   ApplyInstanceChange();
 
+  const std::string desired_main =
+      main_conflict ? sourceReview_.pending.instance.mainOverride.value_or("")
+                    : cfg_.instance.mainOverride.value_or("");
   settings_.sync = cfg_.instance.syncUrl;
-  settings_.main = cfg_.instance.mainOverride.value_or("");
+  settings_.main = desired_main;
   settings_.status = cfg_.instance.statusOverride.value_or("");
   settings_.forum = cfg_.instance.forumOverride.value_or("");
-  settings_.message = T("已保存变更", "Changes saved");
   mode_ = Mode::InstanceSettings;
 
-  if (need_login) {
-    loginMenu_.selected = spark_first ? 0 : 1;
-    mode_ = Mode::LoginMenu;
-    SetStatus(spark_first
-                  ? T("主服务器已切换，请重新登录 Spark ORG",
-                      "Main server switched; sign in to Spark ORG again")
-                  : T("论坛服务器已切换，请重新登录论坛",
-                      "Forum server switched; sign in to the forum again"));
+  if (main_conflict) {
+    settings_.message = T(
+        "主服务器地址与当前登录冲突，未保存主服务器；其他变更已保存。"
+        "请退出登录后重新保存主服务器地址",
+        "The main server conflicts with the signed-in account, so it was not "
+        "saved; other changes were saved. Sign out, then save the main "
+        "server again");
+  } else if (forum_signed_out) {
+    settings_.message = T("已保存变更；论坛地址已更改，请重新登录论坛",
+                          "Changes saved; the forum address changed, sign in "
+                          "to the forum again");
+  } else {
+    settings_.message = T("已保存变更", "Changes saved");
   }
   sourceReview_ = SourceReviewState{};
 }
@@ -1470,6 +1574,7 @@ bool App::SyncServiceSource(std::string& error) {
       [this](const InstanceSyncApply& applied) {
         syncing_ = false;
         settings_.syncing = false;
+        if (applied.stale) return;
 
         std::string outcome;
         if (!applied.ok) {
@@ -1481,28 +1586,32 @@ bool App::SyncServiceSource(std::string& error) {
 
           if (applied.mainChanged) {
             ApplyInstanceChange();
-            outcome = T("已同步；主服务器: ", "Synced; main server: ") +
-                      applied.mainUrl;
-          } else if (applied.mainRejected) {
-            outcome = T(
-                "已同步；新主服务器不接受旧令牌，已保留原地址。请先在设置中退出登录",
-                "Synced; the new main server rejected the old token. Sign out "
-                "in Settings first");
+            if (applied.mainSignedOut) {
+              outcome = T("已同步；主服务器已切换并已退出登录，请重新登录: ",
+                          "Synced; main server switched and signed out; sign "
+                          "in again: ") +
+                        applied.mainUrl;
+            } else {
+              outcome = T("已同步；主服务器: ", "Synced; main server: ") +
+                        applied.mainUrl;
+            }
           } else if (applied.mainHeld) {
             outcome = T("已同步；新主服务器不可达，保留原地址",
                         "Synced; new main server unreachable, kept the old "
                         "address");
-          } else if (applied.forumRejected) {
-            outcome = T("已同步；新论坛服务器不接受旧令牌，已保留原论坛地址",
-                        "Synced; the new forum server rejected the old token; "
-                        "kept the old forum address");
-          } else if (applied.forumHeld) {
-            outcome = T("已同步；新论坛服务器不可达，已保留原论坛地址",
-                        "Synced; the new forum server is unreachable; kept the "
-                        "old forum address");
           } else if (applied.forumChanged) {
-            outcome =
-                T("已同步；论坛: ", "Synced; forum: ") + applied.forumUrl;
+            extensions_.Reload();
+            if (applied.forumSignedOut) {
+              outcome = T("已同步；论坛地址已更新，请重新登录论坛: ",
+                          "Synced; forum address updated, sign in again: ") +
+                        applied.forumUrl;
+            } else {
+              outcome =
+                  T("已同步；论坛: ", "Synced; forum: ") + applied.forumUrl;
+            }
+          } else if (applied.statusChanged) {
+            outcome = T("已同步；状态服务器: ", "Synced; status server: ") +
+                      applied.statusUrl;
           } else {
             outcome = T("服务源已同步", "Service source synced");
           }
@@ -1778,8 +1887,10 @@ Element App::SourceReviewView() {
     } else if (probe == 1) {
       text_value = T("可用", "accepted");
     } else if (probe == 0) {
-      text_value = T("被拒绝，需要先退出登录", "rejected; sign out first");
-      tone = Color::Red;
+      text_value = T("与当前登录冲突，本次将跳过主服务器变更",
+                     "conflicts with the signed-in account; the main server "
+                     "change will be skipped");
+      tone = Color::Yellow;
     } else {
       text_value = T("无法连接，暂时不能切换（r 重试）",
                      "unreachable; cannot switch yet (r to retry)");
@@ -1794,22 +1905,19 @@ Element App::SourceReviewView() {
              sourceReview_.spark_probe);
   probe_line(T("论坛令牌", "Forum token"), sourceReview_.forum_probe);
 
-  if (sourceReview_.logged_out_spark) {
-    lines.push_back(text(T("已退出 Spark ORG；应用后进入登录管理",
-                           "Signed out of Spark ORG; login menu opens after apply")) |
-                    dim);
-  }
-  if (sourceReview_.logged_out_forum) {
-    lines.push_back(text(T("已退出论坛；应用后进入登录管理",
-                           "Signed out of the forum; login menu opens after apply")) |
+  if (sourceReview_.pending.EffectiveForum() != cfg_.EffectiveForum() &&
+      !cfg_.forum.Empty()) {
+    lines.push_back(text(T("论坛地址已更改：保存后将退出论坛登录，需要重新登录",
+                           "The forum address changed: saving signs out of the "
+                           "forum, sign in again afterwards")) |
                     dim);
   }
   if (!sourceReview_.message.empty()) {
     lines.push_back(text(sourceReview_.message) | color(Color::Yellow));
   }
   lines.push_back(separator());
-  lines.push_back(text(T("Enter 应用   O 退出失效登录   r 重新检查   Esc 取消",
-                         "Enter apply   O sign out invalid session   r retry   Esc cancel")) |
+  lines.push_back(text(T("Enter 应用   Esc 取消",
+                         "Enter apply   Esc cancel")) |
                   dim);
   return vbox(std::move(lines)) | border;
 }
@@ -1958,7 +2066,7 @@ Element App::PasswordLoginView() {
     lines.push_back(
         text(T("两步验证", "Two-factor authentication")) | bold);
     lines.push_back(separator());
-    lines.push_back(field(0, T("用户名 / 邮箱", "Username / email"),
+    lines.push_back(field(0, T("用户名", "Username"),
                           passwordLogin_.username, false, false));
     lines.push_back(field(2, T("验证码 / 恢复码", "Code / recovery code"),
                           passwordLogin_.code, false, true));
@@ -1973,7 +2081,7 @@ Element App::PasswordLoginView() {
                "stored by default; a personal token is optional.")) |
         dim);
     lines.push_back(separator());
-    lines.push_back(field(0, T("用户名 / 邮箱", "Username / email"),
+    lines.push_back(field(0, T("用户名", "Username"),
                           passwordLogin_.username, false, true));
     lines.push_back(field(1, T("密码", "Password"), passwordLogin_.password,
                           true, true));
@@ -4774,30 +4882,6 @@ bool App::HandleSourceReviewKey(Event event) {
   }
   if (event == Event::Character('r')) {
     ProbeSourceReview();
-    return true;
-  }
-  if (event == Event::Character('O')) {
-    bool changed = false;
-    if (sourceReview_.spark_probe == 0) {
-      Logout();
-      sourceReview_.pending.token = {};
-      sourceReview_.pending.session = {};
-      sourceReview_.spark_probe = 2;
-      sourceReview_.logged_out_spark = true;
-      changed = true;
-    }
-    if (sourceReview_.forum_probe == 0) {
-      LogoutForum();
-      sourceReview_.pending.forum = {};
-      sourceReview_.forum_probe = 2;
-      sourceReview_.logged_out_forum = true;
-      changed = true;
-    }
-    sourceReview_.message =
-        changed ? T("已退出失效登录；按 Enter 应用变更",
-                    "Invalid session signed out; press Enter to apply")
-                : T("没有需要退出的失效登录",
-                    "No invalid session to sign out");
     return true;
   }
   if (sourceReview_.busy) return true;

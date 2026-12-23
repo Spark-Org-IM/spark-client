@@ -9,3 +9,4 @@ Terminal=false
 Categories=Network;News;InstantMessaging;
 Keywords=spark;news;forum;gtk;org;
 StartupNotify=true
+X-GNOME-UsesNotifications=true

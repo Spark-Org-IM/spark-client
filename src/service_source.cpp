@@ -108,7 +108,7 @@ ServiceSourceResult ParseServiceSource(const std::string& body) {
   ServiceSourceResult result;
   result.value.home = NormalizeUrl(homeText);
   result.value.status = NormalizeUrl(statusText);
-  result.value.forum = NormalizeUrl(forumText);
+  result.value.forum = NormalizeForumUrl(forumText);
   if (!result.value.home && !result.value.status && !result.value.forum) {
     return Failure("同步源没有 home_domain、services.STATUS 或 services.FORUM");
   }
@@ -161,6 +161,24 @@ int ProbeCredential(const std::string& baseUrl, const Config& cfg) {
   return 0;
 }
 
+namespace {
+
+// Best-effort revocation of the stored main-site credentials on the old
+// server before they are dropped after a server switch.
+void RevokeOldMainCredentials(const std::string& oldBase, const Config& cfg) {
+  if (oldBase.empty() || !cfg.HasCredentials()) return;
+  if (!cfg.token.Empty() && !cfg.token.id.empty()) {
+    ApiClient tokenClient(oldBase, cfg.insecure, cfg.token.plaintext);
+    tokenClient.RevokeToken(cfg.token.id);
+  }
+  if (!cfg.session.Empty()) {
+    ApiClient sessionClient(oldBase, cfg.insecure);
+    sessionClient.LogoutSession(cfg.session.cookie);
+  }
+}
+
+}  // namespace
+
 SyncOutcome SyncInstanceConfig(Config& cfg) {
   SyncOutcome outcome;
   const std::string oldMain = cfg.instance.EffectiveMain();
@@ -190,10 +208,14 @@ SyncOutcome SyncInstanceConfig(Config& cfg) {
           cfg.instance.autoMain = home;
           break;
         case 0:
-          // Never drop the session silently: keep the old address until the
-          // user signs out through the source-review flow.
-          outcome.mainHeld = true;
+          // The new server refused the old credential. Revoke it on the old
+          // server, clear local state and switch; the user signs in again.
+          RevokeOldMainCredentials(oldMain, cfg);
+          cfg.token = StoredToken{};
+          cfg.session = StoredSession{};
+          cfg.instance.autoMain = home;
           outcome.mainRejected = true;
+          outcome.mainSignedOut = true;
           break;
         default:
           outcome.mainHeld = true;
@@ -209,20 +231,21 @@ SyncOutcome SyncInstanceConfig(Config& cfg) {
   }
 
   if (fetched.value.forum) {
-    // The forum has its own Flarum session; never reuse the Spark token.
+    // The forum token is independent of the main-site account and belongs to
+    // the old forum server. When the effective forum changes, accept the new
+    // address and clear the local forum login instead of probing the new
+    // server with an old token.
     const std::string forum = *fetched.value.forum;
-    if (cfg.instance.ForumIsManual() || forum == oldForum ||
-        cfg.forum.Empty()) {
-      // A manual forum override wins; refresh the fallback without probing.
+    if (cfg.instance.ForumIsManual()) {
+      // A manual forum override wins; refresh the fallback only.
+      cfg.instance.autoForum = forum;
+    } else if (forum == oldForum) {
       cfg.instance.autoForum = forum;
     } else {
-      std::string error;
-      if (ForumTokenWorks(forum, cfg.insecure, cfg.forum.token, error)) {
-        cfg.instance.autoForum = forum;
-      } else {
-        outcome.forumHeld = true;
-        outcome.forumRejected = error.find("401") != std::string::npos ||
-                                error.find("403") != std::string::npos;
+      cfg.instance.autoForum = forum;
+      if (!cfg.forum.Empty()) {
+        cfg.forum = ForumAccount{};
+        outcome.forumSignedOut = true;
       }
     }
   }

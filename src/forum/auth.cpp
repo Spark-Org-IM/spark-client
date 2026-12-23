@@ -28,6 +28,15 @@ void SplitBaseUrl(const std::string& baseUrl, std::string& origin,
     prefix = match[4].str();
     while (!prefix.empty() && prefix.back() == '/') prefix.pop_back();
   }
+  // Tolerate a stored forum address that still ends in /api. The endpoints
+  // below append /api/... themselves, so leaving it would double the prefix.
+  if (prefix.size() >= 4) {
+    const std::string tail = prefix.substr(prefix.size() - 4);
+    if (tail == "/api" || tail == "/API" || tail == "/Api" || tail == "/aPI") {
+      prefix.erase(prefix.size() - 4);
+      while (!prefix.empty() && prefix.back() == '/') prefix.pop_back();
+    }
+  }
 }
 
 ApiError NetworkError(httplib::Error error) {

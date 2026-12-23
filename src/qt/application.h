@@ -7,6 +7,7 @@
 #include <QStackedWidget>
 
 class QPushButton;
+class QSystemTrayIcon;
 class QVBoxLayout;
 
 #include <atomic>
@@ -51,6 +52,9 @@ class Application : public QObject {
   void Toast(const std::string& message);
   void DrainPluginNotifications();
   void ShowSettings();
+  void UpdateTray();
+  void ShowTrayMessage(const std::string& title, const std::string& body,
+                       int level);
   void StartStartupSync();
   void ApplyInstanceChange();
   void RefreshPages();
@@ -58,11 +62,11 @@ class Application : public QObject {
   // "leave unchanged"; an engaged optional with an empty string clears the
   // override. `sync` empty falls back to kDefaultSyncUrl. A new forum address
   // is probed with the current token before the change is committed.
-  void SaveInstanceOverrides(std::optional<std::string> main,
+  bool SaveInstanceOverrides(std::optional<std::string> main,
                              std::optional<std::string> status,
                              std::optional<std::string> forum,
-                             std::optional<std::string> sync = std::nullopt);
-  void CommitInstanceOverrides(const Config& pending);
+                             std::optional<std::string> sync = std::nullopt,
+                             std::string* error = nullptr);
   // Shared by the settings "Sync now" button and the plugin instance bridge.
   // Returns false with `error` when a sync is already running or cannot start;
   // on success the outcome is reported through Toast and ApplyInstanceChange.
@@ -125,6 +129,10 @@ class Application : public QObject {
   QWidget* collapsed_page_ = nullptr;
   QPushButton* sidebar_toggle_ = nullptr;
   QDialog* settings_dialog_ = nullptr;
+  QSystemTrayIcon* tray_ = nullptr;
+  // Set when the user explicitly quits (tray menu / about to quit) so the
+  // window close event is no longer intercepted and hidden to the tray.
+  bool quitting_ = false;
   // Title of the collapsed entry last opened, shown on the "Collapsed" row.
   std::string last_collapsed_id_;
   // True while the window is narrower than the breakpoint; only used to

@@ -54,6 +54,7 @@ class ExtensionPage : public Page {
   void RunPageShortcut(const std::string& id);
   static void OnImportPgp(GtkButton* button, gpointer data);
   static void OnReply(GtkButton* button, gpointer data);
+  static void OnFormButton(GtkButton* button, gpointer data);
   static void OnSubmit(GtkButton* button, gpointer data);
   static void OnRetry(GtkButton* button, gpointer data);
   static void OnLoadMore(GtkButton* button, gpointer data);

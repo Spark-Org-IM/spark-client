@@ -71,6 +71,7 @@ class ExtensionView {
     std::vector<std::string> values;
     std::vector<std::size_t> cursors;
     int field = 0;
+    int token = 0;
     std::string pluginId;
     std::string message;
   };
@@ -79,7 +80,7 @@ class ExtensionView {
   void LoadView(const std::string& item, const std::string& next);
   void RunPageShortcut(const std::string& id);
   void OpenItem(int index);
-  void OpenForm();
+  void OpenForm(int index = 0);
   void SubmitForm();
   void Back();
   bool HandleFormKey(const ftxui::Event& event);
@@ -129,6 +130,7 @@ class ExtensionView {
   int rows_ = 24;
 
   FormState form_;
+  int formToken_ = 0;
 };
 
 }  // namespace spark

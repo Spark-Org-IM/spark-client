@@ -25,6 +25,7 @@ class ExtensionPage : public Page {
   GtkWidget* Widget() override;
   std::string Title() const override { return title_; }
   const char* Id() const override { return id_.c_str(); }
+  const std::string& PluginId() const { return plugin_id_; }
 
   void OnShown() override;
   void Refresh() override;

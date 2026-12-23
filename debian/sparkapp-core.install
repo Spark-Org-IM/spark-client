@@ -3,3 +3,4 @@ usr/lib/*/libsparkapp-core.so*
 usr/share/icons/hicolor/scalable/apps/spark-tui.svg
 usr/include/spark-client/plugin/*
 usr/bin/spark-extcfg
+usr/share/dbus-1/services/org.sparkorg.Spark.Push.service

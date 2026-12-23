@@ -106,6 +106,7 @@ void ApplyRoot(Config& cfg, const toml::table& root) {
   cfg.token = StoredToken{};
   cfg.session = StoredSession{};
   cfg.forum = ForumAccount{};
+  cfg.push = UnifiedPushConfig{};
   cfg.shortcuts.clear();
   cfg.pluginsDisabled.clear();
   cfg.topBar.clear();
@@ -187,6 +188,49 @@ void ApplyRoot(Config& cfg, const toml::table& root) {
           pref.collapsed = *collapsed;
         }
         if (!pref.id.empty()) cfg.topBar.push_back(std::move(pref));
+      }
+    }
+  }
+
+  if (const toml::table* push = root["push"].as_table()) {
+    cfg.push.enabled = ReadBool(*push, "enabled", cfg.push.enabled);
+    cfg.push.prompted = ReadBool(*push, "prompted", cfg.push.prompted);
+    if (const auto value = ReadText(*push, "distributor")) {
+      cfg.push.distributor = *value;
+    }
+    if (const auto value = ReadText(*push, "token")) {
+      cfg.push.token = *value;
+    }
+    if (const auto value = ReadText(*push, "endpoint")) {
+      cfg.push.endpoint = *value;
+    }
+    if (const auto value = (*push)["hook_id"].value<long long>()) {
+      cfg.push.hookId = *value;
+    }
+    if (const auto value = ReadText(*push, "hook_endpoint")) {
+      cfg.push.hookEndpoint = *value;
+    }
+    if (const auto value = ReadText(*push, "hook_secret")) {
+      cfg.push.hookSecret = *value;
+    }
+    if (const auto value = ReadText(*push, "last_error")) {
+      cfg.push.lastError = *value;
+    }
+    if (const auto value = (*push)["last_message_at"].value<long long>()) {
+      cfg.push.lastMessageAt = *value;
+    }
+    if (const toml::array* old = (*push)["old_endpoints"].as_array()) {
+      for (const auto& node : *old) {
+        if (const auto item = node.value<std::string>(); item && !item->empty()) {
+          cfg.push.oldEndpoints.push_back(*item);
+        }
+      }
+    }
+    if (const toml::array* seen = (*push)["seen_ids"].as_array()) {
+      for (const auto& node : *seen) {
+        if (const auto item = node.value<std::string>(); item && !item->empty()) {
+          cfg.push.seenIds.push_back(*item);
+        }
       }
     }
   }
@@ -347,6 +391,54 @@ toml::table BuildRoot(const Config& cfg) {
     toml::table topbar;
     topbar.insert_or_assign("items", std::move(items));
     root.insert_or_assign("topbar", std::move(topbar));
+  }
+
+  const bool has_push =
+      cfg.push.enabled || cfg.push.prompted ||
+      !cfg.push.distributor.empty() || !cfg.push.token.empty() ||
+      !cfg.push.endpoint.empty() || cfg.push.hookId > 0 ||
+      !cfg.push.hookEndpoint.empty() || !cfg.push.hookSecret.empty() ||
+      !cfg.push.lastError.empty() || cfg.push.lastMessageAt > 0 ||
+      !cfg.push.oldEndpoints.empty() || !cfg.push.seenIds.empty();
+  if (has_push) {
+    toml::table push;
+    push.insert_or_assign("enabled", cfg.push.enabled);
+    push.insert_or_assign("prompted", cfg.push.prompted);
+    if (!cfg.push.distributor.empty()) {
+      push.insert_or_assign("distributor", cfg.push.distributor);
+    }
+    if (!cfg.push.token.empty()) push.insert_or_assign("token", cfg.push.token);
+    if (!cfg.push.endpoint.empty()) {
+      push.insert_or_assign("endpoint", cfg.push.endpoint);
+    }
+    if (cfg.push.hookId > 0) {
+      push.insert_or_assign("hook_id", cfg.push.hookId);
+    }
+    if (!cfg.push.hookEndpoint.empty()) {
+      push.insert_or_assign("hook_endpoint", cfg.push.hookEndpoint);
+    }
+    if (!cfg.push.hookSecret.empty()) {
+      push.insert_or_assign("hook_secret", cfg.push.hookSecret);
+    }
+    if (!cfg.push.lastError.empty()) {
+      push.insert_or_assign("last_error", cfg.push.lastError);
+    }
+    if (cfg.push.lastMessageAt > 0) {
+      push.insert_or_assign("last_message_at", cfg.push.lastMessageAt);
+    }
+    if (!cfg.push.oldEndpoints.empty()) {
+      toml::array old;
+      for (const std::string& value : cfg.push.oldEndpoints) old.push_back(value);
+      push.insert_or_assign("old_endpoints", std::move(old));
+    }
+    if (!cfg.push.seenIds.empty()) {
+      toml::array seen;
+      for (const std::string& value : cfg.push.seenIds) seen.push_back(value);
+      push.insert_or_assign("seen_ids", std::move(seen));
+    }
+    // Keep the table only when there is something to persist. This still
+    // writes defaults for a user who explicitly declined the prompt.
+    root.insert_or_assign("push", std::move(push));
   }
 
   if (!cfg.forum.Empty()) {

@@ -92,6 +92,26 @@ struct ShortcutBinding {
   std::string key;
 };
 
+// Linux UnifiedPush registration. The endpoint is a capability URL, so the
+// whole file stays 0600; the connection token is only shared with the local
+// distributor over the session bus.
+struct UnifiedPushConfig {
+  bool enabled = false;
+  // True after the user answered the post-login prompt (or changed the switch
+  // in Settings), so the prompt is never shown again on every sign-in.
+  bool prompted = false;
+  std::string distributor;  // org.unifiedpush.Distributor.<id>
+  std::string token;        // connection token (UUIDv4) shared with it
+  std::string endpoint;     // current endpoint URL
+  long long hookId = 0;     // site hook recorded by this installation
+  std::string hookEndpoint; // endpoint that hookId was created for
+  std::vector<std::string> oldEndpoints; // endpoints this install used before
+  std::string hookSecret;   // returned once on hook creation (unused)
+  std::string lastError;
+  long long lastMessageAt = 0;
+  std::vector<std::string> seenIds; // de-duplication ring, newest last
+};
+
 struct Config {
   InstanceConfig instance;
   std::string language;
@@ -107,6 +127,7 @@ struct Config {
   bool trayNotifications = true;
   StoredToken token;
   StoredSession session;
+  UnifiedPushConfig push;
   ForumAccount forum;
   // Order and flags of the configurable top bar / navigation entries.
   std::vector<TopBarPref> topBar;

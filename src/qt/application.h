@@ -19,6 +19,7 @@ class QVBoxLayout;
 #include "api/client.h"
 #include "config.h"
 #include "plugin/host.h"
+#include "push/payload.h"
 #include "qt/page.h"
 #include "worker.h"
 
@@ -28,7 +29,8 @@ class Application : public QObject {
  public:
   // `startup_sync` mirrors --no-sync: when false the service source is not
   // fetched on launch, but the settings page can still sync on demand.
-  explicit Application(Config config, bool startup_sync = true);
+  explicit Application(Config config, bool startup_sync = true,
+                       std::string unified_push_open = {});
   ~Application() override;
 
   Application(const Application&) = delete;
@@ -42,6 +44,10 @@ class Application : public QObject {
   void RefreshAuthState();
 
   bool eventFilter(QObject* watched, QEvent* event) override;
+
+  // Handles a notification/approval descriptor produced by
+  // `spark-client --unifiedpush-open`.
+  void OpenUnifiedPush(const std::string& json);
 
  private:
   void BuildWindow();
@@ -84,6 +90,21 @@ class Application : public QObject {
   void FillTopBarRows(QVBoxLayout* rows);
   void SaveTopBarPrefs();
   void RunGlobalShortcut(const std::string& shortcutId);
+
+  // Linux UnifiedPush (D-Bus Connector2). Registration runs on the worker and
+  // the resulting config is applied back on the UI thread.
+  void HandleUnifiedPushAuthState();
+  void PromptUnifiedPush();
+  void BeginUnifiedPushEnable();
+  void ShowUnifiedPushDistributorDialog(
+      const std::vector<std::string>& available);
+  void StartUnifiedPushRegister(bool enable);
+  void StartUnifiedPushUnregister();
+  void StartUnifiedPushDistributorChange(
+      const std::string& old_distributor);
+  void OpenPushApproval(const PushPayload& payload);
+  void OpenPushNotice(const std::string& id);
+  QWidget* BuildUnifiedPushSettingsSection();
 
   struct TopBarItem {
     enum class Kind { Page, PluginAction };
@@ -139,6 +160,11 @@ class Application : public QObject {
   // detect crossings so a manual toggle is not undone on every resize.
   bool narrow_ = false;
   std::string current_page_ = "me";
+  std::string pending_push_open_;
+  bool push_busy_ = false;
+  bool push_prompt_open_ = false;
+  bool push_auth_active_ = false;
+  int push_generation_ = 0;
 };
 
 }  // namespace spark::qt

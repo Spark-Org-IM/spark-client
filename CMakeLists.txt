@@ -158,8 +158,19 @@ set(SPARK_CORE_SOURCES
   src/ui/render_detail.cpp
   src/plugin/host.cpp
   src/plugin/store.cpp
+  src/push/payload.cpp
+  src/push/hook.cpp
+  src/push/process.cpp
+  src/push/distributor.cpp
+  src/push/service.cpp
+  src/push/relay.cpp
+  src/push/click.cpp
   src/topbar.cpp
 )
+if(UNIX AND NOT APPLE)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(DBUS1 REQUIRED IMPORTED_TARGET dbus-1)
+endif()
 if(UNIX AND NOT APPLE)
   add_library(spark_core SHARED ${SPARK_CORE_SOURCES})
   set_target_properties(spark_core PROPERTIES
@@ -175,6 +186,10 @@ target_link_libraries(spark_core PUBLIC spark_json spark_httplib
 target_compile_definitions(spark_core PRIVATE
   SPARK_TUI_VERSION="${PROJECT_VERSION}"
   SPARK_PLUGIN_DIR="${CMAKE_INSTALL_FULL_LIBDIR}/spark-client/plugins")
+if(UNIX AND NOT APPLE)
+  target_link_libraries(spark_core PRIVATE PkgConfig::DBUS1)
+  target_compile_definitions(spark_core PRIVATE SPARK_HAVE_DBUS=1)
+endif()
 target_compile_options(spark_core PRIVATE ${SPARK_TUI_WARNING_FLAGS})
 if(WIN32)
   # OpenUrl uses ShellExecuteA.
@@ -188,6 +203,7 @@ add_executable(spark-tui
   src/main.cpp
   src/ui/app.cpp
   src/ui/extension_view.cpp
+  src/ui/push_ui.cpp
 )
 target_link_libraries(spark-tui PRIVATE
   spark_core ftxui::screen ftxui::dom ftxui::component)
@@ -239,6 +255,7 @@ if(SPARK_TUI_BUILD_GTK)
     src/gtk/extension_page.cpp
     src/gtk/pages/me_page.cpp
     src/gtk/pages/plugins_page.cpp
+    src/gtk/push_ui.cpp
   )
   target_link_libraries(spark-gtk PRIVATE
     spark_core
@@ -296,6 +313,7 @@ if(SPARK_TUI_BUILD_QT)
     src/qt/me_page.cpp
     src/qt/notifications.cpp
     src/qt/plugins_page.cpp
+    src/qt/push_ui.cpp
     src/qt/widgets.cpp
   )
 
@@ -392,6 +410,9 @@ install(TARGETS spark_core
 if(UNIX AND NOT APPLE)
   install(TARGETS spark-client
           RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT core)
+  install(FILES packaging/org.sparkorg.Spark.Push.service
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
+          COMPONENT core)
 endif()
 install(TARGETS spark-tui
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT tui)
@@ -419,6 +440,23 @@ if(SPARK_TUI_BUILD_TESTS)
     target_link_libraries(spark-plugin-tests PRIVATE spark_core)
     target_compile_options(spark-plugin-tests PRIVATE ${SPARK_TUI_WARNING_FLAGS})
     add_test(NAME spark-plugin-tests COMMAND spark-plugin-tests)
+  endif()
+
+  if(UNIX AND NOT APPLE)
+    add_executable(spark-push-register-test tests/test_push_register.cpp)
+    target_link_libraries(spark-push-register-test PRIVATE spark_core)
+    target_compile_options(spark-push-register-test PRIVATE
+      ${SPARK_TUI_WARNING_FLAGS})
+    find_package(Python3 COMPONENTS Interpreter)
+    find_program(DBUS_RUN_SESSION dbus-run-session)
+    if(Python3_FOUND AND DBUS_RUN_SESSION)
+      add_test(NAME spark-push-dbus-smoke
+        COMMAND ${DBUS_RUN_SESSION} -- ${Python3_EXECUTABLE}
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_push_dbus.py
+          $<TARGET_FILE:spark-client>
+          $<TARGET_FILE:spark-push-register-test>)
+      set_tests_properties(spark-push-dbus-smoke PROPERTIES TIMEOUT 30)
+    endif()
   endif()
 endif()
 

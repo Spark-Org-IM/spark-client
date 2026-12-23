@@ -51,6 +51,8 @@ class App {
     ShortcutSettings,  // global extension shortcuts (user-bound keys)
     Notifications,     // notification history
     TopBarSettings,    // visibility / collapsed / order of top bar entries
+    UnifiedPushPrompt,    // one-time offer to enable desktop push
+    UnifiedPushSettings,  // Linux UnifiedPush switch / distributor / status
   };
 
   struct LoginState {
@@ -186,6 +188,15 @@ class App {
     std::string message;
   };
 
+  struct UnifiedPushState {
+    int selected = 0;  // 0 switch, 1 distributor, 2 status, 3 register, 4 refresh
+    int promptSelected = 0;
+    bool busy = false;
+    std::string message;
+    std::vector<std::string> distributors;
+    int generation = 0;
+  };
+
   struct SettingsState {
     int selected = 0;  // settings menu entry
     int field = 0;     // 0 sync, 1 main, 2 status, 3 forum
@@ -238,6 +249,17 @@ class App {
   void RefreshCurrent();
   void StartStartupSync();
   void OpenSettings();
+  // Linux UnifiedPush (shared core, see src/push/).
+  void MaybePromptUnifiedPush();
+  void BeginUnifiedPushEnable();
+  void StartUnifiedPushRegister(bool enable);
+  void StartUnifiedPushUnregister();
+  void StartUnifiedPushDistributorChange(
+      const std::string& old_distributor);
+  void RefreshUnifiedPushDistributors();
+  void OpenUnifiedPushSettings();
+  void OpenUnifiedPushDescriptor(const std::string& json);
+  void RespondUnifiedPushPrompt(bool enable);
   void OpenInstanceSettings();
   void OpenPlugins();
   void OpenPluginManager();
@@ -319,6 +341,8 @@ class App {
   ftxui::Element NotificationsView();
   ftxui::Element TopBarStrip();
   ftxui::Element TopBarSettingsView();
+  ftxui::Element UnifiedPushPromptView();
+  ftxui::Element UnifiedPushSettingsView();
   ftxui::Element HelpView();
 
   // Events ------------------------------------------------------------------
@@ -337,6 +361,8 @@ class App {
   bool HandleShortcutSettingsKey(ftxui::Event event);
   bool HandleNotificationsKey(ftxui::Event event);
   bool HandleTopBarSettingsKey(ftxui::Event event);
+  bool HandleUnifiedPushPromptKey(ftxui::Event event);
+  bool HandleUnifiedPushSettingsKey(ftxui::Event event);
   std::string& SettingsField();
 
   Options opts_;
@@ -398,6 +424,8 @@ class App {
   bool syncing_ = false;
 
   SettingsState settings_;
+  UnifiedPushState push_;
+  bool push_auth_active_ = false;
 
   std::string status_;
 };

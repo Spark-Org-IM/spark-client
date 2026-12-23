@@ -12,6 +12,11 @@ struct Options {
   std::string language;
   std::string configPath;
   std::string ui;         // auto / tui / gtk (--ui)
+  // Hidden UnifiedPush helper entry points (spark-client dispatcher).
+  bool unifiedPushBg = false;
+  std::string unifiedPushRelay;
+  std::string unifiedPushClick;
+  std::string unifiedPushOpen;
   bool insecure = false;
   bool noSync = false;
   bool showHelp = false;

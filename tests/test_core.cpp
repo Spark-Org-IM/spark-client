@@ -8,6 +8,8 @@
 #include "api/models.h"
 #include "config.h"
 #include "markdown.h"
+#include "push/distributor.h"
+#include "push/payload.h"
 #include "shortcut.h"
 #include "service_source.h"
 #include "ui/render_detail.h"
@@ -587,6 +589,234 @@ int main() {
     CHECK(spark::ParseMarkdownAction("code", parsed) &&
           parsed == MarkdownAction::Code);
     CHECK(!spark::ParseMarkdownAction("nope", parsed));
+  }
+
+  // UnifiedPush payloads ----------------------------------------------------
+  {
+    CHECK(SafePushLink(" https://spark.example/a ") ==
+          "https://spark.example/a");
+    CHECK(SafePushLink("http://spark.example/b") ==
+          "http://spark.example/b");
+    CHECK(SafePushLink("javascript:alert(1)").empty());
+    CHECK(SafePushLink("file:///etc/passwd").empty());
+    CHECK(SafePushLink("").empty());
+
+    CHECK(NormalizePushLevel("success") == "success");
+    CHECK(NormalizePushLevel(" WARN ") == "warn");
+    CHECK(NormalizePushLevel("danger") == "danger");
+    CHECK(NormalizePushLevel("weird") == "info");
+
+    std::vector<std::string> seen;
+    std::string id = "one";
+    CHECK(RememberPushMessage(id, seen));
+    CHECK(!RememberPushMessage(id, seen));
+    id = "two";
+    CHECK(RememberPushMessage(id, seen));
+    id = "three";
+    CHECK(RememberPushMessage(id, seen));
+    id = "four";
+    CHECK(RememberPushMessage(id, seen, 3));
+    CHECK(seen.size() == 3);
+    CHECK(seen.front() == "two");
+    CHECK(seen.back() == "four");
+    id.clear();
+    CHECK(!RememberPushMessage(id, seen));
+
+    const std::string notice_raw = R"({"event":"notice.publish",)"
+        R"("notice":{"id":42,"titleI18n":{"zh-cn":"标题","en-us":"Title"},)"
+        R"("bodyI18n":{"zh-cn":"内容","en-us":"Body"},"level":"warn",)"
+        R"("link":"https://spark.example/n/42"},"sentAt":"2026-12-24T01:02:03Z"})";
+    const auto notice_zh = ParsePushPayload(notice_raw, "zh-cn");
+    CHECK(notice_zh.has_value());
+    if (notice_zh) {
+      CHECK(notice_zh->id == "n42");
+      CHECK(notice_zh->event == "notice.publish");
+      CHECK(notice_zh->title == "标题");
+      CHECK(notice_zh->body == "内容");
+      CHECK(notice_zh->level == "warn");
+      CHECK(notice_zh->link == "https://spark.example/n/42");
+      CHECK(notice_zh->sentAt == "2026-12-24T01:02:03Z");
+      CHECK(!notice_zh->approval.has_value());
+      CHECK(PushNoticeItemId(*notice_zh) == "notice:42");
+    }
+    const auto notice_en = ParsePushPayload(notice_raw, "en-us");
+    CHECK(notice_en.has_value() && notice_en->title == "Title");
+
+    const std::string approval_raw =
+        R"({"event":"approval.request",)"
+        R"("sentAt":"2026-12-24T01:02:03Z","approval":{"id":7,)"
+        R"("kind":"login","detail":"Browser sign-in","ip":"203.0.113.9",)"
+        R"("userAgent":"Firefox/140","expiresIn":120,)"
+        R"("createdAt":"2026-12-24T01:01:00Z"}})";
+    const auto approval = ParsePushPayload(approval_raw, "zh-cn");
+    CHECK(approval.has_value());
+    if (approval) {
+      CHECK(approval->event == "approval.request");
+      CHECK(approval->approval.has_value());
+      if (approval->approval) {
+        CHECK(approval->approval->id == 7);
+        CHECK(approval->approval->IsLogin());
+        CHECK(approval->approval->detail == "Browser sign-in");
+        CHECK(approval->approval->ip == "203.0.113.9");
+        CHECK(approval->approval->userAgent == "Firefox/140");
+        CHECK(approval->approval->expiresIn == 120);
+      }
+      CHECK(PushNoticeItemId(*approval).empty());
+    }
+    CHECK(!ParsePushPayload(
+               R"({"event":"approval.request","approval":{"id":0,)"
+               R"("detail":"x","expiresIn":30}})",
+               "en-us")
+               .has_value());
+    CHECK(!ParsePushPayload(
+               R"({"event":"approval.request","approval":{"id":1,)"
+               R"("detail":"x","expiresIn":0}})",
+               "en-us")
+               .has_value());
+    CHECK(!ParsePushPayload(
+               R"({"event":"approval.request","approval":{"id":1,)"
+               R"("detail":"","ip":"","expiresIn":30}})",
+               "en-us")
+               .has_value());
+
+    const auto ntfy = ParsePushPayload(
+        R"({"title":"Test push","message":"Hello","level":"danger",)"
+        R"("click":"https://spark.example/x"})",
+        "en-us");
+    CHECK(ntfy.has_value());
+    if (ntfy) {
+      CHECK(ntfy->event == "notice.publish");
+      CHECK(ntfy->title == "Test push");
+      CHECK(ntfy->body == "Hello");
+      CHECK(ntfy->level == "danger");
+      CHECK(ntfy->link == "https://spark.example/x");
+    }
+
+    const auto plain = ParsePushPayload("plain distributor test", "en-us");
+    CHECK(plain.has_value());
+    if (plain) {
+      CHECK(plain->event == "text");
+      CHECK(plain->title == "Spark ORG");
+      CHECK(plain->body == "plain distributor test");
+    }
+    CHECK(!ParsePushPayload("   ", "en-us").has_value());
+
+    // Descriptor JSON shared by the relay, click helper and frontends.
+    if (notice_zh) {
+      const std::string descriptor = PushPayloadToJson(*notice_zh);
+      const nlohmann::json parsed = nlohmann::json::parse(descriptor);
+      CHECK(parsed.value("type", std::string{}) == "notice");
+      const auto round = PushPayloadFromJson(descriptor);
+      CHECK(round.has_value());
+      if (round) {
+        CHECK(round->id == notice_zh->id);
+        CHECK(round->title == notice_zh->title);
+        CHECK(round->body == notice_zh->body);
+        CHECK(round->level == notice_zh->level);
+        CHECK(round->link == notice_zh->link);
+        CHECK(!round->approval.has_value());
+      }
+    }
+    if (approval) {
+      const std::string descriptor = PushPayloadToJson(*approval);
+      const nlohmann::json parsed = nlohmann::json::parse(descriptor);
+      CHECK(parsed.value("type", std::string{}) == "approval");
+      const auto round = PushPayloadFromJson(descriptor);
+      CHECK(round.has_value());
+      if (round && round->approval) {
+        CHECK(round->approval->id == 7);
+        CHECK(round->approval->kind == "login");
+        CHECK(round->approval->detail == "Browser sign-in");
+        CHECK(round->approval->ip == "203.0.113.9");
+        CHECK(round->approval->expiresIn == 120);
+      } else {
+        CHECK(false);
+      }
+    }
+    CHECK(!PushPayloadFromJson("not json").has_value());
+
+    {
+      PushPayload forum;
+      forum.event = "forum.flag";
+      forum.id = "n321";
+      CHECK(PushNoticeItemId(forum) == "notice:321");
+      forum.id = "42";
+      CHECK(PushNoticeItemId(forum) == "notice:42");
+      forum.id = "h0123456789abcdef";
+      CHECK(PushNoticeItemId(forum).empty());
+      forum.id = "not-a-notice";
+      CHECK(PushNoticeItemId(forum).empty());
+    }
+
+    CHECK(NormalizePushApprovalCode(" ab ") == "AB");
+    CHECK(NormalizePushApprovalCode("0f") == "0F");
+    CHECK(NormalizePushApprovalCode("\t9A\n") == "9A");
+    CHECK(NormalizePushApprovalCode("a").empty());
+    CHECK(NormalizePushApprovalCode("abc").empty());
+    CHECK(NormalizePushApprovalCode("zz").empty());
+  }
+
+  // UnifiedPush config + distributor helpers --------------------------------
+  {
+    const std::string path = TempPath("spark-client-push.toml");
+    std::remove(path.c_str());
+    Config cfg;
+    cfg.configPath = path;
+    cfg.push.enabled = true;
+    cfg.push.prompted = true;
+    cfg.push.distributor = "org.unifiedpush.Distributor.ntfy";
+    cfg.push.token = "11111111-2222-4333-8444-555555555555";
+    cfg.push.endpoint = "https://push.example/endpoint";
+    cfg.push.hookId = 12;
+    cfg.push.hookEndpoint = "https://hook.example/old";
+    cfg.push.oldEndpoints = {"https://hook.example/older"};
+    cfg.push.hookSecret = "secret";
+    cfg.push.lastError = "network_error";
+    cfg.push.lastMessageAt = 1766538000;
+    cfg.push.seenIds = {"n1", "n2"};
+    CHECK(cfg.Save());
+    const std::string text = ReadFile(path);
+    CHECK(text.find("[push]") != std::string::npos);
+    CHECK(text.find("org.unifiedpush.Distributor.ntfy") != std::string::npos);
+    const Config loaded = Config::Load(path);
+    CHECK(loaded.push.enabled);
+    CHECK(loaded.push.prompted);
+    CHECK(loaded.push.distributor == cfg.push.distributor);
+    CHECK(loaded.push.token == cfg.push.token);
+    CHECK(loaded.push.endpoint == cfg.push.endpoint);
+    CHECK(loaded.push.hookId == 12);
+    CHECK(loaded.push.hookEndpoint == "https://hook.example/old");
+    CHECK(loaded.push.oldEndpoints.size() == 1);
+    CHECK(loaded.push.oldEndpoints[0] == "https://hook.example/older");
+    CHECK(loaded.push.hookSecret == "secret");
+    CHECK(loaded.push.lastError == "network_error");
+    CHECK(loaded.push.lastMessageAt == 1766538000);
+    CHECK(loaded.push.seenIds.size() == 2);
+    CHECK(loaded.push.seenIds[1] == "n2");
+
+    // Concurrent edits to different push fields merge instead of clobbering.
+    Config first = Config::Load(path);
+    Config second = Config::Load(path);
+    first.push.lastError = "action_required";
+    CHECK(first.Save());
+    second.push.endpoint = "https://push.example/new";
+    CHECK(second.Save());
+    const Config merged = Config::Load(path);
+    CHECK(merged.push.lastError == "action_required");
+    CHECK(merged.push.endpoint == "https://push.example/new");
+    CHECK(merged.push.distributor == cfg.push.distributor);
+    std::remove(path.c_str());
+
+    const std::string token = NewUnifiedPushToken();
+    CHECK(token.size() == 36);
+    CHECK(token[8] == '-' && token[13] == '-' && token[18] == '-' &&
+          token[23] == '-');
+    CHECK(token[14] == '4');
+    CHECK(token.find_first_not_of("0123456789abcdef-") == std::string::npos);
+    CHECK(NewUnifiedPushToken() != token);
+    CHECK(UnifiedPushDistributorLabel("org.unifiedpush.Distributor.ntfy") ==
+          "ntfy");
+    CHECK(UnifiedPushDistributorLabel("plain") == "plain");
   }
 
   if (g_failures != 0) {

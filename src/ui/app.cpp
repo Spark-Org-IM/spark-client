@@ -170,6 +170,10 @@ int App::Run() {
     return HandleEvent(std::move(event));
   });
 
+  if (!opts_.unifiedPushOpen.empty()) {
+    OpenUnifiedPushDescriptor(opts_.unifiedPushOpen);
+  }
+  MaybePromptUnifiedPush();
   StartStartupSync();
 
   screen_.Loop(root);
@@ -461,6 +465,7 @@ void App::OnLoginSuccess(const DeviceToken& token) {
   SetStatus(T("登录成功", "Signed in"));
   LoadMe();
   RefreshAuthUi();
+  MaybePromptUnifiedPush();
 }
 
 void App::CancelLogin() {
@@ -923,6 +928,7 @@ void App::FinishPasswordLogin() {
   mode_ = Mode::Browse;
   SetStatus(T("登录成功（会话）", "Signed in (session)"));
   RefreshAuthUi();
+  MaybePromptUnifiedPush();
 }
 
 void App::MintTokenFromSession(const std::string& cookie, int generation) {
@@ -1084,6 +1090,11 @@ void App::Logout() {
   me_ = nlohmann::json::object();
   SaveConfig();
   RefreshAuthUi();
+  push_auth_active_ = false;
+  if (mode_ == Mode::UnifiedPushPrompt ||
+      mode_ == Mode::UnifiedPushSettings) {
+    mode_ = Mode::Browse;
+  }
   SetStatus(T("已登出", "Signed out"));
 
   if (!cookie.empty()) {
@@ -1851,6 +1862,8 @@ Element App::Content() {
   if (mode_ == Mode::ShortcutSettings) return ShortcutSettingsView();
   if (mode_ == Mode::Notifications) return NotificationsView();
   if (mode_ == Mode::TopBarSettings) return TopBarSettingsView();
+  if (mode_ == Mode::UnifiedPushPrompt) return UnifiedPushPromptView();
+  if (mode_ == Mode::UnifiedPushSettings) return UnifiedPushSettingsView();
   if (mode_ == Mode::SourceReview) return SourceReviewView();
   if (tab_ == Tab::Me) return MeView();
   return extensions_.Render();
@@ -2213,7 +2226,12 @@ Element App::LoginView() {
 
 Element App::SettingsMenuView() {
   Elements rows;
-  for (int i = 0; i < 7; ++i) {
+#ifdef __linux__
+  constexpr int kSettingsItems = 8;
+#else
+  constexpr int kSettingsItems = 7;
+#endif
+  for (int i = 0; i < kSettingsItems; ++i) {
     const bool selected = settings_.selected == i;
     const Decorator style = selected ? Decorator(bold) : Decorator(nothing);
     std::string label;
@@ -2246,7 +2264,7 @@ Element App::SettingsMenuView() {
     } else if (i == 5) {
       label = T("通知", "Notifications");
       value = std::to_string(plugins_.Notifications().size());
-    } else {
+    } else if (i == 6) {
       label = T("快捷键", "Shortcuts");
       const std::vector<PluginShortcut> shortcuts = plugins_.Shortcuts();
       int bound = 0;
@@ -2259,6 +2277,15 @@ Element App::SettingsMenuView() {
         }
       }
       value = std::to_string(bound) + "/" + std::to_string(shortcuts.size());
+    } else {
+      label = T("UnifiedPush 推送", "UnifiedPush notifications");
+      if (push_.busy) {
+        value = T("处理中…", "Working…");
+      } else if (cfg_.push.enabled) {
+        value = T("开", "On");
+      } else {
+        value = T("关", "Off");
+      }
     }
     rows.push_back(hbox({
         text(selected ? "▶ " : "  ") |
@@ -3007,6 +3034,12 @@ bool App::HandleEvent(Event event) {
   if (mode_ == Mode::TopBarSettings) {
     return HandleTopBarSettingsKey(std::move(event));
   }
+  if (mode_ == Mode::UnifiedPushPrompt) {
+    return HandleUnifiedPushPromptKey(std::move(event));
+  }
+  if (mode_ == Mode::UnifiedPushSettings) {
+    return HandleUnifiedPushSettingsKey(std::move(event));
+  }
 
   if (help_) {
     if (event == Event::Escape || event == Event::Character('?')) {
@@ -3184,7 +3217,12 @@ bool App::HandleSettingsMenuKey(Event event) {
   }
   if (event == Event::ArrowUp || event == Event::Character('k') ||
       event == Event::ArrowDown || event == Event::Character('j')) {
-    settings_.selected = (settings_.selected + 1) % 7;
+#ifdef __linux__
+    constexpr int kSettingsItems = 8;
+#else
+    constexpr int kSettingsItems = 7;
+#endif
+    settings_.selected = (settings_.selected + 1) % kSettingsItems;
     return true;
   }
   if (event == Event::Return || event == Event::Character(' ')) {
@@ -3204,8 +3242,12 @@ bool App::HandleSettingsMenuKey(Event event) {
       OpenPluginManager();
     } else if (settings_.selected == 5) {
       OpenNotifications();
-    } else {
+    } else if (settings_.selected == 6) {
       OpenShortcutSettings();
+#ifdef __linux__
+    } else if (settings_.selected == 7) {
+      OpenUnifiedPushSettings();
+#endif
     }
     return true;
   }

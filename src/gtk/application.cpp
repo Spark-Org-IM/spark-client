@@ -154,9 +154,10 @@ struct ForumLoginSettingsData {
 }  // namespace
 
 Application::Application(AdwApplication* app, Config config,
-                         bool startup_sync)
+                         bool startup_sync, std::string unified_push_open)
     : app_(app),
       config_(std::move(config)),
+      pending_push_open_(std::move(unified_push_open)),
       api_(config_.EffectiveMain(), config_.insecure, config_.token.plaintext),
       plugins_(&api_, &config_) {
   // The browser session is the default credential; the token is the fallback
@@ -229,6 +230,12 @@ void Application::Activate() {
   if (window_ == nullptr) {
     BuildWindow();
     StartStartupSync();
+    HandleUnifiedPushAuthState();
+    if (!pending_push_open_.empty()) {
+      const std::string descriptor = std::move(pending_push_open_);
+      pending_push_open_.clear();
+      OpenUnifiedPush(descriptor);
+    }
   }
   gtk_window_present(GTK_WINDOW(window_));
 }
@@ -520,6 +527,7 @@ void Application::RefreshAuthState() {
     const std::string id = page->Id();
     if (id != "me" && id != "plugins") page->Refresh();
   }
+  if (window_ != nullptr) HandleUnifiedPushAuthState();
 }
 
 void Application::BuildPages() {
@@ -714,6 +722,8 @@ void Application::InstallActions() {
       {"quit", &Application::OnQuit, nullptr, nullptr, nullptr, {0, 0, 0}},
       {"refresh", &Application::OnRefresh, nullptr, nullptr, nullptr,
        {0, 0, 0}},
+      {"unifiedpush-open", &Application::OnUnifiedPushOpen, "s", nullptr,
+       nullptr, {0, 0, 0}},
   };
   g_action_map_add_action_entries(G_ACTION_MAP(app_), entries,
                                   G_N_ELEMENTS(entries), this);
@@ -1594,6 +1604,10 @@ void Application::ShowSettings() {
   adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
                            ADW_PREFERENCES_GROUP(notify_group));
 
+  adw_preferences_page_add(ADW_PREFERENCES_PAGE(page),
+                           ADW_PREFERENCES_GROUP(
+                               BuildUnifiedPushSettingsGroup()));
+
   GtkWidget* appearance = adw_preferences_group_new();
   adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(appearance),
                                   T(ctx, "外观", "Appearance").c_str());
@@ -2123,6 +2137,16 @@ void Application::OnRowActivated(GtkListBox*, GtkListBoxRow* row,
 
 void Application::OnSettings(GSimpleAction*, GVariant*, gpointer data) {
   static_cast<Application*>(data)->ShowSettings();
+}
+
+void Application::OnUnifiedPushOpen(GSimpleAction*, GVariant* parameter,
+                                    gpointer data) {
+  auto* self = static_cast<Application*>(data);
+  self->Activate();
+  if (parameter == nullptr || !g_variant_is_of_type(parameter, G_VARIANT_TYPE_STRING)) {
+    return;
+  }
+  self->OpenUnifiedPush(g_variant_get_string(parameter, nullptr));
 }
 
 void Application::OnAbout(GSimpleAction*, GVariant*, gpointer data) {

@@ -40,7 +40,9 @@ jobs:
           exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build libssl-dev libsqlite3-dev dpkg-dev patchelf file
+            build-essential cmake ninja-build libssl-dev libsqlite3-dev \
+            libdbus-1-dev dbus python3-dbus python3-gi \
+            dpkg-dev patchelf file
 
       - name: Install GTK / Qt packaging dependencies
         run: |
@@ -530,7 +532,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build libssl-dev libsqlite3-dev \
-            dpkg-dev libgtk-4-dev libadwaita-1-dev qt6-base-dev pkg-config
+            libdbus-1-dev dpkg-dev libgtk-4-dev libadwaita-1-dev \
+            qt6-base-dev pkg-config
 
       - name: Configure with every frontend
         run: |
@@ -565,7 +568,8 @@ jobs:
             case "$pkg" in
               sparkapp-core)
                 echo "$files" | grep -q '\./usr/bin/spark-client'
-                echo "$files" | grep -q 'libsparkapp-core\.so' ;;
+                echo "$files" | grep -q 'libsparkapp-core\.so'
+                echo "$files" | grep -q 'dbus-1/services/org.sparkorg.Spark.Push.service' ;;
               sparkapp-tui)
                 echo "$files" | grep -q '\./usr/bin/spark-tui'
                 case "$deps" in
@@ -640,7 +644,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build libssl-dev libsqlite3-dev \
-            libgtk-4-dev libadwaita-1-dev pkg-config
+            libdbus-1-dev libgtk-4-dev libadwaita-1-dev pkg-config
 
       - name: Configure GTK frontend
         if: steps.detect.outputs.present == 'true'
@@ -694,7 +698,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build libssl-dev libsqlite3-dev \
-            qt6-base-dev
+            libdbus-1-dev qt6-base-dev
 
       - name: Configure Qt frontend
         if: steps.detect.outputs.present == 'true'

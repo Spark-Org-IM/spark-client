@@ -163,10 +163,12 @@ bool TextInputHasFocus() {
 
 }  // namespace
 
-Application::Application(Config config, bool startup_sync)
+Application::Application(Config config, bool startup_sync,
+                         std::string unified_push_open)
     : config_(std::move(config)),
       api_(config_.EffectiveMain(), config_.insecure, config_.token.plaintext),
       plugins_(&api_, &config_) {
+  pending_push_open_ = std::move(unified_push_open);
   // The browser session is the default credential; the token is the fallback
   // after it expires. Both come from the same config file.
   api_.SetSession(config_.session.cookie);
@@ -237,6 +239,12 @@ void Application::Activate() {
   if (window_ == nullptr) {
     BuildWindow();
     StartStartupSync();
+    HandleUnifiedPushAuthState();
+    if (!pending_push_open_.empty()) {
+      const std::string descriptor = std::move(pending_push_open_);
+      pending_push_open_.clear();
+      OpenUnifiedPush(descriptor);
+    }
   }
   window_->show();
   window_->raise();
@@ -529,6 +537,7 @@ void Application::RefreshAuthState() {
     const std::string id = page->Id();
     if (id != "me" && id != "plugins") page->Refresh();
   }
+  if (window_ != nullptr) HandleUnifiedPushAuthState();
 }
 
 void Application::BuildPages() {
@@ -1984,6 +1993,9 @@ void Application::ShowSettings() {
     accounts->addRow(forum_row);
   }
   layout->addLayout(accounts);
+#ifdef Q_OS_LINUX
+  layout->addWidget(BuildUnifiedPushSettingsSection());
+#endif
 
   layout->addStretch(1);
   scroll->setWidget(body);

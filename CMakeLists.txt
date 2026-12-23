@@ -319,15 +319,16 @@ if(SPARK_TUI_BUILD_QT)
     set_target_properties(spark-qt-app PROPERTIES
       OUTPUT_NAME sparkqt
       PREFIX "")
-    target_link_libraries(spark-qt-app PRIVATE spark_core Qt6::Widgets)
+    target_link_libraries(spark-qt-app PRIVATE spark_core Qt6::Widgets
+      windowsapp shell32)
     if(SPARK_CPPWINRT_INCLUDE_DIR)
       target_include_directories(spark-qt-app PRIVATE
         "${SPARK_CPPWINRT_INCLUDE_DIR}")
-      target_link_libraries(spark-qt-app PRIVATE windowsapp)
       target_compile_definitions(spark-qt-app PRIVATE SPARK_HAVE_WINRT=1)
       message(STATUS "Qt: Windows toast via C++/WinRT (${SPARK_CPPWINRT_INCLUDE_DIR})")
     else()
-      message(STATUS "Qt: C++/WinRT headers not found; using tray notifications")
+      message(STATUS "Qt: C++/WinRT include dir not located; the compiler's "
+        "own header detection is used when available")
     endif()
     target_compile_definitions(spark-qt-app PRIVATE
       SPARK_TUI_VERSION="${PROJECT_VERSION}"

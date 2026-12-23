@@ -3,16 +3,19 @@
 #include <string>
 
 #if defined(_WIN32)
-#if defined(__has_include)
+#if defined(SPARK_HAVE_WINRT)
+#define SPARK_WINRT_ENABLED 1
+#elif defined(__has_include)
 #if __has_include(<winrt/Windows.UI.Notifications.h>) && \
     __has_include(<winrt/Windows.Data.Xml.Dom.h>)
-#define SPARK_HAVE_WINRT 1
+#define SPARK_WINRT_ENABLED 1
 #endif
 #endif
 #endif
 
-#if defined(_WIN32) && defined(SPARK_HAVE_WINRT)
+#if defined(_WIN32) && defined(SPARK_WINRT_ENABLED)
 #include <windows.h>
+#include <shobjidl.h>
 
 #include <winrt/Windows.Data.Xml.Dom.h>
 #include <winrt/Windows.UI.Notifications.h>
@@ -137,7 +140,7 @@ bool ShowWithNotifySend(const std::string& title, const std::string& body,
 }
 #endif
 
-#if defined(_WIN32) && defined(SPARK_HAVE_WINRT)
+#if defined(_WIN32) && defined(SPARK_WINRT_ENABLED)
 std::wstring EscapeXml(const std::wstring& input) {
   std::wstring out;
   out.reserve(input.size());
@@ -203,7 +206,8 @@ bool ShowSystemNotification(const std::string& title,
                             const std::string& body, int level) {
   if (title.empty() && body.empty()) return false;
 #if defined(_WIN32)
-#if defined(SPARK_HAVE_WINRT)
+#if defined(SPARK_WINRT_ENABLED)
+  (void)level;
   return ShowWindowsToast(title, body);
 #else
   (void)level;

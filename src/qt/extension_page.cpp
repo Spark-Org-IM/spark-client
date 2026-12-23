@@ -137,10 +137,10 @@ QWidget* MakeMarkdownToolbar(QPlainTextEdit* edit, const PageContext& ctx) {
     auto* button = new QPushButton(label);
     button->setCursor(Qt::PointingHandCursor);
     button->setToolTip(Q(T(ctx, spec.zh, spec.en)));
-    connect(button, &QPushButton::clicked, edit,
-            [edit, action = spec.action] {
-              ApplyMarkdownToPlainTextEdit(edit, action);
-            });
+    QObject::connect(button, &QPushButton::clicked, edit,
+                     [edit, action = spec.action] {
+                       ApplyMarkdownToPlainTextEdit(edit, action);
+                     });
     layout->addWidget(button);
   }
   layout->addStretch(1);

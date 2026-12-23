@@ -2166,9 +2166,9 @@ bool Application::eventFilter(QObject* watched, QEvent* event) {
       window_->hide();
       if (config_.trayNotifications) {
         ShowTrayMessage("Spark ORG",
-                        S(T(MakeContext(), "已最小化到系统托盘，点击托盘图标可重新打开",
-                            "Minimised to the system tray; click the tray icon "
-                            "to reopen")),
+                        T(MakeContext(), "已最小化到系统托盘，点击托盘图标可重新打开",
+                          "Minimised to the system tray; click the tray icon "
+                          "to reopen"),
                         0);
       }
       return true;

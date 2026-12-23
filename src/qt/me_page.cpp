@@ -686,7 +686,7 @@ void MePage::ShowPasswordLogin() {
         state->submit->setEnabled(false);
         state->status->setText(
             Q(T(ctx_, "正在发送邮箱验证码…", "Sending the email code…")));
-        ctx_.worker->Submit([this, generation, state] {
+        ctx_.worker->Submit([this, generation, state, need, points] {
           auto sent = ctx_.api->SudoSendCode();
           PostToMainThread([this, generation, state, sent, need, points] {
             if (generation != login_generation_) return;

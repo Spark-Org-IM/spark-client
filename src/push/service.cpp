@@ -38,6 +38,13 @@ int MillisecondsUntil(Clock::time_point deadline) {
 }
 #endif
 
+std::unique_ptr<ApiClient> MakeApiClient(const Config& cfg) {
+  auto api = std::make_unique<ApiClient>(cfg.EffectiveMain(), cfg.insecure,
+                                         cfg.token.plaintext);
+  api->SetSession(cfg.session.cookie);
+  return api;
+}
+
 }  // namespace
 
 std::string PushRegistrationErrorText(const std::string& code,
@@ -411,13 +418,6 @@ const char* const kIntrospectionXml =
     "<arg type=\"a{sv}\" direction=\"out\"/></method>"
     "</interface>"
     "</node>";
-
-std::unique_ptr<ApiClient> MakeApiClient(const Config& cfg) {
-  auto api = std::make_unique<ApiClient>(cfg.EffectiveMain(), cfg.insecure,
-                                         cfg.token.plaintext);
-  api->SetSession(cfg.session.cookie);
-  return api;
-}
 
 std::string NormalizeRegisterReason(const std::string& raw) {
   const std::string lower = ToLower(Trim(raw));

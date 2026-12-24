@@ -1,3 +1,17 @@
+spark-client (0.8.0) trixie; urgency=medium
+
+  * 桌面端审查修复：通知中心、Webhooks 管理、Markdown 渲染与工具栏、
+    配置并发合并及 Qt/GTK/TUI 细节对齐，修复 Windows 构建与托盘通知。
+  * Linux 新增 UnifiedPush 支持：core 内置 D-Bus Connector2，支持注册
+    分发器、选择分发器、接收并去重消息、通过桌面通知中继展示并在点击后
+    调用 core 打开站点通知、外部链接或独立审批弹窗。
+  * 自动维护出站 JSON Hook（`Spark Linux Push`），随端点变化同步并在
+    注销时清理本机 Hook；TUI/Qt/GTK 增加 UnifiedPush 设置与首次登录询问。
+  * 打包新增 `org.sparkorg.Spark.Push.service` 与 `libdbus-1-dev` 依赖，
+    CI 增加 D-Bus 假分发器冒烟测试与 Qt/GTK Linux 构建验证。
+
+ -- Jianyin Li <jianyin@sparkorg.dpdns.org>  Thu, 24 Dec 2026 13:40:00 +0800
+
 spark-client (0.7.0) trixie; urgency=medium
 
   * 扩展详情视图新增一次性 `secret_text` 字段：TUI / Qt / GTK 都用醒目

@@ -55,6 +55,11 @@ std::string UrlEncode(const std::string& s);
 // This mirrors the Android client's InstanceConfigRepository.normalizeUrl.
 std::optional<std::string> NormalizeUrl(const std::string& raw);
 
+// Forum addresses follow the same rules as NormalizeUrl, plus a trailing
+// "/api" path segment is removed (Flarum is mounted at the site root and the
+// client itself appends /api/...). Mirrors Android normalizeForumUrl().
+std::optional<std::string> NormalizeForumUrl(const std::string& raw);
+
 // Filesystem / process ------------------------------------------------------
 std::string HomeDir();
 std::string ConfigDir();                 // $XDG_CONFIG_HOME or %APPDATA%

@@ -7,6 +7,7 @@
 #include <QStackedWidget>
 
 class QPushButton;
+class QSystemTrayIcon;
 class QVBoxLayout;
 
 #include <atomic>
@@ -18,6 +19,7 @@ class QVBoxLayout;
 #include "api/client.h"
 #include "config.h"
 #include "plugin/host.h"
+#include "push/payload.h"
 #include "qt/page.h"
 #include "worker.h"
 
@@ -27,7 +29,8 @@ class Application : public QObject {
  public:
   // `startup_sync` mirrors --no-sync: when false the service source is not
   // fetched on launch, but the settings page can still sync on demand.
-  explicit Application(Config config, bool startup_sync = true);
+  explicit Application(Config config, bool startup_sync = true,
+                       std::string unified_push_open = {});
   ~Application() override;
 
   Application(const Application&) = delete;
@@ -42,6 +45,10 @@ class Application : public QObject {
 
   bool eventFilter(QObject* watched, QEvent* event) override;
 
+  // Handles a notification/approval descriptor produced by
+  // `spark-client --unifiedpush-open`.
+  void OpenUnifiedPush(const std::string& json);
+
  private:
   void BuildWindow();
   void BuildPages();
@@ -51,6 +58,9 @@ class Application : public QObject {
   void Toast(const std::string& message);
   void DrainPluginNotifications();
   void ShowSettings();
+  void UpdateTray();
+  void ShowTrayMessage(const std::string& title, const std::string& body,
+                       int level);
   void StartStartupSync();
   void ApplyInstanceChange();
   void RefreshPages();
@@ -58,11 +68,11 @@ class Application : public QObject {
   // "leave unchanged"; an engaged optional with an empty string clears the
   // override. `sync` empty falls back to kDefaultSyncUrl. A new forum address
   // is probed with the current token before the change is committed.
-  void SaveInstanceOverrides(std::optional<std::string> main,
+  bool SaveInstanceOverrides(std::optional<std::string> main,
                              std::optional<std::string> status,
                              std::optional<std::string> forum,
-                             std::optional<std::string> sync = std::nullopt);
-  void CommitInstanceOverrides(const Config& pending);
+                             std::optional<std::string> sync = std::nullopt,
+                             std::string* error = nullptr);
   // Shared by the settings "Sync now" button and the plugin instance bridge.
   // Returns false with `error` when a sync is already running or cannot start;
   // on success the outcome is reported through Toast and ApplyInstanceChange.
@@ -80,6 +90,21 @@ class Application : public QObject {
   void FillTopBarRows(QVBoxLayout* rows);
   void SaveTopBarPrefs();
   void RunGlobalShortcut(const std::string& shortcutId);
+
+  // Linux UnifiedPush (D-Bus Connector2). Registration runs on the worker and
+  // the resulting config is applied back on the UI thread.
+  void HandleUnifiedPushAuthState();
+  void PromptUnifiedPush();
+  void BeginUnifiedPushEnable();
+  void ShowUnifiedPushDistributorDialog(
+      const std::vector<std::string>& available);
+  void StartUnifiedPushRegister(bool enable);
+  void StartUnifiedPushUnregister();
+  void StartUnifiedPushDistributorChange(
+      const std::string& old_distributor);
+  void OpenPushApproval(const PushPayload& payload);
+  void OpenPushNotice(const std::string& id);
+  QWidget* BuildUnifiedPushSettingsSection();
 
   struct TopBarItem {
     enum class Kind { Page, PluginAction };
@@ -125,12 +150,21 @@ class Application : public QObject {
   QWidget* collapsed_page_ = nullptr;
   QPushButton* sidebar_toggle_ = nullptr;
   QDialog* settings_dialog_ = nullptr;
+  QSystemTrayIcon* tray_ = nullptr;
+  // Set when the user explicitly quits (tray menu / about to quit) so the
+  // window close event is no longer intercepted and hidden to the tray.
+  bool quitting_ = false;
   // Title of the collapsed entry last opened, shown on the "Collapsed" row.
   std::string last_collapsed_id_;
   // True while the window is narrower than the breakpoint; only used to
   // detect crossings so a manual toggle is not undone on every resize.
   bool narrow_ = false;
   std::string current_page_ = "me";
+  std::string pending_push_open_;
+  bool push_busy_ = false;
+  bool push_prompt_open_ = false;
+  bool push_auth_active_ = false;
+  int push_generation_ = 0;
 };
 
 }  // namespace spark::qt

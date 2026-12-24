@@ -39,7 +39,10 @@ class MePage : public Page {
   void AdoptSession(PasswordLoginUi* state, const std::string& cookie,
                     const std::string& user);
   void BeginSudoForToken(PasswordLoginUi* state);
-  void VerifySudoForToken(PasswordLoginUi* state, const nlohmann::json& body);
+  void CheckSudoForToken(PasswordLoginUi* state, const nlohmann::json& status,
+                         bool after_verify);
+  void SubmitSudoForToken(PasswordLoginUi* state,
+                          const nlohmann::json& body);
   void MintSessionToken(const std::string& cookie, int generation,
                         PasswordLoginUi* state);
   void FinishSessionLogin();

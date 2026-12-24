@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <string>
 #include <thread>
@@ -52,11 +53,15 @@ struct PasswordLoginUi {
   GtkWidget* save_token = nullptr;
   std::string cookie;
   std::string login_username;
+  std::string login_password;
   // 0 username+password, 1 second factor, 2 sudo confirmation for the token.
   int phase = 0;
   // The phase-2 code is a mailed one when the account has no TOTP/recovery
   // code; /me/sudo/verify then needs method:"email".
   bool sudo_email = false;
+  bool sudo_tried_password = false;
+  bool sudo_email_sent = false;
+  bool sudo_password_input = false;
   bool busy = false;
   int generation = 0;
 };
@@ -147,15 +152,16 @@ void MePage::Load() {
       }
 
       if (!result.ok) {
-        if (result.error.status == 401) {
+        const bool token_rejected = ctx_.api->ConsumeTokenRejected();
+        if (result.error.status == 401 && token_rejected &&
+            ctx_.config != nullptr && !ctx_.config->token.Empty()) {
           ctx_.api->SetToken("");
-          ctx_.api->SetSession("");
-          if (ctx_.config != nullptr) {
-            ctx_.config->token = {};
-            ctx_.config->session = {};
-            ctx_.config->Save();
-          }
+          ctx_.config->token = {};
+          ctx_.config->Save();
           if (ctx_.auth_changed) ctx_.auth_changed();
+        }
+        if (result.error.status == 401 && ctx_.config != nullptr &&
+            !ctx_.config->HasCredentials()) {
           ShowStatus("dialog-password-symbolic",
                      T(ctx_, "登录已过期", "Session expired"),
                      T(ctx_, "登录凭据已失效，请重新登录。",
@@ -447,11 +453,10 @@ void MePage::ShowPasswordLogin() {
 
   gtk_box_append(
       GTK_BOX(content),
-      MakeDimLabel(T(ctx_, "用户名 / 邮箱", "Username / email"), false));
+      MakeDimLabel(T(ctx_, "用户名", "Username"), false));
   GtkWidget* username = gtk_entry_new();
   gtk_entry_set_placeholder_text(GTK_ENTRY(username),
-                                 T(ctx_, "用户名或邮箱", "Username or email")
-                                     .c_str());
+                                 T(ctx_, "用户名", "Username").c_str());
   gtk_box_append(GTK_BOX(content), username);
 
   gtk_box_append(GTK_BOX(content),
@@ -547,7 +552,10 @@ void MePage::OnPasswordSubmit(GtkButton*, gpointer data) {
     }
     nlohmann::json body{{"code", entered}};
     if (state->sudo_email) body["method"] = "email";
-    page->VerifySudoForToken(state, body);
+    if (state->sudo_password_input) {
+      body = nlohmann::json{{"password", entered}};
+    }
+    page->SubmitSudoForToken(state, body);
     return;
   }
 
@@ -561,8 +569,7 @@ void MePage::OnPasswordSubmit(GtkButton*, gpointer data) {
     const std::string pass = pass_text == nullptr ? std::string{} : pass_text;
     if (user.empty()) {
       gtk_label_set_text(GTK_LABEL(state->status),
-                         T(ctx, "请输入用户名或邮箱",
-                           "Enter a username or email")
+                         T(ctx, "请输入用户名", "Enter your username")
                              .c_str());
       gtk_widget_grab_focus(state->username);
       return;
@@ -574,6 +581,7 @@ void MePage::OnPasswordSubmit(GtkButton*, gpointer data) {
       return;
     }
     if (page->ctx_.worker == nullptr || page->ctx_.api == nullptr) return;
+    state->login_password = pass;
     state->busy = true;
     gtk_widget_set_sensitive(state->submit, FALSE);
     gtk_label_set_text(GTK_LABEL(state->status),
@@ -741,11 +749,15 @@ void MePage::AdoptSession(PasswordLoginUi* state, const std::string& cookie,
                            .c_str());
     return;
   }
-  if (ctx_.api != nullptr) ctx_.api->SetSession(cookie);
+  if (ctx_.api != nullptr) {
+    ctx_.api->SetSession(cookie);
+    ctx_.api->SetToken("");
+  }
   if (ctx_.config != nullptr) {
+    ctx_.config->token = {};
+    ctx_.config->session = {};
     ctx_.config->session.cookie = cookie;
     ctx_.config->session.username = user;
-    ctx_.config->token.username = user;
     ctx_.config->Save();
   }
   state->cookie = cookie;
@@ -767,120 +779,182 @@ void MePage::BeginSudoForToken(PasswordLoginUi* state) {
                      T(ctx_, "正在检查身份验证方式…",
                        "Checking how to verify…")
                          .c_str());
+  state->busy = true;
   ctx_.worker->Submit([this, state] {
     auto status = ctx_.api->SudoStatus(1);
-    // A passkey/GPG account can still elevate with its verified mailbox; ask
-    // for that code up front instead of offering an unusable prompt.
-    bool emailed = false;
-    std::string email_error;
-    if (status.ok && status.value.value("required", true) &&
-        status.value.contains("methods") &&
-        status.value.at("methods").is_array()) {
-      bool has_totp = false;
-      bool has_email = false;
-      for (const auto& method : status.value.at("methods")) {
-        if (!method.is_string()) continue;
-        const std::string name = method.get<std::string>();
-        if (name == "totp" || name == "recovery_code") has_totp = true;
-        if (name == "email") has_email = true;
-      }
-      if (!has_totp && has_email) {
-        auto sent = ctx_.api->SudoSendCode();
-        emailed = sent.ok;
-        if (!sent.ok) email_error = sent.error.ToString();
-      }
-    }
-    PostToMainThread([this, state, status, emailed, email_error] {
+    PostToMainThread([this, state, status] {
       if (state->generation != login_generation_.load()) return;
+      state->busy = false;
       if (!status.ok) {
-        FinishSessionLogin();
+        gtk_label_set_text(
+            GTK_LABEL(state->status),
+            T(ctx_, "无法读取身份验证方式，已只保留会话；关闭窗口即可。",
+              "Could not read the verification methods; only the session was "
+              "saved. Close the dialog to continue.")
+                .c_str());
         return;
       }
-      if (!status.value.value("required", true)) {
-        MintSessionToken(state->cookie, state->generation, state);
-        return;
-      }
-      bool has_password = false;
-      bool has_code = false;
-      bool has_totp = false;
-      if (status.value.contains("methods") &&
-          status.value.at("methods").is_array()) {
-        for (const auto& method : status.value.at("methods")) {
-          if (!method.is_string()) continue;
-          const std::string name = method.get<std::string>();
-          if (name == "password") has_password = true;
-          if (name == "totp" || name == "email" || name == "recovery_code") {
-            has_code = true;
-          }
-          if (name == "totp" || name == "recovery_code") has_totp = true;
-        }
-      }
-      if (has_password) {
-        const char* pass_text =
-            gtk_editable_get_text(GTK_EDITABLE(state->password));
-        const std::string pass =
-            pass_text == nullptr ? std::string{} : pass_text;
-        if (!pass.empty()) {
-          VerifySudoForToken(state, nlohmann::json{{"password", pass}});
-          return;
-        }
-      }
-      if (has_code) {
-        state->phase = 2;
-        state->sudo_email = !has_totp;
-        gtk_widget_set_sensitive(state->username, FALSE);
-        gtk_widget_set_sensitive(state->password, FALSE);
-        gtk_widget_set_sensitive(state->save_token, FALSE);
-        gtk_label_set_text(GTK_LABEL(state->code_label),
-                           T(ctx_, "身份确认", "Confirm identity").c_str());
-        gtk_editable_set_text(GTK_EDITABLE(state->code), "");
-        gtk_widget_set_visible(state->code_label, TRUE);
-        gtk_widget_set_visible(state->code, TRUE);
-        gtk_widget_grab_focus(state->code);
-        if (has_totp) {
-          gtk_entry_set_placeholder_text(
-              GTK_ENTRY(state->code),
-              T(ctx_, "验证器当前的 6 位代码或一个恢复码",
-                "The authenticator's current 6-digit code or a recovery code")
-                  .c_str());
-          gtk_label_set_text(
-              GTK_LABEL(state->status),
-              T(ctx_, "为了保存令牌，请再输入一个验证器代码或恢复码。",
-                "To save a token, enter another authenticator code or a "
-                "recovery code.")
-                  .c_str());
-        } else {
-          gtk_entry_set_placeholder_text(
-              GTK_ENTRY(state->code),
-              T(ctx_, "邮件里的 6 位验证码", "The 6-digit emailed code")
-                  .c_str());
-          const std::string message =
-              emailed ? T(ctx_, "验证码已发送到账号邮箱；输入后即可保存令牌。",
-                          "A code was emailed to the account address; enter "
-                          "it to save a token.")
-                      : T(ctx_, "无法发送邮箱验证码，令牌未保存；关闭窗口即可。",
-                          "Could not send the email code; no token was saved. "
-                          "Close the dialog to continue.") +
-                            (email_error.empty() ? std::string{}
-                                                 : " " + email_error);
-          gtk_label_set_text(GTK_LABEL(state->status), message.c_str());
-        }
-        return;
-      }
-      gtk_label_set_text(
-          GTK_LABEL(state->status),
-          T(ctx_,
-            "该账号的提权方式（通行密钥 / GPG / 第三方登录）在桌面端暂不"
-            "支持，已只保存会话。关闭窗口即可。",
-            "This account elevates with a passkey, GPG or a linked provider, "
-            "which the desktop client does not support yet; only the session "
-            "was saved. Close the dialog to continue.")
-              .c_str());
+      CheckSudoForToken(state, status.value, false);
     });
   });
 }
 
-void MePage::VerifySudoForToken(PasswordLoginUi* state,
+void MePage::CheckSudoForToken(PasswordLoginUi* state,
+                               const nlohmann::json& status,
+                               bool after_verify) {
+  if (state == nullptr || state->generation != login_generation_.load()) return;
+  if (!status.is_object() || status.empty()) {
+    gtk_label_set_text(
+        GTK_LABEL(state->status),
+        T(ctx_, "无法读取身份验证方式，已只保留会话；关闭窗口即可。",
+          "Could not read the verification methods; only the session was "
+          "saved. Close the dialog to continue.")
+            .c_str());
+    return;
+  }
+  if (!status.value("required", true)) {
+    MintSessionToken(state->cookie, state->generation, state);
+    return;
+  }
+  if (state->cookie.empty()) {
+    gtk_label_set_text(
+        GTK_LABEL(state->status),
+        T(ctx_, "会话已失效，令牌未保存；按取消关闭即可。",
+          "The session is gone; no token was saved. Close the dialog to "
+          "continue.")
+            .c_str());
+    return;
+  }
+
+  bool has_password = false;
+  bool has_totp = false;
+  bool has_email = false;
+  if (status.contains("methods") && status.at("methods").is_array()) {
+    for (const auto& method : status.at("methods")) {
+      if (!method.is_string()) continue;
+      const std::string name = method.get<std::string>();
+      if (name == "password") has_password = true;
+      if (name == "totp" || name == "recovery_code") has_totp = true;
+      if (name == "email") has_email = true;
+    }
+  }
+  const int need = status.value("need", 1);
+  const int points = status.value("points", 0);
+
+  if (has_password && !state->sudo_tried_password &&
+      !state->login_password.empty()) {
+    state->sudo_tried_password = true;
+    SubmitSudoForToken(state, nlohmann::json{{"password", state->login_password}});
+    return;
+  }
+
+  auto show_input = std::make_shared<std::function<void(
+      bool, bool, const std::string&, const std::string&, const std::string&)>>(
+      [this, state](bool password_input, bool email_mode,
+                    const std::string& label, const std::string& placeholder,
+                    const std::string& message) {
+        state->phase = 2;
+        state->sudo_password_input = password_input;
+        state->sudo_email = email_mode;
+        gtk_widget_set_sensitive(state->username, FALSE);
+        gtk_widget_set_sensitive(state->password, FALSE);
+        gtk_widget_set_sensitive(state->save_token, FALSE);
+        gtk_label_set_text(GTK_LABEL(state->code_label), label.c_str());
+        gtk_editable_set_text(GTK_EDITABLE(state->code), "");
+        gtk_entry_set_placeholder_text(GTK_ENTRY(state->code),
+                                       placeholder.c_str());
+        gtk_widget_set_visible(state->code_label, TRUE);
+        gtk_widget_set_visible(state->code, TRUE);
+        gtk_widget_grab_focus(state->code);
+        gtk_label_set_text(GTK_LABEL(state->status), message.c_str());
+      });
+
+  const std::string progress =
+      T(ctx_, "（当前 ", " (current ") + std::to_string(points) + "/" +
+      std::to_string(need) + T(ctx_, " 点）", " points)");
+
+  const bool use_email = has_email && (!has_totp || after_verify);
+  if (use_email) {
+    if (!state->sudo_email_sent) {
+      state->busy = true;
+      gtk_widget_set_sensitive(state->submit, FALSE);
+      gtk_label_set_text(GTK_LABEL(state->status),
+                         T(ctx_, "正在发送邮箱验证码…",
+                           "Sending the email code…")
+                             .c_str());
+      ctx_.worker->Submit([this, state, show_input] {
+        auto sent = ctx_.api->SudoSendCode();
+        PostToMainThread([this, state, sent, show_input] {
+          if (state->generation != login_generation_.load()) return;
+          state->busy = false;
+          gtk_widget_set_sensitive(state->submit, TRUE);
+          state->sudo_email_sent = sent.ok;
+          if (!sent.ok) {
+            gtk_label_set_text(
+                GTK_LABEL(state->status),
+                (T(ctx_, "无法发送邮箱验证码，令牌未保存；关闭窗口即可。",
+                   "Could not send the email code; no token was saved. Close "
+                   "the dialog to continue.") +
+                 (sent.error.ToString().empty()
+                      ? std::string{}
+                      : " " + sent.error.ToString()))
+                    .c_str());
+            return;
+          }
+          (*show_input)(false, true, T(ctx_, "身份确认", "Confirm identity"),
+                        T(ctx_, "邮件里的 6 位验证码",
+                           "The 6-digit emailed code"),
+                     T(ctx_,
+                       "验证码已发送到账号邮箱；输入后即可保存令牌。",
+                       "A code was emailed to the account address; enter it "
+                       "to save a token."));
+        });
+      });
+      return;
+    }
+    (*show_input)(false, true, T(ctx_, "身份确认", "Confirm identity"),
+                  T(ctx_, "邮件里的 6 位验证码", "The 6-digit emailed code"),
+               T(ctx_, "请继续输入邮箱验证码（用于保存令牌）。",
+                  "Enter the emailed code to continue saving the token.") +
+                   progress);
+    return;
+  }
+
+  if (has_totp) {
+    (*show_input)(false, false, T(ctx_, "身份确认", "Confirm identity"),
+                  T(ctx_, "验证器当前的 6 位代码或一个恢复码",
+                     "The authenticator's current 6-digit code or a recovery "
+                     "code"),
+               T(ctx_,
+                 "为了保存令牌，请继续输入验证器代码或恢复码。",
+                 "To save a token, enter another authenticator or recovery "
+                 "code.") +
+                   (after_verify ? progress : std::string{}));
+    return;
+  }
+
+  if (has_password) {
+    (*show_input)(true, false, T(ctx_, "身份确认", "Confirm identity"),
+                  T(ctx_, "当前密码", "Current password"),
+               T(ctx_,
+                 "请输入当前密码确认身份（用于保存令牌）",
+                 "Enter your current password to confirm (for saving a "
+                 "token)"));
+    return;
+  }
+
+  gtk_label_set_text(
+      GTK_LABEL(state->status),
+      T(ctx_,
+        "该账号的提权方式（通行密钥 / GPG / 第三方登录 / 手机批准）在桌面端暂"
+        "不支持，已只保存会话。关闭窗口即可。",
+        "This account elevates with a passkey, GPG, a linked provider or "
+        "phone approval, which the desktop client does not support here yet; "
+        "only the session was saved. Close the dialog to continue.")
+          .c_str());
+}
+
+void MePage::SubmitSudoForToken(PasswordLoginUi* state,
                                 const nlohmann::json& body) {
   if (state == nullptr || state->generation != login_generation_.load()) return;
   if (ctx_.worker == nullptr || ctx_.api == nullptr) return;
@@ -890,20 +964,54 @@ void MePage::VerifySudoForToken(PasswordLoginUi* state,
                      T(ctx_, "正在确认身份…", "Verifying identity…").c_str());
   ctx_.worker->Submit([this, state, body] {
     auto reply = ctx_.api->SudoVerify(body);
-    PostToMainThread([this, state, reply] {
+    nlohmann::json after = nlohmann::json::object();
+    bool after_ok = false;
+    if (reply.ok) {
+      auto status = ctx_.api->SudoStatus(1);
+      after_ok = status.ok;
+      if (status.ok) after = status.value;
+    }
+    PostToMainThread([this, state, reply, after, after_ok] {
       if (state->generation != login_generation_.load()) return;
       state->busy = false;
       gtk_widget_set_sensitive(state->submit, TRUE);
       if (!reply.ok) {
+        const std::string code = reply.error.code;
+        if (code == "invalid_code" || code == "invalid_password") {
+          gtk_label_set_text(
+              GTK_LABEL(state->status),
+              T(ctx_, "验证码或密码不正确；令牌未保存，会话仍然有效。可再试一次。",
+                "The code or password is wrong; no token was saved and the "
+                "session is still valid. Try again.")
+                  .c_str());
+        } else if (code == "sudo_locked") {
+          gtk_label_set_text(
+              GTK_LABEL(state->status),
+              T(ctx_, "验证失败次数过多，请稍后再试。",
+                "Too many failed verifications; try again later.")
+                  .c_str());
+        } else {
+          gtk_label_set_text(
+              GTK_LABEL(state->status),
+              (T(ctx_, "身份确认失败，令牌未保存；会话仍然有效。",
+                 "Identity check failed; no token was saved; the session is "
+                 "still valid.") +
+               " " + reply.error.ToString())
+                  .c_str());
+        }
+        return;
+      }
+      if (!after_ok) {
         gtk_label_set_text(
             GTK_LABEL(state->status),
-            T(ctx_, "身份确认失败，令牌未保存；会话仍然有效，可再试一次。",
-              "Identity check failed; no token was saved. The session is "
-              "still valid; try again.")
+            T(ctx_, "无法确认提权状态，令牌未保存；关闭窗口即可。",
+              "Could not read the elevation state; no token was saved. Close "
+              "the dialog to continue.")
                 .c_str());
         return;
       }
-      MintSessionToken(state->cookie, state->generation, state);
+      state->sudo_tried_password = true;
+      CheckSudoForToken(state, after, true);
     });
   });
 }
@@ -953,43 +1061,44 @@ void MePage::FinishSessionLogin() {
 void MePage::SaveToken(const DeviceToken& token) {
   if (ctx_.api != nullptr) ctx_.api->SetToken(token.plaintext);
   if (ctx_.config != nullptr) {
-    ctx_.config->token.plaintext = token.plaintext;
-    if (ctx_.config->token.username.empty()) {
-      ctx_.config->token.username = ctx_.config->session.username;
-    }
+    StoredToken fresh;
+    fresh.plaintext = token.plaintext;
+    fresh.username = ctx_.config->session.username;
     if (token.token.is_object()) {
       const nlohmann::json& object = token.token;
       if (object.contains("username") && object.at("username").is_string()) {
-        ctx_.config->token.username = object.at("username").get<std::string>();
+        fresh.username = object.at("username").get<std::string>();
       } else if (object.contains("user") && object.at("user").is_object() &&
                  object.at("user").contains("username") &&
                  object.at("user").at("username").is_string()) {
-        ctx_.config->token.username =
+        fresh.username =
             object.at("user").at("username").get<std::string>();
       }
       if (object.contains("id")) {
-        ctx_.config->token.id = object.at("id").is_string()
-                                    ? object.at("id").get<std::string>()
-                                    : object.at("id").dump();
+        fresh.id = object.at("id").is_string()
+                       ? object.at("id").get<std::string>()
+                       : object.at("id").dump();
       }
       if (object.contains("label") && object.at("label").is_string()) {
-        ctx_.config->token.label = object.at("label").get<std::string>();
+        fresh.label = object.at("label").get<std::string>();
       }
       if (object.contains("expires_at") &&
           object.at("expires_at").is_string()) {
-        ctx_.config->token.expiresAt =
-            object.at("expires_at").get<std::string>();
+        fresh.expiresAt = object.at("expires_at").get<std::string>();
+      } else if (object.contains("expiresAt") &&
+                 object.at("expiresAt").is_string()) {
+        fresh.expiresAt = object.at("expiresAt").get<std::string>();
       }
-      ctx_.config->token.expired = object.value("expired", false);
-      ctx_.config->token.scopes.clear();
+      fresh.expired = object.value("expired", false);
       if (object.contains("scopes") && object.at("scopes").is_array()) {
         for (const auto& scope : object.at("scopes")) {
           if (scope.is_string()) {
-            ctx_.config->token.scopes.push_back(scope.get<std::string>());
+            fresh.scopes.push_back(scope.get<std::string>());
           }
         }
       }
     }
+    ctx_.config->token = std::move(fresh);
     ctx_.config->Save();
   }
   ++login_generation_;
@@ -1009,19 +1118,23 @@ void MePage::SignOut() {
   const std::string token = ctx_.api != nullptr ? ctx_.api->Token() : "";
   const std::string id = ctx_.config != nullptr ? ctx_.config->token.id : "";
   const std::string cookie = ctx_.api != nullptr ? ctx_.api->Session() : "";
-  // Revoke with the old credentials before dropping them locally, like the
-  // TUI. A failed revoke still signs the user out.
+  // Explicit sign-out revokes only the active credential (session first,
+  // otherwise the personal token), like Android. A failed revoke still signs
+  // the user out locally.
   if (ctx_.api != nullptr && ctx_.worker != nullptr &&
-      ((!id.empty() && !token.empty()) || !cookie.empty())) {
+      (!cookie.empty() || (!id.empty() && !token.empty()))) {
     signing_out_ = true;
     ShowStatus("avatar-default-symbolic",
                T(ctx_, "正在退出…", "Signing out…"), "", MakeSpinner());
     const std::string base = ctx_.api->BaseUrl();
     const bool insecure = ctx_.api->Insecure();
     ctx_.worker->Submit([this, base, insecure, id, token, cookie] {
-      ApiClient client(base, insecure, token);
-      if (!id.empty() && !token.empty()) client.RevokeToken(id);
-      if (!cookie.empty()) client.LogoutSession(cookie);
+      ApiClient client(base, insecure, cookie.empty() ? token : "");
+      if (!cookie.empty()) {
+        client.LogoutSession(cookie);
+      } else {
+        client.RevokeToken(id);
+      }
       PostToMainThread([this] { FinishSignOut(); });
     });
     return;

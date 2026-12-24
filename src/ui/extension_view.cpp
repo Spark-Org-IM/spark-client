@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "markdown.h"
 #include "util.h"
 
 namespace spark {
@@ -68,6 +70,22 @@ const nlohmann::json& ArrayField(const nlohmann::json& doc, const char* key) {
   if (!doc.is_object() || !doc.contains(key)) return kEmpty;
   const nlohmann::json& value = doc.at(key);
   return value.is_array() ? value : kEmpty;
+}
+
+// Views may offer one attached form ("form") or several ("forms", e.g. an
+// approve and a deny action). Both shapes are accepted by every frontend.
+std::vector<nlohmann::json> FormsOf(const nlohmann::json& view) {
+  std::vector<nlohmann::json> forms;
+  if (!view.is_object()) return forms;
+  if (view.contains("forms") && view.at("forms").is_array()) {
+    for (const auto& form : view.at("forms")) {
+      if (form.is_object()) forms.push_back(form);
+    }
+  }
+  if (forms.empty() && view.contains("form") && view.at("form").is_object()) {
+    forms.push_back(view.at("form"));
+  }
+  return forms;
 }
 
 // A "select" field stores the option value, not its label. Unknown values are
@@ -262,10 +280,24 @@ void ExtensionView::LoadView(const std::string& item, const std::string& next) {
         return;
       }
       if (append && ViewType() == "list" && type == "list") {
-        nlohmann::json& items = view_["items"];
+        // Append the new rows to the existing list while carrying the fresh
+        // page metadata (next cursor, unread counters, form actions) over.
+        nlohmann::json items = ArrayField(view_, "items");
+        std::set<std::string> seen;
+        for (const auto& entry : items) {
+          const std::string id =
+              entry.is_object() ? entry.value("id", std::string{}) : "";
+          if (!id.empty()) seen.insert(id);
+        }
         for (const auto& entry : ArrayField(view, "items")) {
+          const std::string id =
+              entry.is_object() ? entry.value("id", std::string{}) : "";
+          if (!id.empty() && !seen.insert(id).second) continue;
           items.push_back(entry);
         }
+        nlohmann::json merged = view;
+        merged["items"] = std::move(items);
+        view_ = std::move(merged);
         return;
       }
       view_ = view;
@@ -326,13 +358,12 @@ void ExtensionView::OpenItem(int index) {
   LoadView(id, {});
 }
 
-void ExtensionView::OpenForm() {
-  if (!view_.is_object() || !view_.contains("form") ||
-      !view_.at("form").is_object()) {
-    return;
-  }
+void ExtensionView::OpenForm(int index) {
+  const std::vector<nlohmann::json> forms = FormsOf(view_);
+  if (index < 0 || index >= static_cast<int>(forms.size())) return;
   form_ = FormState{};
-  form_.doc = view_.at("form");
+  form_.token = ++formToken_;
+  form_.doc = forms[static_cast<std::size_t>(index)];
   if (const PluginPage* page = CurrentPage()) form_.pluginId = page->pluginId;
   form_.active = true;
   for (const auto& field : ArrayField(form_.doc, "fields")) {
@@ -372,12 +403,18 @@ void ExtensionView::SubmitForm() {
   form_.busy = true;
   form_.message.clear();
   const std::string pluginId = form_.pluginId;
-  worker_.Submit([this, pluginId, doc] {
+  const int generation = generation_;
+  const int token = form_.token;
+  worker_.Submit([this, pluginId, doc, generation, token] {
     nlohmann::json view;
     std::string message;
     std::string error;
     const bool ok = plugins_.Submit(pluginId, doc, view, message, error);
-    worker_.Post([this, ok, view, message, error] {
+    worker_.Post([this, ok, view, message, error, generation, token] {
+      if (generation != generation_ || token != form_.token ||
+          !form_.active) {
+        return;
+      }
       form_.busy = false;
       if (!ok) {
         form_.message = error;
@@ -393,7 +430,9 @@ void ExtensionView::SubmitForm() {
         if (!item.empty()) item_ = item;
         selected_ = 0;
         scroll_ = 0;
+        ++generation_;
       } else {
+        ++generation_;
         Reload();
       }
     });
@@ -599,6 +638,14 @@ bool ExtensionView::HandleListKey(const ftxui::Event& event) {
     OpenForm();
     return true;
   }
+  if (event.is_character() && event.character().size() == 1 &&
+      event.character()[0] >= '1' && event.character()[0] <= '9') {
+    const int index = event.character()[0] - '1';
+    if (index < static_cast<int>(FormsOf(view_).size())) {
+      OpenForm(index);
+      return true;
+    }
+  }
   if (event == ftxui::Event::Character('m')) {
     const std::string next = view_.value("next", std::string{});
     if (!next.empty()) LoadView({}, next);
@@ -639,6 +686,14 @@ bool ExtensionView::HandleDetailKey(const ftxui::Event& event) {
     OpenForm();
     return true;
   }
+  if (event.is_character() && event.character().size() == 1 &&
+      event.character()[0] >= '1' && event.character()[0] <= '9') {
+    const int index = event.character()[0] - '1';
+    if (index < static_cast<int>(FormsOf(view_).size())) {
+      OpenForm(index);
+      return true;
+    }
+  }
   if (event == ftxui::Event::Character('r') || event == ftxui::Event::F5) {
     Reload();
     return true;
@@ -653,6 +708,7 @@ bool ExtensionView::HandleDetailKey(const ftxui::Event& event) {
 bool ExtensionView::HandleFormKey(const ftxui::Event& event) {
   if (event == ftxui::Event::Escape) {
     form_ = FormState{};
+    ++formToken_;
     return true;
   }
   if (form_.busy) return true;
@@ -728,6 +784,42 @@ bool ExtensionView::HandleFormKey(const ftxui::Event& event) {
   std::string& value = form_.values[static_cast<std::size_t>(form_.field)];
   std::size_t& cursor = form_.cursors[static_cast<std::size_t>(form_.field)];
 
+  const auto& form_fields = ArrayField(form_.doc, "fields");
+  const nlohmann::json* current =
+      form_.field < static_cast<int>(form_fields.size())
+          ? &form_fields[static_cast<std::size_t>(form_.field)]
+          : nullptr;
+  const std::string current_type =
+      current == nullptr ? std::string{}
+                         : current->value("type", std::string{});
+  // Markdown shortcuts for multi-line fields. Terminals cannot distinguish
+  // Ctrl-I from Tab, so italic uses Ctrl-E (emphasis) instead.
+  if (current_type == "multiline" && event.input().size() == 1) {
+    MarkdownAction action = MarkdownAction::Bold;
+    bool matched = true;
+    switch (event.input()[0]) {
+      case 2: action = MarkdownAction::Bold; break;      // Ctrl-B
+      case 5: action = MarkdownAction::Italic; break;    // Ctrl-E
+      case 12: action = MarkdownAction::Link; break;     // Ctrl-L
+      case 20: action = MarkdownAction::Heading; break;  // Ctrl-T
+      case 21: action = MarkdownAction::Bullet; break;   // Ctrl-U
+      case 14: action = MarkdownAction::Numbered; break; // Ctrl-N
+      case 17: action = MarkdownAction::Quote; break;    // Ctrl-Q
+      case 7: action = MarkdownAction::Code; break;      // Ctrl-G
+      default: matched = false; break;
+    }
+    if (matched) {
+      const std::pair<std::size_t, std::size_t> word =
+          MarkdownWordAt(value, cursor);
+      MarkdownResult result = ApplyMarkdownAction(value, word.first,
+                                                  word.second, action);
+      value = std::move(result.text);
+      cursor = std::min(result.selectionEnd, value.size());
+      form_.message.clear();
+      return true;
+    }
+  }
+
   if (event == ftxui::Event::Home) {
     cursor = 0;
     return true;
@@ -759,14 +851,6 @@ bool ExtensionView::HandleFormKey(const ftxui::Event& event) {
     }
     return true;
   }
-  const auto& form_fields = ArrayField(form_.doc, "fields");
-  const nlohmann::json* current =
-      form_.field < static_cast<int>(form_fields.size())
-          ? &form_fields[static_cast<std::size_t>(form_.field)]
-          : nullptr;
-  const std::string current_type =
-      current == nullptr ? std::string{}
-                         : current->value("type", std::string{});
   if (current_type == "bool" && event.is_character() &&
       event.character() == " ") {
     value = value == "true" ? "false" : "true";
@@ -919,11 +1003,16 @@ ftxui::Element ExtensionView::RenderList() {
   }
 
   lines.push_back(separator());
-  const bool has_form = view_.is_object() && view_.contains("form");
+  const std::vector<nlohmann::json> forms = FormsOf(view_);
+  const bool has_form = !forms.empty();
   const bool has_more = !view_.value("next", std::string{}).empty();
   std::string hint =
       Tr("↑↓ 选择   Enter 打开", "↑↓ select   Enter open");
   if (has_form) hint += Tr("   e 新建", "   e new");
+  for (std::size_t i = 1; i < forms.size(); ++i) {
+    hint += "   " + std::to_string(i + 1) + " " +
+            forms[i].value("title", Tr("表单", "Form"));
+  }
   if (has_more) hint += Tr("   m 更多", "   m more");
   if (has_input) hint += Tr("   / 搜索", "   / search");
   hint += Tr("   r 刷新", "   r refresh");
@@ -1003,8 +1092,14 @@ ftxui::Element ExtensionView::RenderDetail() {
                                  secret_end)));
   out.push_back(separator());
   std::string hint = Tr("↑↓ 滚动   Esc 返回", "↑↓ scroll   Esc back");
-  if (view_.is_object() && view_.contains("form")) {
-    hint += Tr("   e 回复", "   e reply");
+  const std::vector<nlohmann::json> forms = FormsOf(view_);
+  if (forms.size() == 1) {
+    hint += Tr("   e ", "   e ") + forms[0].value("title", Tr("操作", "Action"));
+  } else if (forms.size() > 1) {
+    for (std::size_t i = 0; i < forms.size(); ++i) {
+      hint += "   " + std::to_string(i + 1) + " " +
+              forms[i].value("title", Tr("操作", "Action"));
+    }
   }
   hint += Tr("   r 刷新", "   r refresh");
   out.push_back(text(hint) | ftxui::dim);
@@ -1080,6 +1175,19 @@ ftxui::Element ExtensionView::RenderForm() {
   if (form_.busy) {
     lines.push_back(text(Tr("提交中…", "Submitting…")) |
                     color(ftxui::Color::Yellow));
+  }
+  const auto& form_fields = ArrayField(form_.doc, "fields");
+  if (!form_.busy && form_.field >= 0 &&
+      form_.field < static_cast<int>(form_fields.size()) &&
+      form_fields[static_cast<std::size_t>(form_.field)]
+              .value("type", std::string{}) == "multiline") {
+    lines.push_back(
+        text(Tr("Markdown: Ctrl-B 粗体  Ctrl-E 斜体  Ctrl-L 链接  Ctrl-T 标题  "
+                "Ctrl-U 列表  Ctrl-N 编号  Ctrl-Q 引用  Ctrl-G 代码",
+                "Markdown: Ctrl-B bold  Ctrl-E italic  Ctrl-L link  Ctrl-T "
+                "heading  Ctrl-U bullet  Ctrl-N numbered  Ctrl-Q quote  "
+                "Ctrl-G code")) |
+        ftxui::dim);
   }
   lines.push_back(
       text(Tr("Tab / ↑↓ 切换字段   Enter 布尔切换或选择循环（多行打开编辑器），"

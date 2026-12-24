@@ -351,6 +351,21 @@ std::optional<std::string> NormalizeUrl(const std::string& raw) {
   return value;
 }
 
+std::optional<std::string> NormalizeForumUrl(const std::string& raw) {
+  auto normalized = NormalizeUrl(raw);
+  if (!normalized) return std::nullopt;
+  std::string value = *normalized;
+  const std::string lower = ToLower(value);
+  constexpr std::string_view kApi = "/api";
+  if (lower.size() >= kApi.size() &&
+      lower.compare(lower.size() - kApi.size(), kApi.size(), kApi) == 0) {
+    value.erase(value.size() - kApi.size());
+    while (!value.empty() && value.back() == '/') value.pop_back();
+  }
+  if (value.empty()) return std::nullopt;
+  return value;
+}
+
 std::string HomeDir() {
 #ifdef _WIN32
   const char* profile = std::getenv("USERPROFILE");

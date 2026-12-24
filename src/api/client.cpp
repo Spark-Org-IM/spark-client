@@ -95,6 +95,10 @@ bool ApiClient::ConsumeSessionExpired() {
   return sessionExpired_.exchange(false);
 }
 
+bool ApiClient::ConsumeTokenRejected() {
+  return tokenRejected_.exchange(false);
+}
+
 namespace {
 
 httplib::Headers AddExtraHeaders(
@@ -180,13 +184,20 @@ Result<nlohmann::json> ApiClient::GetJson(
   // A session cookie lasts about two weeks. When a token was saved as a
   // fallback, keep the client usable after that: retry once with the bearer
   // and drop the dead cookie.
-  if (res && res->status == 401 && !session.empty() && !token.empty()) {
+  if (res && res->status == 401 && !session.empty()) {
     sessionExpired_.store(true);
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (session_ == session) session_.clear();
     }
-    res = send(false);
+    if (!token.empty()) {
+      res = send(false);
+      if (res && res->status == 401) tokenRejected_.store(true);
+    } else {
+      tokenRejected_.store(false);
+    }
+  } else if (res && res->status == 401 && !token.empty()) {
+    tokenRejected_.store(true);
   }
   if (!res) {
     return Result<nlohmann::json>::Err(NetworkError(res.error()));
@@ -250,13 +261,19 @@ Result<nlohmann::json> ApiClient::PostJsonWithCookie(
 
   auto res = send(!credential_cookie.empty());
   if (!explicit_cookie && use_stored && res && res->status == 401 &&
-      !credential_cookie.empty() && !token.empty()) {
+      !credential_cookie.empty()) {
     sessionExpired_.store(true);
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (session_ == credential_cookie) session_.clear();
     }
-    res = send(false);
+    if (!token.empty()) {
+      res = send(false);
+      if (res && res->status == 401) tokenRejected_.store(true);
+    }
+  } else if (!explicit_cookie && use_stored && res && res->status == 401 &&
+             credential_cookie.empty() && !token.empty()) {
+    tokenRejected_.store(true);
   }
   if (!res) {
     return Result<nlohmann::json>::Err(NetworkError(res.error()));
@@ -270,10 +287,15 @@ Result<nlohmann::json> ApiClient::PostJsonWithCookie(
     for (const auto& [name, value] : res->headers) {
       if (ToLower(name) != "set-cookie") continue;
       const std::string pair = Trim(value.substr(0, value.find(';')));
-      if (pair.rfind("spark_admin=", 0) == 0) {
-        *cookie_out = pair;
-        break;
+      if (pair.rfind("spark_admin=", 0) != 0) continue;
+      const std::string cookie_value = pair.substr(12);
+      // Skip deletion cookies and intermediate rotation entries; the last
+      // usable spark_admin pair is the fresh session id.
+      if (cookie_value.empty() ||
+          ToLower(Trim(cookie_value)) == "deleted") {
+        continue;
       }
+      *cookie_out = pair;
     }
   }
   return HandleResponse(res->status, res->body);
@@ -361,10 +383,13 @@ Result<nlohmann::json> ApiClient::LoginWithTwoFactor(
 }
 
 Result<DeviceToken> ApiClient::CreateTokenFromSession(
-    const std::string& cookie, const std::string& label) {
-  auto r = PostJsonWithCookie("/api/v2/me/tokens",
-                              nlohmann::json{{"label", label}}, cookie,
-                              nullptr);
+    const std::string& cookie, const std::string& label, int expires_days,
+    const std::vector<std::string>& scopes) {
+  nlohmann::json body = {{"label", label}};
+  if (expires_days > 0) body["expiresDays"] = expires_days;
+  if (!scopes.empty()) body["scopes"] = scopes;
+  auto r = PostJsonWithCookie("/api/v2/me/tokens", body, cookie,
+                              nullptr, {}, true);
   if (!r.ok) return Result<DeviceToken>::Err(r.error);
   try {
     return Result<DeviceToken>::Ok(ParseDeviceToken(r.value));
@@ -395,6 +420,33 @@ Result<nlohmann::json> ApiClient::SudoSendCode() {
 Result<nlohmann::json> ApiClient::RevokeToken(const std::string& id) {
   return PostJson("/api/v2/me/tokens/" + UrlEncode(id) + "/revoke",
                   nlohmann::json::object());
+}
+
+Result<nlohmann::json> ApiClient::Approvals() {
+  return GetJson("/api/v2/me/approvals.json");
+}
+
+Result<nlohmann::json> ApiClient::ApproveApproval(const std::string& id,
+                                                  const std::string& code) {
+  return PostJson("/api/v2/me/approvals/" + UrlEncode(id) + "/approve",
+                  nlohmann::json{{"code", code}});
+}
+
+Result<nlohmann::json> ApiClient::DenyApproval(const std::string& id) {
+  return PostJson("/api/v2/me/approvals/" + UrlEncode(id) + "/deny",
+                  nlohmann::json::object());
+}
+
+Result<nlohmann::json> ApiClient::StartSudoApproval(const std::string& next) {
+  nlohmann::json body = nlohmann::json::object();
+  if (!next.empty()) body["next"] = next;
+  return PostJson("/api/v2/me/sudo/approval", body);
+}
+
+Result<nlohmann::json> ApiClient::ConsumeSudoApproval(const std::string& id,
+                                                      const std::string& token) {
+  return PostJson("/api/v2/me/sudo/approval/" + UrlEncode(id) + "/consume",
+                  nlohmann::json{{"token", token}});
 }
 
 }  // namespace spark

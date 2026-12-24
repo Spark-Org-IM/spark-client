@@ -1,5 +1,6 @@
 #include "qt/application.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -26,6 +27,7 @@
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QSystemTrayIcon>
 #include <QTextEdit>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -44,6 +46,7 @@
 #include "qt/async.h"
 #include "qt/extension_page.h"
 #include "qt/me_page.h"
+#include "qt/notifications.h"
 #include "qt/plugins_page.h"
 #include "qt/widgets.h"
 #include "shortcut.h"
@@ -160,10 +163,12 @@ bool TextInputHasFocus() {
 
 }  // namespace
 
-Application::Application(Config config, bool startup_sync)
+Application::Application(Config config, bool startup_sync,
+                         std::string unified_push_open)
     : config_(std::move(config)),
       api_(config_.EffectiveMain(), config_.insecure, config_.token.plaintext),
       plugins_(&api_, &config_) {
+  pending_push_open_ = std::move(unified_push_open);
   // The browser session is the default credential; the token is the fallback
   // after it expires. Both come from the same config file.
   api_.SetSession(config_.session.cookie);
@@ -217,9 +222,9 @@ Application::Application(Config config, bool startup_sync)
             // A changed forum address is probed with the current token on the
             // worker; a later rejection is reported through Toast, so the
             // request counts as accepted as soon as it enters that flow.
-            SaveInstanceOverrides(std::move(main), std::move(status),
-                                  std::move(forum), std::move(sync));
-            return true;
+            return SaveInstanceOverrides(std::move(main), std::move(status),
+                                         std::move(forum), std::move(sync),
+                                         &error);
           },
           [this](std::string& error) { return SyncServiceSource(&error); }},
       [](std::function<void()> fn) { PostToMainThread(std::move(fn)); });
@@ -234,6 +239,12 @@ void Application::Activate() {
   if (window_ == nullptr) {
     BuildWindow();
     StartStartupSync();
+    HandleUnifiedPushAuthState();
+    if (!pending_push_open_.empty()) {
+      const std::string descriptor = std::move(pending_push_open_);
+      pending_push_open_.clear();
+      OpenUnifiedPush(descriptor);
+    }
   }
   window_->show();
   window_->raise();
@@ -248,33 +259,31 @@ void Application::StartStartupSync() {
   StartInstanceSync(
       config_, *worker_, [this, ctx, old_main](const InstanceSyncApply& applied) {
         syncing_ = false;
-        if (!applied.ok) return;
+        if (applied.stale || !applied.ok) return;
         if (applied.mainChanged) {
           ApplyInstanceChange();
-          Toast(T(ctx, "主服务器已更新: ", "Main server updated: ") +
-                applied.mainUrl);
-        } else if (applied.mainRejected) {
-          Toast(T(ctx, "新主服务器不接受旧令牌，已保留 ",
-                   "The new main server rejected the old token; kept ") +
-                old_main +
-                T(ctx, "；请在设置中退出登录后再切换",
-                  "; sign out in Settings before switching"));
+          if (applied.mainSignedOut) {
+            Toast(T(ctx, "主服务器已更新并已退出登录，请重新登录: ",
+                     "Main server updated; signed out, sign in again: ") +
+                  applied.mainUrl);
+          } else {
+            Toast(T(ctx, "主服务器已更新: ", "Main server updated: ") +
+                  applied.mainUrl);
+          }
         } else if (applied.mainHeld) {
           Toast(T(ctx, "服务源已同步；新主服务器不可达，保留 ",
                    "Service source synced; new main server unreachable, kept ") +
                 old_main);
-        } else if (applied.forumRejected) {
-          Toast(T(ctx, "新论坛服务器不接受旧令牌，已保留原论坛地址",
-                   "The new forum server rejected the old token; kept the old "
-                   "forum address"));
-        } else if (applied.forumHeld) {
-          Toast(T(ctx, "新论坛服务器不可达，已保留原论坛地址",
-                   "The new forum server is unreachable; kept the old forum "
-                   "address"));
         } else if (applied.forumChanged) {
           RefreshPages();
-          Toast(T(ctx, "论坛地址已更新: ", "Forum address updated: ") +
-                applied.forumUrl);
+          if (applied.forumSignedOut) {
+            Toast(T(ctx, "论坛地址已更新，请重新登录论坛: ",
+                     "Forum address updated; sign in again: ") +
+                  applied.forumUrl);
+          } else {
+            Toast(T(ctx, "论坛地址已更新: ", "Forum address updated: ") +
+                  applied.forumUrl);
+          }
         }
       });
 }
@@ -291,10 +300,11 @@ void Application::RefreshPages() {
   for (const auto& page : pages_) page->Refresh();
 }
 
-void Application::SaveInstanceOverrides(std::optional<std::string> main,
+bool Application::SaveInstanceOverrides(std::optional<std::string> main,
                                         std::optional<std::string> status,
                                         std::optional<std::string> forum,
-                                        std::optional<std::string> sync) {
+                                        std::optional<std::string> sync,
+                                        std::string* error) {
   Config pending = config_;
   if (main) {
     pending.instance.mainOverride =
@@ -316,60 +326,93 @@ void Application::SaveInstanceOverrides(std::optional<std::string> main,
   }
 
   const PageContext ctx = MakeContext();
-  const bool main_changed = pending.EffectiveMain() != config_.EffectiveMain();
+  const auto t = [&ctx](const char* zh, const char* en) {
+    return T(ctx, zh, en);
+  };
+  const bool all_main_changed =
+      pending.EffectiveMain() != config_.EffectiveMain();
+  const bool all_forum_changed =
+      pending.EffectiveForum() != config_.EffectiveForum();
   const bool status_changed =
       pending.EffectiveStatus() != config_.EffectiveStatus();
-  const bool forum_changed =
-      pending.EffectiveForum() != config_.EffectiveForum();
   const bool sync_changed =
       pending.instance.syncUrl != config_.instance.syncUrl;
-  if (!main_changed && !status_changed && !forum_changed && !sync_changed) {
-    Toast(T(ctx, "没有变更", "No changes"));
-    return;
+
+  // Manual address changes do not probe the old credential: a main server
+  // change conflicts with the signed-in account and is skipped, keeping the
+  // form value so it can be saved after signing out. Other fields still save.
+  const bool main_conflict = all_main_changed && config_.HasCredentials();
+  if (main_conflict) {
+    pending.instance.mainOverride = config_.instance.mainOverride;
+  }
+  const bool main_changed =
+      pending.EffectiveMain() != config_.EffectiveMain();
+
+  // A forum token belongs to the old forum server; changing the address clears
+  // it locally instead of probing the new server with the old token.
+  const bool forum_signed_out = all_forum_changed && !config_.forum.Empty();
+  if (all_forum_changed) {
+    pending.forum = ForumAccount{};
   }
 
-  // A forum token issued by the old server may not be accepted by the new
-  // one; probe it first so a rejected save never leaves the token dangling.
-  if (forum_changed && !config_.forum.Empty()) {
-    const std::string forum_url = pending.EffectiveForum();
-    const bool insecure = config_.insecure;
-    const std::string token = config_.forum.token;
-    worker_->Submit([this, ctx, pending, forum_url, insecure, token] {
-      std::string error;
-      const bool ok = ForumTokenWorks(forum_url, insecure, token, error);
-      PostToMainThread([this, ctx, pending, ok] {
-        if (!ok) {
-          Toast(T(ctx,
-                  "新论坛地址不接受现有论坛令牌，请先退出论坛登录",
-                  "The new forum address rejected the current forum token; "
-                  "sign out of the forum first"));
-          return;
-        }
-        CommitInstanceOverrides(pending);
-      });
-    });
-    return;
+  if (!main_changed && !status_changed && !all_forum_changed && !sync_changed) {
+    if (main_conflict) {
+      const std::string message = t(
+          "主服务器地址与当前登录冲突，未保存主服务器；请退出登录后再保存",
+          "The main server conflicts with the signed-in account; sign out "
+          "before saving it");
+      if (error != nullptr) *error = message;
+      Toast(message);
+      return false;
+    }
+    Toast(t("没有变更", "No changes"));
+    return true;
   }
-  CommitInstanceOverrides(pending);
-}
 
-void Application::CommitInstanceOverrides(const Config& pending) {
-  const PageContext ctx = MakeContext();
-  const bool main_changed = pending.EffectiveMain() != config_.EffectiveMain();
+  const Config previous = config_;
   config_.instance.mainOverride = pending.instance.mainOverride;
   config_.instance.statusOverride = pending.instance.statusOverride;
   config_.instance.forumOverride = pending.instance.forumOverride;
   // A changed sync source applies to the next sync, never immediately: an
   // implicit fetch here would surprise the user and race the settings flow.
   config_.instance.syncUrl = pending.instance.syncUrl;
-  config_.Save();
+  if (forum_signed_out || all_forum_changed) {
+    config_.forum = pending.forum;
+  }
+  if (!config_.Save()) {
+    const std::string message =
+        config_.loadError.empty() ? t("无法保存配置", "Could not save the configuration")
+                                  : config_.loadError;
+    config_ = previous;
+    if (error != nullptr) *error = message;
+    Toast(message);
+    return false;
+  }
 
   if (main_changed) {
     ApplyInstanceChange();
   } else {
     RefreshPages();
   }
-  Toast(T(ctx, "地址已保存", "Addresses saved"));
+  if (main_conflict) {
+    const std::string message = t(
+        "主服务器地址与当前登录冲突，未保存主服务器；其他变更已保存。"
+        "请退出登录后重新保存主服务器地址",
+        "The main server conflicts with the signed-in account, so it was not "
+        "saved; other changes were saved. Sign out, then save the main "
+        "server again");
+    if (error != nullptr) *error = message;
+    Toast(message);
+    return false;
+  }
+  if (forum_signed_out) {
+    Toast(t("地址已保存；论坛地址已更改，请重新登录论坛",
+            "Addresses saved; the forum address changed, sign in to the "
+            "forum again"));
+  } else {
+    Toast(t("地址已保存", "Addresses saved"));
+  }
+  return true;
 }
 
 bool Application::SyncServiceSource(std::string* error) {
@@ -391,36 +434,36 @@ bool Application::SyncServiceSource(std::string* error) {
   StartInstanceSync(
       config_, *worker_, [this, ctx](const InstanceSyncApply& applied) {
         syncing_ = false;
+        if (applied.stale) return;
         if (!applied.ok) {
           Toast(T(ctx, "同步失败: ", "Sync failed: ") + applied.error);
           return;
         }
         if (applied.mainChanged) {
           ApplyInstanceChange();
-          Toast(T(ctx, "已同步；主服务器: ", "Synced; main server: ") +
-                applied.mainUrl);
-        } else if (applied.mainRejected) {
-          Toast(T(ctx,
-                  "已同步；新主服务器不接受旧令牌，已保留原地址。"
-                  "请先在设置中退出登录",
-                  "Synced; the new main server rejected the old token. "
-                  "Sign out in Settings first"));
+          if (applied.mainSignedOut) {
+            Toast(T(ctx, "已同步；主服务器已切换并已退出登录，请重新登录: ",
+                     "Synced; main server switched and signed out; sign in "
+                     "again: ") +
+                  applied.mainUrl);
+          } else {
+            Toast(T(ctx, "已同步；主服务器: ", "Synced; main server: ") +
+                  applied.mainUrl);
+          }
         } else if (applied.mainHeld) {
           Toast(T(ctx, "已同步；新主服务器不可达，保留原地址",
                    "Synced; new main server unreachable, kept the old "
                    "address"));
-        } else if (applied.forumRejected) {
-          Toast(T(ctx, "已同步；新论坛服务器不接受旧令牌，已保留原论坛地址",
-                   "Synced; the new forum server rejected the old token; "
-                   "kept the old forum address"));
-        } else if (applied.forumHeld) {
-          Toast(T(ctx, "已同步；新论坛服务器不可达，已保留原论坛地址",
-                   "Synced; the new forum server is unreachable; kept the "
-                   "old forum address"));
         } else if (applied.forumChanged) {
           RefreshPages();
-          Toast(T(ctx, "已同步；论坛: ", "Synced; forum: ") +
-                applied.forumUrl);
+          if (applied.forumSignedOut) {
+            Toast(T(ctx, "已同步；论坛地址已更新，请重新登录论坛: ",
+                     "Synced; forum address updated, sign in again: ") +
+                  applied.forumUrl);
+          } else {
+            Toast(T(ctx, "已同步；论坛: ", "Synced; forum: ") +
+                  applied.forumUrl);
+          }
         } else if (applied.statusChanged) {
           Toast(T(ctx, "已同步；状态服务器: ", "Synced; status server: ") +
                 applied.statusUrl);
@@ -494,6 +537,7 @@ void Application::RefreshAuthState() {
     const std::string id = page->Id();
     if (id != "me" && id != "plugins") page->Refresh();
   }
+  if (window_ != nullptr) HandleUnifiedPushAuthState();
 }
 
 void Application::BuildPages() {
@@ -651,7 +695,71 @@ void Application::BuildWindow() {
   ShowPage(FirstVisiblePage());
   ApplyWindowWidth(window_->width());
 
+  if (config_.trayIcon) UpdateTray();
+  connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+    quitting_ = true;
+  });
   qApp->installEventFilter(this);
+}
+
+void Application::UpdateTray() {
+  const bool want = config_.trayIcon;
+  if (!want && tray_ != nullptr) {
+    tray_->hide();
+    return;
+  }
+  if (!want || !QSystemTrayIcon::isSystemTrayAvailable()) return;
+  if (tray_ == nullptr) {
+    QIcon icon(":/spark/icons/spark-news-symbolic-32.png");
+    if (icon.isNull()) icon = window_ != nullptr ? window_->windowIcon() : QIcon();
+    tray_ = new QSystemTrayIcon(icon, window_);
+    connect(tray_, &QObject::destroyed, this, [this] { tray_ = nullptr; });
+    tray_->setToolTip(Q("Spark ORG"));
+    auto* menu = new QMenu(window_);
+    auto* show_action = menu->addAction(Q(T(MakeContext(), "显示主窗口",
+                                             "Show window")));
+    connect(show_action, &QAction::triggered, this, [this] {
+      if (window_ == nullptr) return;
+      window_->showNormal();
+      window_->raise();
+      window_->activateWindow();
+    });
+    menu->addSeparator();
+    auto* quit_action = menu->addAction(Q(T(MakeContext(), "退出", "Quit")));
+    connect(quit_action, &QAction::triggered, this, [this] {
+      quitting_ = true;
+      if (tray_ != nullptr) tray_->hide();
+      qApp->quit();
+    });
+    tray_->setContextMenu(menu);
+    connect(tray_, &QSystemTrayIcon::activated, this,
+            [this](QSystemTrayIcon::ActivationReason reason) {
+              if (reason != QSystemTrayIcon::Trigger &&
+                  reason != QSystemTrayIcon::DoubleClick) {
+                return;
+              }
+              if (window_ == nullptr) return;
+              if (window_->isVisible()) {
+                window_->hide();
+              } else {
+                window_->showNormal();
+                window_->raise();
+                window_->activateWindow();
+              }
+            });
+  }
+  tray_->show();
+}
+
+void Application::ShowTrayMessage(const std::string& title,
+                                  const std::string& body, int level) {
+  if (tray_ == nullptr || !tray_->isVisible()) return;
+  tray_->showMessage(
+      Q(title.empty() ? "Spark ORG" : title), Q(body),
+      level >= 2 ? QSystemTrayIcon::Critical
+      : level == 1 ? QSystemTrayIcon::Warning
+                   : QSystemTrayIcon::Information,
+      6000);
 }
 
 Page* Application::CurrentPage() {
@@ -973,7 +1081,17 @@ void Application::DrainPluginNotifications() {
   for (const PluginNotification& notification :
        plugins_.DrainNotifications()) {
     if (notification.message.empty()) continue;
+    const std::string title =
+        S(PluginName(plugins_.Plugins(), notification.pluginId));
     Toast(notification.message);
+    bool shown = false;
+    if (config_.desktopNotifications) {
+      shown = ShowSystemNotification(title, notification.message,
+                                     notification.level);
+    }
+    if (!shown && config_.trayNotifications) {
+      ShowTrayMessage(title, notification.message, notification.level);
+    }
   }
 }
 
@@ -1222,7 +1340,7 @@ void Application::ShowExtensionLogin(const std::string& pluginId) {
   auto* username = new QLineEdit;
   auto* password = new QLineEdit;
   password->setEchoMode(QLineEdit::Password);
-  form->addRow(Q(T(ctx, "用户名 / 邮箱", "Username / email")), username);
+  form->addRow(Q(T(ctx, "用户名", "Username")), username);
   form->addRow(Q(T(ctx, "密码", "Password")), password);
   layout->addLayout(form);
 
@@ -1510,6 +1628,39 @@ void Application::ShowSettings() {
   });
   appearance->addRow(Q(T(ctx, "详情显示底层数据", "Show raw detail data")), raw);
   layout->addLayout(appearance);
+
+  add_section(T(ctx, "通知", "Notifications"));
+  auto* notification_form = new QFormLayout;
+  auto* desktop_notify = new QCheckBox;
+  desktop_notify->setChecked(config_.desktopNotifications);
+  connect(desktop_notify, &QCheckBox::toggled, this, [this](bool checked) {
+    config_.desktopNotifications = checked;
+    config_.Save();
+  });
+  notification_form->addRow(
+      Q(T(ctx, "桌面通知", "Desktop notifications")), desktop_notify);
+
+  auto* tray_icon = new QCheckBox;
+  tray_icon->setChecked(config_.trayIcon);
+  connect(tray_icon, &QCheckBox::toggled, this, [this](bool checked) {
+    config_.trayIcon = checked;
+    config_.Save();
+    UpdateTray();
+  });
+  notification_form->addRow(Q(T(ctx, "系统托盘图标", "System tray icon")),
+                            tray_icon);
+
+  auto* tray_notify = new QCheckBox;
+  tray_notify->setChecked(config_.trayNotifications);
+  connect(tray_notify, &QCheckBox::toggled, this, [this](bool checked) {
+    config_.trayNotifications = checked;
+    config_.Save();
+  });
+  notification_form->addRow(
+      Q(T(ctx, "托盘通知（桌面通知不可用时）",
+          "Tray notifications (when desktop notifications fail)")),
+      tray_notify);
+  layout->addLayout(notification_form);
 
   add_section(T(ctx, "顶栏", "Top bar"));
   auto* topbar_row = new QWidget;
@@ -1842,6 +1993,9 @@ void Application::ShowSettings() {
     accounts->addRow(forum_row);
   }
   layout->addLayout(accounts);
+#ifdef Q_OS_LINUX
+  layout->addWidget(BuildUnifiedPushSettingsSection());
+#endif
 
   layout->addStretch(1);
   scroll->setWidget(body);
@@ -2016,6 +2170,23 @@ void Application::RunGlobalShortcut(const std::string& shortcutId) {
 }
 
 bool Application::eventFilter(QObject* watched, QEvent* event) {
+  if (window_ != nullptr && watched == window_ &&
+      event->type() == QEvent::Close) {
+    if (!quitting_ && config_.trayIcon && tray_ != nullptr &&
+        tray_->isVisible()) {
+      event->ignore();
+      window_->hide();
+      if (config_.trayNotifications) {
+        ShowTrayMessage("Spark ORG",
+                        T(MakeContext(), "已最小化到系统托盘，点击托盘图标可重新打开",
+                          "Minimised to the system tray; click the tray icon "
+                          "to reopen"),
+                        0);
+      }
+      return true;
+    }
+    return QObject::eventFilter(watched, event);
+  }
   if (window_ != nullptr && watched == window_ &&
       event->type() == QEvent::Resize) {
     ApplyWindowWidth(static_cast<QResizeEvent*>(event)->size().width());

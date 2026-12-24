@@ -28,6 +28,7 @@ class ApiClient {
   void SetSession(std::string cookie);
   std::string Session() const;
   bool ConsumeSessionExpired();
+  bool ConsumeTokenRejected();
 
   // The base URL may change at runtime when a service-source sync selects a
   // different main server. Safe to call while worker threads are requesting.
@@ -55,8 +56,9 @@ class ApiClient {
                                             std::string* cookie_out);
   // Exchanges a freshly authenticated session for a long-lived personal
   // token. A session cookie is never stored by the client.
-  Result<DeviceToken> CreateTokenFromSession(const std::string& cookie,
-                                             const std::string& label);
+  Result<DeviceToken> CreateTokenFromSession(
+      const std::string& cookie, const std::string& label,
+      int expires_days = 0, const std::vector<std::string>& scopes = {});
   // Best-effort session invalidation after the token has been minted.
   Result<nlohmann::json> LogoutSession(const std::string& cookie);
 
@@ -68,6 +70,16 @@ class ApiClient {
   Result<nlohmann::json> SudoSendCode();
 
   Result<nlohmann::json> RevokeToken(const std::string& id);
+
+  // Phone approvals (server 0.18): list/approve/deny pending browser requests
+  // for this account, and start/poll a sudo elevation approval as browser.
+  Result<nlohmann::json> Approvals();
+  Result<nlohmann::json> ApproveApproval(const std::string& id,
+                                         const std::string& code);
+  Result<nlohmann::json> DenyApproval(const std::string& id);
+  Result<nlohmann::json> StartSudoApproval(const std::string& next = {});
+  Result<nlohmann::json> ConsumeSudoApproval(const std::string& id,
+                                             const std::string& token);
 
   // Generic authenticated JSON request used by plugins and the extension
   // console. `path` is an absolute API path such as "/api/v2/news/save".
@@ -112,6 +124,7 @@ class ApiClient {
   std::string token_;
   std::string session_;
   std::atomic<bool> sessionExpired_{false};
+  std::atomic<bool> tokenRejected_{false};
 };
 
 }  // namespace spark

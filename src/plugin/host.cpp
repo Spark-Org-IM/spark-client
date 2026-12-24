@@ -819,9 +819,11 @@ bool PluginHost::SetEnabled(const std::string& pluginId, bool enabled,
     error = "unknown plugin: " + pluginId;
     return false;
   }
+  const bool previous_enabled = target->module->enabled;
   target->module->enabled = enabled;
   if (config_ == nullptr) return true;
 
+  const std::vector<std::string> previous_disabled = config_->pluginsDisabled;
   auto& disabled = config_->pluginsDisabled;
   const auto it = std::find(disabled.begin(), disabled.end(), pluginId);
   if (enabled) {
@@ -830,7 +832,12 @@ bool PluginHost::SetEnabled(const std::string& pluginId, bool enabled,
     disabled.push_back(pluginId);
   }
   if (!config_->Save()) {
-    error = "cannot save the plugin state";
+    // Keep memory and the extension manager in sync with the file: a failed
+    // save must not pretend the module was toggled.
+    target->module->enabled = previous_enabled;
+    config_->pluginsDisabled = previous_disabled;
+    error = config_->loadError.empty() ? "cannot save the plugin state"
+                                       : config_->loadError;
     return false;
   }
   return true;
@@ -1360,7 +1367,9 @@ std::string PluginHost::ForumRequest(
   if (config_ == nullptr) {
     return ErrorPayload("no_forum", "the forum is not configured");
   }
-  const std::string baseUrl = config_->EffectiveForum();
+  const std::string rawBaseUrl = config_->EffectiveForum();
+  const auto normalizedForum = NormalizeForumUrl(rawBaseUrl);
+  const std::string baseUrl = normalizedForum.value_or(rawBaseUrl);
   if (baseUrl.empty()) {
     return ErrorPayload("no_forum", "the forum address is empty");
   }

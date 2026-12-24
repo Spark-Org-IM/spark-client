@@ -67,6 +67,23 @@ Options ParseOptions(int argc, char** argv) {
       opts.ui = next("--ui");
     } else if (arg.rfind("--ui=", 0) == 0) {
       opts.ui = arg.substr(std::string("--ui=").size());
+    } else if (arg == "--unifiedpush-bg") {
+      opts.unifiedPushBg = true;
+    } else if (arg == "--unifiedpush-relay") {
+      opts.unifiedPushRelay = next("--unifiedpush-relay");
+    } else if (arg.rfind("--unifiedpush-relay=", 0) == 0) {
+      opts.unifiedPushRelay =
+          arg.substr(std::string("--unifiedpush-relay=").size());
+    } else if (arg == "--unifiedpush-click") {
+      opts.unifiedPushClick = next("--unifiedpush-click");
+    } else if (arg.rfind("--unifiedpush-click=", 0) == 0) {
+      opts.unifiedPushClick =
+          arg.substr(std::string("--unifiedpush-click=").size());
+    } else if (arg == "--unifiedpush-open") {
+      opts.unifiedPushOpen = next("--unifiedpush-open");
+    } else if (arg.rfind("--unifiedpush-open=", 0) == 0) {
+      opts.unifiedPushOpen =
+          arg.substr(std::string("--unifiedpush-open=").size());
     } else if (arg == "-k" || arg == "--insecure") {
       opts.insecure = true;
     } else if (arg == "--no-sync") {

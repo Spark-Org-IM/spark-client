@@ -8,14 +8,18 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
+#include <QPlainTextEdit>
 #include <QPushButton>
+#include <QTextCursor>
 #include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <set>
 #include <utility>
 #include <vector>
 
+#include "markdown.h"
 #include "qt/async.h"
 #include "qt/widgets.h"
 #include "util.h"
@@ -31,6 +35,20 @@ const nlohmann::json& ArrayField(const nlohmann::json& doc,
   if (!doc.is_object() || !doc.contains(key)) return kEmpty;
   const nlohmann::json& value = doc.at(key);
   return value.is_array() ? value : kEmpty;
+}
+
+std::vector<nlohmann::json> FormsOf(const nlohmann::json& view) {
+  std::vector<nlohmann::json> forms;
+  if (!view.is_object()) return forms;
+  if (view.contains("forms") && view.at("forms").is_array()) {
+    for (const auto& form : view.at("forms")) {
+      if (form.is_object()) forms.push_back(form);
+    }
+  }
+  if (forms.empty() && view.contains("form") && view.at("form").is_object()) {
+    forms.push_back(view.at("form"));
+  }
+  return forms;
 }
 
 std::string ReadInput(QWidget* widget) {
@@ -55,6 +73,78 @@ QPushButton* MakeButton(const QString& label) {
 
 QPushButton* MakeButton(const std::string& label) {
   return MakeButton(Q(label));
+}
+
+// Applies a Markdown toolbar action to the current selection (or caret) of a
+// QPlainTextEdit. Qt cursor positions are UTF-16 code units while the shared
+// helper works on UTF-8 bytes, so translate both ways at UTF-8 boundaries.
+void ApplyMarkdownToPlainTextEdit(QPlainTextEdit* edit, MarkdownAction action) {
+  if (edit == nullptr) return;
+  const QString text = edit->toPlainText();
+  const QByteArray utf8 = text.toUtf8();
+  const QTextCursor cursor = edit->textCursor();
+  const int start = cursor.selectionStart();
+  const int end = cursor.selectionEnd();
+  const auto utf16_to_byte = [&text](int pos) -> std::size_t {
+    const QString prefix = text.left(std::max(0, pos));
+    return static_cast<std::size_t>(prefix.toUtf8().size());
+  };
+  const MarkdownResult result = ApplyMarkdownAction(
+      std::string(utf8.constData(), static_cast<std::size_t>(utf8.size())),
+      utf16_to_byte(start), utf16_to_byte(end), action);
+  const auto byte_to_utf16 = [&result](std::size_t offset) -> int {
+    const int clamped = static_cast<int>(
+        std::min(offset, result.text.size()));
+    return QString::fromUtf8(result.text.data(), clamped).size();
+  };
+  const QString updated = QString::fromUtf8(
+      result.text.data(), static_cast<int>(result.text.size()));
+  edit->setPlainText(updated);
+  QTextCursor next(edit->document());
+  next.setPosition(byte_to_utf16(result.selectionStart));
+  next.setPosition(byte_to_utf16(result.selectionEnd),
+                   QTextCursor::KeepAnchor);
+  edit->setTextCursor(next);
+  edit->ensureCursorVisible();
+  edit->setFocus();
+}
+
+QWidget* MakeMarkdownToolbar(QPlainTextEdit* edit, const PageContext& ctx) {
+  auto* bar = new QWidget;
+  auto* layout = new QHBoxLayout(bar);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(4);
+  struct Spec {
+    MarkdownAction action;
+    const char* label;
+    const char* zh;
+    const char* en;
+  };
+  static const Spec kSpecs[] = {
+      {MarkdownAction::Bold, "B", "粗体", "Bold"},
+      {MarkdownAction::Italic, "I", "斜体", "Italic"},
+      {MarkdownAction::Link, "Link", "链接", "Link"},
+      {MarkdownAction::Heading, "H2", "标题", "Heading"},
+      {MarkdownAction::Bullet, "•", "无序列表", "Bullet list"},
+      {MarkdownAction::Numbered, "1.", "有序列表", "Numbered list"},
+      {MarkdownAction::Quote, ">", "引用", "Quote"},
+      {MarkdownAction::Code, "</>", "代码", "Code"},
+  };
+  for (const Spec& spec : kSpecs) {
+    const QString label = spec.action == MarkdownAction::Link
+                              ? Q(T(ctx, spec.zh, spec.en))
+                              : Q(spec.label);
+    auto* button = new QPushButton(label);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setToolTip(Q(T(ctx, spec.zh, spec.en)));
+    QObject::connect(button, &QPushButton::clicked, edit,
+                     [edit, action = spec.action] {
+                       ApplyMarkdownToPlainTextEdit(edit, action);
+                     });
+    layout->addWidget(button);
+  }
+  layout->addStretch(1);
+  return bar;
 }
 
 }  // namespace
@@ -157,9 +247,22 @@ void ExtensionPage::Load(const std::string& item, const std::string& next) {
 
       if (append && type == "list" && view_.is_object() &&
           view_["items"].is_array()) {
-        for (const auto& entry : ArrayField(view, "items")) {
-          view_["items"].push_back(entry);
+        nlohmann::json items = ArrayField(view_, "items");
+        std::set<std::string> seen;
+        for (const auto& entry : items) {
+          const std::string id =
+              entry.is_object() ? entry.value("id", std::string{}) : "";
+          if (!id.empty()) seen.insert(id);
         }
+        for (const auto& entry : ArrayField(view, "items")) {
+          const std::string id =
+              entry.is_object() ? entry.value("id", std::string{}) : "";
+          if (!id.empty() && !seen.insert(id).second) continue;
+          items.push_back(entry);
+        }
+        nlohmann::json merged = view;
+        merged["items"] = std::move(items);
+        view_ = std::move(merged);
         RenderList();
         return;
       }
@@ -199,6 +302,7 @@ void ExtensionPage::RenderView() {
   } else if (type == "text") {
     RenderText();
   } else if (view_.is_object() && view_.contains("form")) {
+    form_ = view_.at("form");
     RenderForm();
   } else {
     ShowStatus(T(ctx_, "没有可显示的视图", "Nothing to show"),
@@ -307,14 +411,16 @@ void ExtensionPage::RenderList() {
     content_layout_->addWidget(import, 0, Qt::AlignLeft);
   }
 
-  if (view_.is_object() && view_.contains("form")) {
+  for (const nlohmann::json& form : FormsOf(view_)) {
     QPushButton* compose = MakeButton(
-        LocalizedPluginLabel(view_.at("form").value("title", nlohmann::json{}),
+        LocalizedPluginLabel(form.value("title", nlohmann::json{}),
                              ctx_.lang));
     if (compose->text().isEmpty()) {
       compose->setText(Q(T(ctx_, "新建", "New")));
     }
-    connect(compose, &QPushButton::clicked, this, [this] {
+    const nlohmann::json captured = form;
+    connect(compose, &QPushButton::clicked, this, [this, captured] {
+      form_ = captured;
       ClearLayout(content_layout_);
       RenderForm();
     });
@@ -455,14 +561,16 @@ void ExtensionPage::RenderDetail() {
     content_layout_->addWidget(import, 0, Qt::AlignLeft);
   }
 
-  if (view_.is_object() && view_.contains("form")) {
+  for (const nlohmann::json& form : FormsOf(view_)) {
     QPushButton* reply = MakeButton(
-        LocalizedPluginLabel(view_.at("form").value("title", nlohmann::json{}),
+        LocalizedPluginLabel(form.value("title", nlohmann::json{}),
                              ctx_.lang));
     if (reply->text().isEmpty()) {
       reply->setText(Q(T(ctx_, "回复", "Reply")));
     }
-    connect(reply, &QPushButton::clicked, this, [this] {
+    const nlohmann::json captured = form;
+    connect(reply, &QPushButton::clicked, this, [this, captured] {
+      form_ = captured;
       ClearLayout(content_layout_);
       RenderForm();
     });
@@ -486,7 +594,7 @@ void ExtensionPage::RenderText() {
 }
 
 void ExtensionPage::RenderForm() {
-  form_ = view_.at("form");
+  if (!form_.is_object()) form_ = view_.value("form", nlohmann::json::object());
   entries_.clear();
 
   const std::string title =
@@ -527,7 +635,15 @@ void ExtensionPage::RenderForm() {
         text->setPlaceholderText(Q(label));
         text->setPlainText(Q(field.value("initial", std::string{})));
         text->setMinimumHeight(140);
-        input = text;
+        auto* container = new QWidget;
+        auto* container_layout = new QVBoxLayout(container);
+        container_layout->setContentsMargins(0, 0, 0, 0);
+        container_layout->setSpacing(4);
+        container_layout->addWidget(MakeMarkdownToolbar(text, ctx_));
+        container_layout->addWidget(text);
+        entries_.push_back(text);
+        content_layout_->addWidget(container);
+        continue;
       } else {
         auto* line = new QLineEdit(Q(field.value("initial", std::string{})));
         line->setPlaceholderText(Q(label));

@@ -393,8 +393,12 @@ char* (*submit_json)(spark_plugin* plugin, const char* form_json);
 `required` / `initial`）。`type` 支持 `text` / `multiline` / `bool` /
 `select`：`bool` 是复选框，取值 `true` / `false`；`select` 需要一并给出
 `options`（`[{"value": "...", "label": "..."}]`，`label` 可以是本地化
-对象），提交的是选项的 `value`。前端把用户填的值放进 `form` 文档的
-`values` 对象，交给 `submit_json`：
+对象），提交的是选项的 `value`。详情视图可以在 `form` 之外再给一个
+`forms` 数组，每个元素是同样格式的表单；前端会依次渲染每个表单的按钮
+（列表里的 `forms` 或 `form` 作为新建/撰写入口），没有 `forms` 时仍使用
+`form`。multiline 字段在 Qt/GTK 会带 Markdown 工具条（粗体、斜体、链接、
+标题、列表、引用、代码），TUI 使用 `Ctrl-B/E/L/T/U/N/Q/G` 快捷键。
+前端把用户填的值放进 `form` 文档的 `values` 对象，交给 `submit_json`：
 
 ```json
 {"action": "reply", "item": "12",

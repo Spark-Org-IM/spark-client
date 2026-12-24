@@ -21,6 +21,8 @@ struct InstanceSyncApply {
   bool mainRejected = false;
   bool forumHeld = false;
   bool forumRejected = false;
+  bool mainSignedOut = false;
+  bool forumSignedOut = false;
   // The frontend asked to drop a superseded result: nothing was written, and
   // the callback still runs so the caller can clear its "sync running" state.
   bool stale = false;

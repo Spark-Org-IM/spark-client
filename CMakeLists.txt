@@ -154,11 +154,23 @@ set(SPARK_CORE_SOURCES
   src/api/models.cpp
   src/forum/auth.cpp
   src/shortcut.cpp
+  src/markdown.cpp
   src/ui/render_detail.cpp
   src/plugin/host.cpp
   src/plugin/store.cpp
+  src/push/payload.cpp
+  src/push/hook.cpp
+  src/push/process.cpp
+  src/push/distributor.cpp
+  src/push/service.cpp
+  src/push/relay.cpp
+  src/push/click.cpp
   src/topbar.cpp
 )
+if(UNIX AND NOT APPLE)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(DBUS1 REQUIRED IMPORTED_TARGET dbus-1)
+endif()
 if(UNIX AND NOT APPLE)
   add_library(spark_core SHARED ${SPARK_CORE_SOURCES})
   set_target_properties(spark_core PROPERTIES
@@ -174,6 +186,10 @@ target_link_libraries(spark_core PUBLIC spark_json spark_httplib
 target_compile_definitions(spark_core PRIVATE
   SPARK_TUI_VERSION="${PROJECT_VERSION}"
   SPARK_PLUGIN_DIR="${CMAKE_INSTALL_FULL_LIBDIR}/spark-client/plugins")
+if(UNIX AND NOT APPLE)
+  target_link_libraries(spark_core PRIVATE PkgConfig::DBUS1)
+  target_compile_definitions(spark_core PRIVATE SPARK_HAVE_DBUS=1)
+endif()
 target_compile_options(spark_core PRIVATE ${SPARK_TUI_WARNING_FLAGS})
 if(WIN32)
   # OpenUrl uses ShellExecuteA.
@@ -187,6 +203,7 @@ add_executable(spark-tui
   src/main.cpp
   src/ui/app.cpp
   src/ui/extension_view.cpp
+  src/ui/push_ui.cpp
 )
 target_link_libraries(spark-tui PRIVATE
   spark_core ftxui::screen ftxui::dom ftxui::component)
@@ -238,6 +255,7 @@ if(SPARK_TUI_BUILD_GTK)
     src/gtk/extension_page.cpp
     src/gtk/pages/me_page.cpp
     src/gtk/pages/plugins_page.cpp
+    src/gtk/push_ui.cpp
   )
   target_link_libraries(spark-gtk PRIVATE
     spark_core
@@ -293,7 +311,9 @@ if(SPARK_TUI_BUILD_QT)
     src/qt/extension_page.cpp
     src/qt/icons/icons.qrc
     src/qt/me_page.cpp
+    src/qt/notifications.cpp
     src/qt/plugins_page.cpp
+    src/qt/push_ui.cpp
     src/qt/widgets.cpp
   )
 
@@ -304,11 +324,30 @@ if(SPARK_TUI_BUILD_QT)
   # the archive layout (exe at the root, Qt and the plugins in lib/) while
   # still linking Qt dynamically.
   if(WIN32)
+    # Windows toast notifications use C++/WinRT when the Windows SDK ships the
+    # winrt projection headers; otherwise the client falls back to the tray.
+    find_path(SPARK_CPPWINRT_INCLUDE_DIR
+      NAMES winrt/Windows.UI.Notifications.h
+      HINTS
+        "$ENV{WindowsSdkDir}/Include/$ENV{WindowsSDKVersion}/cppwinrt"
+        "$ENV{WindowsSdkDir}/Include/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/cppwinrt"
+        "$ENV{WindowsSdkDir}/cppwinrt"
+    )
     add_library(spark-qt-app SHARED ${SPARK_QT_APP_SOURCES})
     set_target_properties(spark-qt-app PROPERTIES
       OUTPUT_NAME sparkqt
       PREFIX "")
-    target_link_libraries(spark-qt-app PRIVATE spark_core Qt6::Widgets)
+    target_link_libraries(spark-qt-app PRIVATE spark_core Qt6::Widgets
+      windowsapp shell32)
+    if(SPARK_CPPWINRT_INCLUDE_DIR)
+      target_include_directories(spark-qt-app PRIVATE
+        "${SPARK_CPPWINRT_INCLUDE_DIR}")
+      target_compile_definitions(spark-qt-app PRIVATE SPARK_HAVE_WINRT=1)
+      message(STATUS "Qt: Windows toast via C++/WinRT (${SPARK_CPPWINRT_INCLUDE_DIR})")
+    else()
+      message(STATUS "Qt: C++/WinRT include dir not located; the compiler's "
+        "own header detection is used when available")
+    endif()
     target_compile_definitions(spark-qt-app PRIVATE
       SPARK_TUI_VERSION="${PROJECT_VERSION}"
       SPARK_QT_BUILD_DLL)
@@ -323,7 +362,8 @@ if(SPARK_TUI_BUILD_QT)
     target_compile_options(spark-qt PRIVATE ${SPARK_TUI_WARNING_FLAGS})
   else()
     add_executable(spark-qt ${SPARK_QT_APP_SOURCES})
-    target_link_libraries(spark-qt PRIVATE spark_core Qt6::Widgets)
+    target_link_libraries(spark-qt PRIVATE spark_core Qt6::Widgets
+      ${CMAKE_DL_LIBS})
     target_compile_definitions(spark-qt PRIVATE
       SPARK_TUI_VERSION="${PROJECT_VERSION}"
       SPARK_QT_STANDALONE)
@@ -370,6 +410,9 @@ install(TARGETS spark_core
 if(UNIX AND NOT APPLE)
   install(TARGETS spark-client
           RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT core)
+  install(FILES packaging/org.sparkorg.Spark.Push.service
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/dbus-1/services"
+          COMPONENT core)
 endif()
 install(TARGETS spark-tui
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT tui)
@@ -397,6 +440,23 @@ if(SPARK_TUI_BUILD_TESTS)
     target_link_libraries(spark-plugin-tests PRIVATE spark_core)
     target_compile_options(spark-plugin-tests PRIVATE ${SPARK_TUI_WARNING_FLAGS})
     add_test(NAME spark-plugin-tests COMMAND spark-plugin-tests)
+  endif()
+
+  if(UNIX AND NOT APPLE)
+    add_executable(spark-push-register-test tests/test_push_register.cpp)
+    target_link_libraries(spark-push-register-test PRIVATE spark_core)
+    target_compile_options(spark-push-register-test PRIVATE
+      ${SPARK_TUI_WARNING_FLAGS})
+    find_package(Python3 COMPONENTS Interpreter)
+    find_program(DBUS_RUN_SESSION dbus-run-session)
+    if(Python3_FOUND AND DBUS_RUN_SESSION)
+      add_test(NAME spark-push-dbus-smoke
+        COMMAND ${DBUS_RUN_SESSION} -- ${Python3_EXECUTABLE}
+          ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_push_dbus.py
+          $<TARGET_FILE:spark-client>
+          $<TARGET_FILE:spark-push-register-test>)
+      set_tests_properties(spark-push-dbus-smoke PROPERTIES TIMEOUT 30)
+    endif()
   endif()
 endif()
 

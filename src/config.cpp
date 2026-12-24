@@ -29,8 +29,12 @@ namespace {
 
 std::optional<std::string> ReadUrl(const toml::table& table,
                                    std::string_view key) {
+  // Saved addresses are part of the instance identity. Never rewrite them on
+  // load; only freshly entered addresses are normalised. Empty values mean
+  // "not set".
   if (const auto value = table[key].value<std::string>()) {
-    return NormalizeUrl(*value);
+    std::string text = Trim(*value);
+    if (!text.empty()) return text;
   }
   return std::nullopt;
 }
@@ -69,31 +73,9 @@ std::string InstanceConfig::EffectiveForum() const {
   return kDefaultForumUrl;
 }
 
-Config Config::Load(const std::string& path) {
-  Config cfg;
-  cfg.configPath = path;
+namespace {
 
-  std::error_code ec;
-  if (!std::filesystem::exists(path, ec)) return cfg;
-
-  toml::table root;
-  try {
-    root = toml::parse_file(path);
-  } catch (const std::exception&) {
-    return cfg;
-  }
-
-  // Keep the raw text: Save() merges fields another frontend may have changed
-  // since this process loaded the file.
-  {
-    std::ifstream snapshot(path);
-    if (snapshot) {
-      std::ostringstream buffer;
-      buffer << snapshot.rdbuf();
-      cfg.savedSnapshot = buffer.str();
-    }
-  }
-
+void ApplyRoot(Config& cfg, const toml::table& root) {
   if (const toml::table* instance = root["instance"].as_table()) {
     if (const auto sync = ReadUrl(*instance, "sync_url")) {
       cfg.instance.syncUrl = *sync;
@@ -114,7 +96,20 @@ Config Config::Load(const std::string& path) {
     cfg.insecure = ReadBool(*ui, "insecure", cfg.insecure);
     cfg.showRawDetails =
         ReadBool(*ui, "show_raw_details", cfg.showRawDetails);
+    cfg.desktopNotifications =
+        ReadBool(*ui, "desktop_notifications", cfg.desktopNotifications);
+    cfg.trayIcon = ReadBool(*ui, "tray_icon", cfg.trayIcon);
+    cfg.trayNotifications =
+        ReadBool(*ui, "tray_notifications", cfg.trayNotifications);
   }
+
+  cfg.token = StoredToken{};
+  cfg.session = StoredSession{};
+  cfg.forum = ForumAccount{};
+  cfg.push = UnifiedPushConfig{};
+  cfg.shortcuts.clear();
+  cfg.pluginsDisabled.clear();
+  cfg.topBar.clear();
 
   if (const toml::table* auth = root["auth"].as_table()) {
     if (const auto token = ReadText(*auth, "token")) {
@@ -197,6 +192,49 @@ Config Config::Load(const std::string& path) {
     }
   }
 
+  if (const toml::table* push = root["push"].as_table()) {
+    cfg.push.enabled = ReadBool(*push, "enabled", cfg.push.enabled);
+    cfg.push.prompted = ReadBool(*push, "prompted", cfg.push.prompted);
+    if (const auto value = ReadText(*push, "distributor")) {
+      cfg.push.distributor = *value;
+    }
+    if (const auto value = ReadText(*push, "token")) {
+      cfg.push.token = *value;
+    }
+    if (const auto value = ReadText(*push, "endpoint")) {
+      cfg.push.endpoint = *value;
+    }
+    if (const auto value = (*push)["hook_id"].value<long long>()) {
+      cfg.push.hookId = *value;
+    }
+    if (const auto value = ReadText(*push, "hook_endpoint")) {
+      cfg.push.hookEndpoint = *value;
+    }
+    if (const auto value = ReadText(*push, "hook_secret")) {
+      cfg.push.hookSecret = *value;
+    }
+    if (const auto value = ReadText(*push, "last_error")) {
+      cfg.push.lastError = *value;
+    }
+    if (const auto value = (*push)["last_message_at"].value<long long>()) {
+      cfg.push.lastMessageAt = *value;
+    }
+    if (const toml::array* old = (*push)["old_endpoints"].as_array()) {
+      for (const auto& node : *old) {
+        if (const auto item = node.value<std::string>(); item && !item->empty()) {
+          cfg.push.oldEndpoints.push_back(*item);
+        }
+      }
+    }
+    if (const toml::array* seen = (*push)["seen_ids"].as_array()) {
+      for (const auto& node : *seen) {
+        if (const auto item = node.value<std::string>(); item && !item->empty()) {
+          cfg.push.seenIds.push_back(*item);
+        }
+      }
+    }
+  }
+
   if (const toml::table* forum = root["forum"].as_table()) {
     if (const auto token = ReadText(*forum, "token")) {
       cfg.forum.token = *token;
@@ -211,7 +249,38 @@ Config Config::Load(const std::string& path) {
       cfg.forum.displayName = *display_name;
     }
   }
+}
 
+}  // namespace
+
+Config Config::Load(const std::string& path) {
+  Config cfg;
+  cfg.configPath = path;
+
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec)) return cfg;
+
+  toml::table root;
+  try {
+    root = toml::parse_file(path);
+  } catch (const std::exception& e) {
+    cfg.loadFailed = true;
+    cfg.loadError = e.what();
+    return cfg;
+  }
+
+  // Keep the raw text: Save() merges fields another frontend may have changed
+  // since this process loaded the file.
+  {
+    std::ifstream snapshot(path);
+    if (snapshot) {
+      std::ostringstream buffer;
+      buffer << snapshot.rdbuf();
+      cfg.savedSnapshot = buffer.str();
+    }
+  }
+
+  ApplyRoot(cfg, root);
   return cfg;
 }
 
@@ -252,6 +321,9 @@ toml::table BuildRoot(const Config& cfg) {
   if (!cfg.language.empty()) ui.insert_or_assign("language", cfg.language);
   ui.insert_or_assign("insecure", cfg.insecure);
   ui.insert_or_assign("show_raw_details", cfg.showRawDetails);
+  ui.insert_or_assign("desktop_notifications", cfg.desktopNotifications);
+  ui.insert_or_assign("tray_icon", cfg.trayIcon);
+  ui.insert_or_assign("tray_notifications", cfg.trayNotifications);
 
   toml::table root;
   root.insert_or_assign("instance", std::move(instance));
@@ -321,6 +393,54 @@ toml::table BuildRoot(const Config& cfg) {
     root.insert_or_assign("topbar", std::move(topbar));
   }
 
+  const bool has_push =
+      cfg.push.enabled || cfg.push.prompted ||
+      !cfg.push.distributor.empty() || !cfg.push.token.empty() ||
+      !cfg.push.endpoint.empty() || cfg.push.hookId > 0 ||
+      !cfg.push.hookEndpoint.empty() || !cfg.push.hookSecret.empty() ||
+      !cfg.push.lastError.empty() || cfg.push.lastMessageAt > 0 ||
+      !cfg.push.oldEndpoints.empty() || !cfg.push.seenIds.empty();
+  if (has_push) {
+    toml::table push;
+    push.insert_or_assign("enabled", cfg.push.enabled);
+    push.insert_or_assign("prompted", cfg.push.prompted);
+    if (!cfg.push.distributor.empty()) {
+      push.insert_or_assign("distributor", cfg.push.distributor);
+    }
+    if (!cfg.push.token.empty()) push.insert_or_assign("token", cfg.push.token);
+    if (!cfg.push.endpoint.empty()) {
+      push.insert_or_assign("endpoint", cfg.push.endpoint);
+    }
+    if (cfg.push.hookId > 0) {
+      push.insert_or_assign("hook_id", cfg.push.hookId);
+    }
+    if (!cfg.push.hookEndpoint.empty()) {
+      push.insert_or_assign("hook_endpoint", cfg.push.hookEndpoint);
+    }
+    if (!cfg.push.hookSecret.empty()) {
+      push.insert_or_assign("hook_secret", cfg.push.hookSecret);
+    }
+    if (!cfg.push.lastError.empty()) {
+      push.insert_or_assign("last_error", cfg.push.lastError);
+    }
+    if (cfg.push.lastMessageAt > 0) {
+      push.insert_or_assign("last_message_at", cfg.push.lastMessageAt);
+    }
+    if (!cfg.push.oldEndpoints.empty()) {
+      toml::array old;
+      for (const std::string& value : cfg.push.oldEndpoints) old.push_back(value);
+      push.insert_or_assign("old_endpoints", std::move(old));
+    }
+    if (!cfg.push.seenIds.empty()) {
+      toml::array seen;
+      for (const std::string& value : cfg.push.seenIds) seen.push_back(value);
+      push.insert_or_assign("seen_ids", std::move(seen));
+    }
+    // Keep the table only when there is something to persist. This still
+    // writes defaults for a user who explicitly declined the prompt.
+    root.insert_or_assign("push", std::move(push));
+  }
+
   if (!cfg.forum.Empty()) {
     toml::table forum_table;
     forum_table.insert_or_assign("token", cfg.forum.token);
@@ -351,9 +471,138 @@ std::set<std::string> KeysOf(const toml::table& table) {
   return keys;
 }
 
+toml::table MergeTables(const toml::table& base, const toml::table& disk,
+                        const toml::table& mine);
+
+bool IsStringArray(const toml::array& array) {
+  for (const auto& node : array) {
+    if (!node.value<std::string>()) return false;
+  }
+  return true;
+}
+
+bool IsIdTableArray(const toml::array& array) {
+  for (const auto& node : array) {
+    const toml::table* table = node.as_table();
+    if (table == nullptr) return false;
+    if (!(*table)["id"].value<std::string>()) return false;
+  }
+  return true;
+}
+
+bool StringArrayContains(const toml::array& array, const std::string& value) {
+  for (const auto& node : array) {
+    if (const auto item = node.value<std::string>(); item && *item == value) {
+      return true;
+    }
+  }
+  return false;
+}
+
+toml::array MergeStringArrays(const toml::array& base,
+                              const toml::array& disk,
+                              const toml::array& mine) {
+  toml::array result;
+  auto add = [&](const std::string& value) {
+    if (!StringArrayContains(result, value)) result.push_back(value);
+  };
+  for (const auto& node : mine) {
+    const std::string value = node.value<std::string>().value_or("");
+    if (value.empty() && !node.value<std::string>()) continue;
+    const bool in_base = StringArrayContains(base, value);
+    const bool in_disk = StringArrayContains(disk, value);
+    if (in_base != in_disk) {
+      // The other frontend changed membership of this value.
+      if (in_disk) add(value);
+    } else {
+      add(value);
+    }
+  }
+  for (const auto& node : disk) {
+    const auto value = node.value<std::string>();
+    if (!value) continue;
+    if (!StringArrayContains(base, *value) &&
+        !StringArrayContains(mine, *value)) {
+      add(*value);
+    }
+  }
+  return result;
+}
+
+const toml::table* FindIdTable(const toml::array& array,
+                               const std::string& id) {
+  for (const auto& node : array) {
+    const toml::table* table = node.as_table();
+    if (table == nullptr) continue;
+    if ((*table)["id"].value<std::string>().value_or("") == id) return table;
+  }
+  return nullptr;
+}
+
+toml::array MergeIdTableArrays(const toml::array& base, const toml::array& disk,
+                               const toml::array& mine) {
+  toml::array result;
+  auto append = [&](const toml::table& item) {
+    const std::string id = item["id"].value<std::string>().value_or("");
+    if (id.empty()) return;
+    if (FindIdTable(result, id) != nullptr) return;
+    result.push_back(item);
+  };
+
+  const toml::table empty;
+  for (const auto& node : mine) {
+    const toml::table* m = node.as_table();
+    if (m == nullptr) continue;
+    const std::string id = (*m)["id"].value<std::string>().value_or("");
+    if (id.empty()) continue;
+    const toml::table* b = FindIdTable(base, id);
+    const toml::table* d = FindIdTable(disk, id);
+    const bool in_base = b != nullptr;
+    const bool in_disk = d != nullptr;
+    if (in_base != in_disk) {
+      // Deleted by the other frontend: drop ours. Added by the other
+      // frontend with the same id: keep ours.
+      if (!in_disk) continue;
+      append(*m);
+      continue;
+    }
+    if (d != nullptr) {
+      append(MergeTables(b == nullptr ? empty : *b, *d, *m));
+    } else {
+      append(*m);
+    }
+  }
+  // Items newly added by the other frontend.
+  for (const auto& node : disk) {
+    const toml::table* d = node.as_table();
+    if (d == nullptr) continue;
+    const std::string id = (*d)["id"].value<std::string>().value_or("");
+    if (id.empty()) continue;
+    if (FindIdTable(mine, id) == nullptr && FindIdTable(base, id) == nullptr) {
+      append(*d);
+    }
+  }
+  return result;
+}
+
+toml::array MergeArrays(const toml::array& base, const toml::array& disk,
+                        const toml::array& mine) {
+  if (IsStringArray(base) && IsStringArray(disk) && IsStringArray(mine)) {
+    return MergeStringArrays(base, disk, mine);
+  }
+  if (IsIdTableArray(base) && IsIdTableArray(disk) &&
+      IsIdTableArray(mine)) {
+    return MergeIdTableArrays(base, disk, mine);
+  }
+  // Unknown array shape: keep the other frontend's value only when it changed.
+  if (!NodeEqual(&base, &disk) && (base != disk)) return disk;
+  return mine;
+}
+
 // Three-way merge: keep fields another frontend changed since we loaded the
-// file, take our value for everything else. Tables merge recursively so a
-// concurrent token update does not drop our address change (and vice versa).
+// file, take our value for everything else. Tables merge recursively and
+// keyed arrays merge element by element, so concurrent edits to independent
+// shortcuts/top bar items/plugin flags do not cancel each other.
 toml::table MergeTables(const toml::table& base, const toml::table& disk,
                         const toml::table& mine) {
   toml::table merged;
@@ -372,6 +621,14 @@ toml::table MergeTables(const toml::table& base, const toml::table& disk,
       const toml::table* bt = b == nullptr ? nullptr : b->as_table();
       merged.insert_or_assign(
           key, MergeTables(bt == nullptr ? empty : *bt, *dt, *mt));
+      continue;
+    }
+    const toml::array* da = d == nullptr ? nullptr : d->as_array();
+    const toml::array* ma = m == nullptr ? nullptr : m->as_array();
+    if (da != nullptr && ma != nullptr) {
+      const toml::array* ba = b == nullptr ? nullptr : b->as_array();
+      merged.insert_or_assign(
+          key, MergeArrays(ba == nullptr ? toml::array{} : *ba, *da, *ma));
       continue;
     }
     if (d != nullptr && !NodeEqual(b, d)) {
@@ -424,7 +681,7 @@ std::string UniqueTempPath(const std::string& path) {
 
 }  // namespace
 
-bool Config::Save() const {
+bool Config::Save() {
   // Two threads of one frontend (UI + worker) may save at the same time; the
   // file lock below only covers other processes.
   static std::mutex save_mutex;
@@ -447,7 +704,10 @@ bool Config::Save() const {
     try {
       disk = toml::parse(disk_text);
     } catch (const std::exception&) {
-      disk = toml::table{};
+      // The file was changed into malformed TOML by another process or an
+      // editor. Refuse to overwrite it with defaults; keep it for recovery.
+      loadError = "配置文件格式错误，拒绝覆盖";
+      return false;
     }
     if (!disk.empty()) {
       toml::table base;
@@ -493,6 +753,14 @@ bool Config::Save() const {
     return false;
   }
   savedSnapshot = text.str();
+
+  // Keep the in-memory object in sync with what was actually persisted
+  // (including fields merged from the other frontend).
+  Config refreshed;
+  refreshed.configPath = configPath;
+  ApplyRoot(refreshed, merged);
+  refreshed.savedSnapshot = savedSnapshot;
+  *this = std::move(refreshed);
   return true;
 }
 

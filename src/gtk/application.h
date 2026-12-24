@@ -4,6 +4,7 @@
 #include <gtk/gtk.h>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -13,13 +14,15 @@
 #include "config.h"
 #include "gtk/page.h"
 #include "plugin/host.h"
+#include "push/payload.h"
 #include "worker.h"
 
 namespace spark::gtk {
 
 class Application {
  public:
-  Application(AdwApplication* app, Config config, bool startup_sync = true);
+  Application(AdwApplication* app, Config config, bool startup_sync = true,
+              std::string unified_push_open = {});
   ~Application();
 
   Application(const Application&) = delete;
@@ -30,6 +33,11 @@ class Application {
   // Rebuilds plugin actions / navigation and refreshes pages after the
   // account token or scopes changed (sign-in, sign-out, expired token).
   void RefreshAuthState();
+
+  // Handles a notification/approval descriptor delivered by
+  // `spark-client --unifiedpush-open` (also forwarded to a running instance
+  // through org.freedesktop.Application.ActivateAction).
+  void OpenUnifiedPush(const std::string& json);
 
  private:
   void BuildWindow();
@@ -50,11 +58,11 @@ class Application {
   // "leave unchanged"; an engaged optional with an empty string clears the
   // override. `sync` empty falls back to kDefaultSyncUrl. A new forum address
   // is probed with the current token before the change is committed.
-  void SaveInstanceOverrides(std::optional<std::string> main,
+  bool SaveInstanceOverrides(std::optional<std::string> main,
                              std::optional<std::string> status,
                              std::optional<std::string> forum,
-                             std::optional<std::string> sync = std::nullopt);
-  void CommitInstanceOverrides(const Config& pending);
+                             std::optional<std::string> sync = std::nullopt,
+                             std::string* error = nullptr);
   // Shared by the settings "Sync now" button and the plugin instance bridge.
   // Returns false with `error` when a sync is already running or cannot start;
   // on success the outcome is reported through Toast and ApplyInstanceChange.
@@ -66,6 +74,20 @@ class Application {
   // UI thread, then refreshes the account-dependent UI.
   void ApplyForumLogin(const nlohmann::json& result);
   void ApplyForumLogout(const nlohmann::json& result);
+
+  // Linux UnifiedPush (D-Bus Connector2). Registration runs on the worker;
+  // the result is applied back on the UI thread.
+  void HandleUnifiedPushAuthState();
+  void PromptUnifiedPush();
+  void BeginUnifiedPushEnable();
+  void ShowUnifiedPushDistributorDialog(
+      const std::vector<std::string>& available);
+  void StartUnifiedPushRegister(bool enable);
+  void StartUnifiedPushUnregister();
+  void StartUnifiedPushDistributorChange(const std::string& old_distributor);
+  void OpenPushApproval(const PushPayload& payload);
+  void OpenPushNotice(const std::string& id);
+  GtkWidget* BuildUnifiedPushSettingsGroup();
 
   struct TopBarItem {
     enum class Kind { Page, PluginAction };
@@ -107,6 +129,8 @@ class Application {
   static void OnTopBarMove(GtkButton* button, gpointer data);
   static void OnSettings(GSimpleAction* action, GVariant* parameter,
                          gpointer data);
+  static void OnUnifiedPushOpen(GSimpleAction* action, GVariant* parameter,
+                                gpointer data);
   static void OnAbout(GSimpleAction* action, GVariant* parameter,
                       gpointer data);
   static void OnQuit(GSimpleAction* action, GVariant* parameter,
@@ -119,6 +143,8 @@ class Application {
   static void OnLanguageChanged(GObject* object, GParamSpec* spec,
                                 gpointer data);
   static void OnRawToggled(GObject* object, GParamSpec* spec, gpointer data);
+  static void OnDesktopNotificationsToggled(GObject* object, GParamSpec* spec,
+                                            gpointer data);
   static void OnSaveSyncSource(GtkButton* button, gpointer data);
   static void OnSyncNow(GtkButton* button, gpointer data);
   static void OnSaveInstanceOverrides(GtkButton* button, gpointer data);
@@ -166,6 +192,11 @@ class Application {
   bool sidebar_collapsed_ = false;
   std::string last_collapsed_id_;
   std::string current_page_ = "home";
+  std::string pending_push_open_;
+  bool push_busy_ = false;
+  bool push_prompt_open_ = false;
+  bool push_auth_active_ = false;
+  bool push_suppress_switch_ = false;
 };
 
 }  // namespace spark::gtk

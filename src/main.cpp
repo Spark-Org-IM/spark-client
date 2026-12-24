@@ -12,8 +12,9 @@
 namespace {
 
 bool ApplyUrl(const std::string& raw, std::optional<std::string>& target,
-              const char* label) {
-  const auto normalized = spark::NormalizeUrl(raw);
+              const char* label, bool forum = false) {
+  const auto normalized = forum ? spark::NormalizeForumUrl(raw)
+                                : spark::NormalizeUrl(raw);
   if (!normalized) {
     std::cerr << "无效的" << label << ": " << raw << "\n";
     return false;
@@ -50,7 +51,8 @@ int main(int argc, char** argv) {
     return 2;
   }
   if (!opts.forumUrl.empty() &&
-      !ApplyUrl(opts.forumUrl, cfg.instance.forumOverride, "论坛服务器地址")) {
+      !ApplyUrl(opts.forumUrl, cfg.instance.forumOverride, "论坛服务器地址",
+                true)) {
     return 2;
   }
   if (!opts.syncUrl.empty()) {

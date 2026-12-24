@@ -3,7 +3,7 @@ Section: utils
 Priority: optional
 Maintainer: Jianyin Li <jianyin@sparkorg.dpdns.org>
 Build-Depends: debhelper-compat (= 13), cmake, ninja-build, libssl-dev,
-               libsqlite3-dev,
+               libsqlite3-dev, libdbus-1-dev,
                libftxui-dev, libgtk-4-dev, libadwaita-1-dev, pkg-config,
                qt6-base-dev
 Standards-Version: 4.7.0

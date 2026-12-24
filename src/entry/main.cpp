@@ -20,6 +20,9 @@
 
 #include "options.h"
 #include "platform/session.h"
+#include "push/service.h"
+#include "config.h"
+#include "util.h"
 
 namespace {
 
@@ -146,6 +149,18 @@ void PrintUsage() {
 
 int main(int argc, char** argv) {
   const spark::Options opts = spark::ParseOptions(argc, argv);
+  if (opts.unifiedPushBg) {
+    const std::string config_path = opts.configPath.empty()
+                                        ? spark::DefaultConfigPath()
+                                        : opts.configPath;
+    return spark::RunUnifiedPushBackground(config_path);
+  }
+  if (!opts.unifiedPushRelay.empty()) {
+    return spark::RunUnifiedPushRelay(opts.unifiedPushRelay);
+  }
+  if (!opts.unifiedPushClick.empty()) {
+    return spark::RunUnifiedPushClick(opts.unifiedPushClick);
+  }
   if (opts.showHelp) {
     PrintUsage();
     return 0;

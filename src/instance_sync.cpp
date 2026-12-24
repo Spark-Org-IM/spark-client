@@ -37,9 +37,24 @@ void StartInstanceSync(Config& cfg, Worker& worker,
       cfg.instance.autoMain = working.instance.autoMain;
       cfg.instance.autoStatus = working.instance.autoStatus;
       cfg.instance.autoForum = working.instance.autoForum;
-      cfg.Save();
+      // A rejected credential on the new main server or a changed forum
+      // server clears the local login rather than carrying old credentials to
+      // a different host.
+      if (outcome.mainSignedOut) {
+        cfg.token = StoredToken{};
+        cfg.session = StoredSession{};
+      }
+      if (outcome.forumSignedOut) {
+        cfg.forum = ForumAccount{};
+      }
+      const bool saved = cfg.Save();
 
-      applied.ok = true;
+      applied.ok = saved;
+      if (!saved) {
+        applied.error = cfg.loadError.empty() ? "无法保存配置" : cfg.loadError;
+      }
+      applied.mainSignedOut = outcome.mainSignedOut;
+      applied.forumSignedOut = outcome.forumSignedOut;
       applied.mainHeld = outcome.mainHeld;
       applied.mainRejected = outcome.mainRejected;
       applied.forumHeld = outcome.forumHeld;

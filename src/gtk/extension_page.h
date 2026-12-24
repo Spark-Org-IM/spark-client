@@ -25,6 +25,7 @@ class ExtensionPage : public Page {
   GtkWidget* Widget() override;
   std::string Title() const override { return title_; }
   const char* Id() const override { return id_.c_str(); }
+  const std::string& PluginId() const { return plugin_id_; }
 
   void OnShown() override;
   void Refresh() override;
@@ -54,6 +55,7 @@ class ExtensionPage : public Page {
   void RunPageShortcut(const std::string& id);
   static void OnImportPgp(GtkButton* button, gpointer data);
   static void OnReply(GtkButton* button, gpointer data);
+  static void OnFormButton(GtkButton* button, gpointer data);
   static void OnSubmit(GtkButton* button, gpointer data);
   static void OnRetry(GtkButton* button, gpointer data);
   static void OnLoadMore(GtkButton* button, gpointer data);

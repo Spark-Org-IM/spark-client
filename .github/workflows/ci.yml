@@ -42,7 +42,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build libssl-dev libsqlite3-dev \
             libdbus-1-dev dbus python3-dbus python3-gi \
-            dpkg-dev patchelf file
+            dpkg-dev patchelf file gettext
 
       - name: Install GTK / Qt packaging dependencies
         run: |
@@ -70,6 +70,12 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then gui=ON; fi
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DSPARK_TUI_BUILD_GTK=$gui -DSPARK_TUI_BUILD_QT=$gui
+
+      - name: Check translation catalogs
+        run: |
+          exec > >(tee -a "$RUNNER_TEMP/job.log") 2>&1
+          python3 scripts/i18n_extract.py --check
+          msgfmt --check --statistics -o /dev/null po/*.po
 
       # spark_core is linked by every frontend, so it must stay free of UI
       # toolkits. FTXUI is a TUI-only dependency; a stray include in core
@@ -227,6 +233,8 @@ jobs:
           $stage = "dist/$name"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item build/Release/spark-tui.exe $stage
+          New-Item -ItemType Directory -Force -Path "$stage/locale" | Out-Null
+          Copy-Item -Path build/po/*.po -Destination "$stage/locale"
           Copy-Item -Path README.md,LICENSE -Destination $stage
           Copy-Item docs/config.example.toml $stage
           $zip = "build/spark-client_${version}_windows-${{ matrix.arch }}.zip"
@@ -343,6 +351,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$stage/lib/plugins/platforms" | Out-Null
           Copy-Item build-qt/Release/spark-qt.exe $stage
           Copy-Item build-qt/Release/sparkqt.dll "$stage/lib"
+          New-Item -ItemType Directory -Force -Path "$stage/locale" | Out-Null
+          Copy-Item -Path build-qt/po/*.po -Destination "$stage/locale"
           $qt = "C:/Qt/6.9.3/${{ matrix.qt_dir }}"
           $hostQt = "C:/Qt/6.9.3/msvc2022_64"
           $libRoot = (New-Item -ItemType Directory -Force -Path "$stage/lib").FullName
@@ -569,7 +579,8 @@ jobs:
               sparkapp-core)
                 echo "$files" | grep -q '\./usr/bin/spark-client'
                 echo "$files" | grep -q 'libsparkapp-core\.so'
-                echo "$files" | grep -q 'dbus-1/services/org.sparkorg.Spark.Push.service' ;;
+                echo "$files" | grep -q 'dbus-1/services/org.sparkorg.Spark.Push.service'
+                echo "$files" | grep -q 'share/spark-client/locale/zh_Hans.po' ;;
               sparkapp-tui)
                 echo "$files" | grep -q '\./usr/bin/spark-tui'
                 case "$deps" in

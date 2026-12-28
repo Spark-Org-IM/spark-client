@@ -1,5 +1,7 @@
 #include "service_source.h"
 
+#include "i18n.h"
+
 #include <regex>
 #include <string>
 #include <utility>
@@ -62,11 +64,14 @@ ServiceSourceResult Failure(std::string error) {
 
 ServiceSourceResult ParseServiceSource(const std::string& body) {
   const std::string trimmed = Trim(body);
-  if (trimmed.empty()) return Failure("同步源内容为空");
+  if (trimmed.empty()) return Failure(Tr("同步源内容为空", "The service source is empty"));
 
   if (!StartsWithBrace(trimmed)) {
     const auto home = NormalizeUrl(FirstNonBlankLine(trimmed));
-    if (!home) return Failure("同步源不是有效的域名");
+    if (!home) {
+      return Failure(
+          Tr("同步源不是有效的域名", "The service source is not a valid domain"));
+    }
     ServiceSourceResult result;
     result.ok = true;
     result.value.home = *home;
@@ -75,7 +80,8 @@ ServiceSourceResult ParseServiceSource(const std::string& body) {
 
   nlohmann::json json = nlohmann::json::parse(trimmed, nullptr, false);
   if (json.is_discarded() || !json.is_object()) {
-    return Failure("同步源 JSON 格式错误");
+    return Failure(Tr("同步源 JSON 格式错误",
+                   "The service source has invalid JSON"));
   }
 
   std::string homeText;
@@ -110,7 +116,10 @@ ServiceSourceResult ParseServiceSource(const std::string& body) {
   result.value.status = NormalizeUrl(statusText);
   result.value.forum = NormalizeForumUrl(forumText);
   if (!result.value.home && !result.value.status && !result.value.forum) {
-    return Failure("同步源没有 home_domain、services.STATUS 或 services.FORUM");
+    return Failure(Tr(
+        "同步源没有 home_domain、services.STATUS 或 services.FORUM",
+        "The service source has no home_domain, services.STATUS or "
+        "services.FORUM"));
   }
   result.ok = true;
   return result;
@@ -118,12 +127,14 @@ ServiceSourceResult ParseServiceSource(const std::string& body) {
 
 ServiceSourceResult FetchServiceSource(const std::string& url, bool insecure) {
   const auto normalized = NormalizeUrl(url);
-  if (!normalized) return Failure("同步源地址无效");
+  if (!normalized) {
+    return Failure(Tr("同步源地址无效", "Invalid service-source URL"));
+  }
 
   std::string origin;
   std::string path;
   if (!SplitUrl(*normalized, origin, path)) {
-    return Failure("同步源地址无效");
+    return Failure(Tr("同步源地址无效", "Invalid service-source URL"));
   }
 
   httplib::Client client(origin);
@@ -140,11 +151,13 @@ ServiceSourceResult FetchServiceSource(const std::string& url, bool insecure) {
 
   auto response = client.Get(path.c_str(), headers);
   if (!response) {
-    return Failure("无法连接同步源（" +
+    return Failure(Tr("无法连接同步源（",
+                      "Cannot connect to the service source (") +
                    std::to_string(static_cast<int>(response.error())) + "）");
   }
   if (response->status < 200 || response->status >= 300) {
-    return Failure("同步源返回 HTTP " + std::to_string(response->status));
+    return Failure(Tr("同步源返回 HTTP ", "Service source returned HTTP ") +
+                   std::to_string(response->status));
   }
   return ParseServiceSource(response->body);
 }

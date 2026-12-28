@@ -25,7 +25,7 @@ Spark ORG 客户端，包含终端前端 `spark-tui`（基于
 - 通知中心：最近 100 条扩展通知（设置 → 通知）
 - 全局快捷键：扩展声明用途，用户在设置里绑定 Ctrl+字母或 F1–F12
 - 扩展配置工具 `spark-extcfg`（随 `sparkapp-core` 安装）
-- 界面语言：跟随系统 / 中文 / English（设置页持久化；`l` 临时切换不保存）
+- 多语言界面：gettext `.po` 词条（`po/`，Weblate 维护），支持任意 BCP 47 语言；跟随系统 / 手动选择（设置页持久化；`l` 临时切换不保存），见 [`docs/TRANSLATING.md`](docs/TRANSLATING.md)
 - TOML 配置（`~/.config/spark-client/main.toml`）
 - 服务源管理：自动从 `services.json` 同步主服务器 / 状态服务器 / 论坛服务器
   地址，支持手动覆盖（`s` 打开设置页）
@@ -214,8 +214,10 @@ key = 'ctrl-n'
 - `开`：直接显示完整 JSON；
 - 详情页按 `x` 可临时切换，不改变设置项。
 
-设置首页第三项「界面语言」在「跟随系统 → 站点可用语言」之间循环，并写入
-`[ui] language`。`l` 只临时切换当前运行的语言，不会写入配置。
+设置首页第三项「界面语言」在「跟随系统 → 站点可用语言 / 已安装词条语言」
+之间循环，并写入 `[ui] language`。`l` 只临时切换当前运行的语言，不会写入配置。
+新增语言只需在 `po/` 放入对应 `.po`（通常由 Weblate 推送），无需改代码；
+翻译与 Weblate 流程见 [`docs/TRANSLATING.md`](docs/TRANSLATING.md)。
 
 设置首页后面的条目：
 

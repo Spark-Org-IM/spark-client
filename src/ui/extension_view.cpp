@@ -129,7 +129,7 @@ ExtensionView::ExtensionView(PluginHost& plugins, Worker& worker,
 
 std::string ExtensionView::Tr(const std::string& zh,
                               const std::string& en) const {
-  return ToLower(Trim(lang_)).rfind("en", 0) == 0 ? en : zh;
+  return spark::Tr(zh, en, lang_);
 }
 
 const PluginPage* ExtensionView::CurrentPage() const {
@@ -1108,7 +1108,7 @@ ftxui::Element ExtensionView::RenderDetail() {
 
 ftxui::Element ExtensionView::RenderForm() {
   Elements lines;
-  lines.push_back(text(form_.doc.value("title", Tr("填写表单", "Form"))) | bold);
+  lines.push_back(text(form_.doc.value("title", Tr("填写表单", "Fill in form"))) | bold);
   lines.push_back(separator());
 
   const auto& fields = ArrayField(form_.doc, "fields");

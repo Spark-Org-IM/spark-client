@@ -6,6 +6,7 @@
 #include <httplib.h>
 
 #include "config.h"
+#include "i18n.h"
 #include "util.h"
 
 namespace spark {
@@ -15,7 +16,8 @@ ApiError NetworkError(httplib::Error error) {
   ApiError e;
   e.status = 0;
   e.code = "network_error";
-  e.message = "无法连接服务器（" +
+  e.message = Tr("无法连接服务器（",
+                 "Cannot connect to the server (") +
               std::to_string(static_cast<int>(error)) + "）";
   return e;
 }
@@ -134,7 +136,8 @@ Result<nlohmann::json> ApiClient::HandleResponse(int status,
     ApiError e;
     e.status = status;
     e.code = "invalid_json";
-    e.message = "服务器返回了无法解析的 JSON";
+    e.message = Tr("服务器返回了无法解析的 JSON",
+                   "The server returned invalid JSON");
     return Result<nlohmann::json>::Err(std::move(e));
   }
   return Result<nlohmann::json>::Ok(std::move(j));
@@ -320,7 +323,8 @@ Result<nlohmann::json> ApiClient::RawRequest(
   const std::string normalized = ToLower(Trim(method));
   const std::string target = Trim(path);
   if (target.empty()) {
-    return Result<nlohmann::json>::Err({0, "invalid_path", "路径不能为空"});
+    return Result<nlohmann::json>::Err(
+        {0, "invalid_path", Tr("路径不能为空", "Path cannot be empty")});
   }
   if (normalized == "get") return GetJson(target, {}, headers);
   if (normalized == "post") {
@@ -328,7 +332,8 @@ Result<nlohmann::json> ApiClient::RawRequest(
                     headers);
   }
   return Result<nlohmann::json>::Err(
-      {0, "invalid_method", "仅支持 GET / POST"});
+      {0, "invalid_method",
+       Tr("仅支持 GET / POST", "Only GET and POST are supported")});
 }
 
 Result<DeviceCode> ApiClient::StartDeviceCode(

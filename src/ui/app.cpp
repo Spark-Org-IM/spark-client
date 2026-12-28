@@ -62,6 +62,16 @@ std::string LocalizedPluginLabel(const nlohmann::json& label,
   return {};
 }
 
+std::vector<std::string> UiLanguageTags(const SiteInfo& site) {
+  std::vector<std::string> tags = site.languages;
+  for (const std::string& tag : AvailableLanguageTags()) {
+    if (std::find(tags.begin(), tags.end(), tag) == tags.end()) {
+      tags.push_back(tag);
+    }
+  }
+  return tags;
+}
+
 Element ScrollLines(const std::vector<std::string>& lines, int& scroll,
                     int height) {
   const int max_scroll =
@@ -144,9 +154,10 @@ App::App(Options opts, Config cfg)
 int App::Run() {
   LoadSiteAsync();
 
-  lang_ = ResolveLanguageTag(cfg_.language, site_.languages,
+  lang_ = ResolveLanguageTag(cfg_.language, UiLanguageTags(site_),
                              site_.defaultLanguage);
   if (lang_.empty()) lang_ = "zh-cn";
+  SetTranslationLanguage(lang_);
 
   // The header shows "signed in" immediately; the display name arrives once
   // /me.json has loaded in the background.
@@ -218,9 +229,11 @@ void App::LoadSiteAsync() {
 // provisional language tag while the request was in flight.
 void App::ApplySiteInfo() {
   const std::string lang =
-      ResolveLanguageTag(cfg_.language, site_.languages, site_.defaultLanguage);
+      ResolveLanguageTag(cfg_.language, UiLanguageTags(site_),
+                         site_.defaultLanguage);
   if (lang.empty() || lang == lang_) return;
   lang_ = lang;
+  SetTranslationLanguage(lang_);
   extensions_.SetLanguage(lang_);
   RebuildTopBar();
   if (tab_ == Tab::Extensions) extensions_.Reload();
@@ -460,9 +473,9 @@ void App::OnLoginSuccess(const DeviceToken& token) {
   SaveConfig();
   passwordLogin_ = PasswordLoginState{};
   login_.active = false;
-  login_.status = T("登录成功", "Signed in");
+  login_.status = T("已登录", "Signed in");
   mode_ = Mode::Browse;
-  SetStatus(T("登录成功", "Signed in"));
+  SetStatus(T("已登录", "Signed in"));
   LoadMe();
   RefreshAuthUi();
   MaybePromptUnifiedPush();
@@ -592,7 +605,7 @@ void App::SubmitPasswordLogin() {
     passwordLogin_.step = PasswordLoginState::Step::Credentials;
     passwordLogin_.field = 1;
     passwordLogin_.status =
-        T("两步验证会话已失效，请重新输入密码",
+        T("两步验证会话已过期，请重新输入密码",
           "The second-step session expired; enter the password again");
     return;
   }
@@ -1143,16 +1156,23 @@ void App::SwitchTab(Tab tab) {
 }
 
 void App::CycleLanguage() {
-  if (site_.languages.empty()) return;
+  std::vector<std::string> choices = site_.languages;
+  for (const std::string& tag : AvailableLanguageTags()) {
+    if (std::find(choices.begin(), choices.end(), tag) == choices.end()) {
+      choices.push_back(tag);
+    }
+  }
+  if (choices.empty()) return;
 
-  auto it = std::find(site_.languages.begin(), site_.languages.end(), lang_);
-  if (it == site_.languages.end()) {
-    it = site_.languages.begin();
+  auto it = std::find(choices.begin(), choices.end(), lang_);
+  if (it == choices.end()) {
+    it = choices.begin();
   } else {
     ++it;
-    if (it == site_.languages.end()) it = site_.languages.begin();
+    if (it == choices.end()) it = choices.begin();
   }
   lang_ = *it;
+  SetTranslationLanguage(lang_);
 
   extensions_.SetLanguage(lang_);
   extensions_.ResetPages();
@@ -1164,6 +1184,9 @@ void App::CycleUiLanguage() {
   preferences.push_back("system");
   for (const auto& language : site_.languages) {
     if (!Contains(preferences, language)) preferences.push_back(language);
+  }
+  for (const std::string& tag : AvailableLanguageTags()) {
+    if (!Contains(preferences, tag)) preferences.push_back(tag);
   }
   if (preferences.size() == 1) {
     preferences.push_back("zh-cn");
@@ -1181,9 +1204,10 @@ void App::CycleUiLanguage() {
 
   cfg_.language = *it;
   SaveConfig();
-  lang_ = ResolveLanguageTag(cfg_.language, site_.languages,
+  lang_ = ResolveLanguageTag(cfg_.language, UiLanguageTags(site_),
                              site_.defaultLanguage);
   if (lang_.empty()) lang_ = "zh-cn";
+  SetTranslationLanguage(lang_);
 
   extensions_.SetLanguage(lang_);
   extensions_.ResetPages();
@@ -1194,10 +1218,11 @@ void App::CycleUiLanguage() {
 void App::RefreshCurrent() {
   if (site_.name.empty()) {
     LoadSiteAsync();
-    lang_ = ResolveLanguageTag(cfg_.language, site_.languages,
+    lang_ = ResolveLanguageTag(cfg_.language, UiLanguageTags(site_),
                                site_.defaultLanguage);
     if (lang_.empty()) lang_ = "zh-cn";
   }
+  SetTranslationLanguage(lang_);
   if (tab_ == Tab::Me) {
     LoadMe();
     return;
@@ -1644,9 +1669,10 @@ void App::ApplyInstanceChange() {
   site_ = SiteInfo{};
   LoadSiteAsync();
 
-  lang_ = ResolveLanguageTag(cfg_.language, site_.languages,
+  lang_ = ResolveLanguageTag(cfg_.language, UiLanguageTags(site_),
                              site_.defaultLanguage);
   if (lang_.empty()) lang_ = "zh-cn";
+  SetTranslationLanguage(lang_);
 
   if (tab_ == Tab::Me) {
     if (LoggedIn()) LoadMe();
@@ -1957,7 +1983,7 @@ Element App::MeView() {
 
   return vbox({
       hbox({
-          text(T("账号信息", "Account")) | bold,
+          text(T("账号信息", "Account info")) | bold,
           text(meRaw_ ? T("  [底层数据]", "  [Raw data]") : "") | dim,
           filler(),
       }),
@@ -2049,7 +2075,7 @@ Element App::PasswordLoginView() {
   lines.push_back(separator());
 
   if (step == PasswordLoginState::Step::AskToken) {
-    lines.push_back(text(T("登录成功", "Signed in")) | bold |
+    lines.push_back(text(T("已登录", "Signed in")) | bold |
                     color(Color::Green));
     lines.push_back(text(T(
         "会话已保存（约两周有效）。是否同时保存个人令牌，以便会话过期后自动"
@@ -2254,7 +2280,7 @@ Element App::SettingsMenuView() {
       }
       value = std::to_string(visible) + "/" + std::to_string(topBar_.size());
     } else if (i == 4) {
-      label = T("扩展管理", "Extensions");
+      label = T("扩展管理", "Extension manager");
       int enabled = 0;
       const std::vector<PluginEntry> entries = plugins_.Entries();
       for (const PluginEntry& entry : entries) {
@@ -2280,7 +2306,7 @@ Element App::SettingsMenuView() {
     } else {
       label = T("UnifiedPush 推送", "UnifiedPush notifications");
       if (push_.busy) {
-        value = T("处理中…", "Working…");
+        value = T("正在处理…", "Working…");
       } else if (cfg_.push.enabled) {
         value = T("开", "On");
       } else {
@@ -2320,7 +2346,7 @@ Element App::SettingsMenuView() {
     lines.push_back(text(settings_.message) | color(Color::Yellow));
   }
   if (settings_.syncing) {
-    lines.push_back(text(T("服务源同步中…", "Syncing service source…")) |
+    lines.push_back(text(T("正在同步服务源…", "Syncing service source…")) |
                     color(Color::Yellow));
   }
   lines.push_back(text(T("↑↓ 选择   Enter 进入 / 切换   Esc / q 返回",
@@ -2564,7 +2590,7 @@ Element App::PluginFormView() {
     lines.push_back(text(pluginForm_.message) | color(Color::Yellow));
   }
   if (pluginForm_.busy) {
-    lines.push_back(text(T("执行中…", "Running…")) | color(Color::Yellow));
+    lines.push_back(text(T("正在执行…", "Running…")) | color(Color::Yellow));
   }
   lines.push_back(
       text(T("Tab / ↑↓ 切换字段   Enter 下一字段（最后一项执行；多行字段"
@@ -2662,7 +2688,7 @@ Element App::TopBarStrip() {
 
 Element App::TopBarSettingsView() {
   Elements lines;
-  lines.push_back(text(T("顶栏设置", "Top bar")) | bold);
+  lines.push_back(text(T("顶栏设置", "Top bar settings")) | bold);
   lines.push_back(
       text(T("调整顺序、是否显示，以及是否收进“已折叠”。",
              "Change order, visibility, and whether an entry goes into the "
@@ -2753,37 +2779,37 @@ Element App::HelpView() {
   add(T("  q                退出（会先确认）", "  q                quit (asks first)"));
   add(T("  Ctrl-C           立即退出", "  Ctrl-C           quit immediately"));
 
-  auto section = [&](const std::string& zh, const std::string& en) {
+  auto section = [&](const std::string& title) {
     rows.emplace_back();
-    add(T(zh, en));
+    add(title);
   };
 
   if (mode_ == Mode::SourceReview) {
-    section("[确认服务源变更]", "[Review source changes]");
+    section(T("[确认服务源变更]", "[Review source changes]"));
     add(T("  Enter / y        应用变更", "  Enter / y        apply changes"));
     add(T("  O                退出失效的登录",
           "  O                sign out invalid session"));
     add(T("  r                重新检查令牌", "  r                retry token checks"));
     add(T("  Esc / q          取消变更", "  Esc / q          cancel changes"));
   } else if (mode_ == Mode::Settings) {
-    section("[设置]", "[Settings]");
+    section(T("[设置]", "[Settings]"));
     add(T("  ↑↓ / j k         选择条目", "  ↑↓ / j k         select entry"));
     add(T("  Enter            进入 / 切换", "  Enter            open / toggle"));
     add(T("  Esc / q          关闭设置", "  Esc / q          close settings"));
   } else if (mode_ == Mode::InstanceSettings) {
-    section("[服务源与实例地址]", "[Service source & instance addresses]");
+    section(T("[服务源与实例地址]", "[Service source & instance addresses]"));
     add(T("  Tab / ↑↓         切换字段", "  Tab / ↑↓         switch field"));
     add(T("  Enter / Ctrl-S   保存", "  Enter / Ctrl-S   save"));
     add(T("  F5 / Ctrl-R      立即同步服务源",
           "  F5 / Ctrl-R      sync service source now"));
     add(T("  Esc              返回设置", "  Esc              back to settings"));
   } else if (mode_ == Mode::PluginMenu) {
-    section("[插件动作]", "[Plugin actions]");
+    section(T("[插件动作]", "[Plugin actions]"));
     add(T("  ↑↓ / j k         选择动作", "  ↑↓ / j k         select an action"));
     add(T("  Enter            打开", "  Enter            open"));
     add(T("  Esc / q          返回", "  Esc / q          back"));
   } else if (mode_ == Mode::PluginForm) {
-    section("[插件表单]", "[Plugin form]");
+    section(T("[插件表单]", "[Plugin form]"));
     add(T("  Tab / ↑↓         切换字段", "  Tab / ↑↓         switch field"));
     add(T("  Enter            下一字段 / 最后一项执行（多行打开编辑器）",
           "  Enter            next field / run on the last (multi-line opens "
@@ -2792,7 +2818,7 @@ Element App::HelpView() {
     add(T("  Esc              返回动作列表",
           "  Esc              back to the action list"));
   } else if (mode_ == Mode::PluginManager) {
-    section("[扩展管理]", "[Extensions]");
+    section(T("[扩展管理]", "[Extension manager]"));
     add(T("  ↑↓ / j k         选择模块", "  ↑↓ / j k         select a module"));
     add(T("  Space            启用 / 停用", "  Space            enable / disable"));
     add(T("  Enter            扩展设置", "  Enter            extension settings"));
@@ -2802,7 +2828,7 @@ Element App::HelpView() {
           "  c / b / i        clear / backup / import data"));
     add(T("  Esc              返回设置", "  Esc              back to settings"));
   } else if (mode_ == Mode::ExtensionSettings) {
-    section("[扩展设置]", "[Extension settings]");
+    section(T("[扩展设置]", "[Extension settings]"));
     add(T("  ↑↓ / Tab         切换字段", "  ↑↓ / Tab         switch field"));
     add(T("  Enter            下一项 / 保存",
           "  Enter            next field / save"));
@@ -2810,18 +2836,18 @@ Element App::HelpView() {
     add(T("  Ctrl-S           保存", "  Ctrl-S           save"));
     add(T("  Esc              返回扩展管理", "  Esc              back to extensions"));
   } else if (mode_ == Mode::ExtensionLogin) {
-    section("[扩展登录]", "[Extension sign-in]");
+    section(T("[扩展登录]", "[Extension sign-in]"));
     add(T("  Tab / ↑↓         切换用户名 / 密码",
           "  Tab / ↑↓         switch username / password"));
     add(T("  Enter            登录", "  Enter            sign in"));
     add(T("  Esc              返回扩展管理", "  Esc              back to extensions"));
   } else if (mode_ == Mode::Notifications) {
-    section("[通知]", "[Notifications]");
+    section(T("[通知]", "[Notifications]"));
     add(T("  ↑↓ / j k         滚动", "  ↑↓ / j k         scroll"));
     add(T("  c                清空", "  c                clear"));
     add(T("  Esc / q          返回设置", "  Esc / q          back to settings"));
   } else if (mode_ == Mode::TopBarSettings) {
-    section("[顶栏设置]", "[Top bar]");
+    section(T("[顶栏设置]", "[Top bar settings]"));
     add(T("  ↑↓ / j k         选择元素", "  ↑↓ / j k         select an entry"));
     add(T("  Space / v        显示 / 隐藏", "  Space / v        show / hide"));
     add(T("  c                收进 / 移出已折叠",
@@ -2829,7 +2855,7 @@ Element App::HelpView() {
     add(T("  J / K            下移 / 上移", "  J / K            move down / up"));
     add(T("  Esc              返回设置", "  Esc              back to settings"));
   } else if (mode_ == Mode::LoginMenu) {
-    section("[登录]", "[Sign-in]");
+    section(T("[登录]", "[Sign-in]"));
     add(T("  ↑↓ / j k         选择账号", "  ↑↓ / j k         select account"));
     add(T("  Enter            登录 / 查看状态",
           "  Enter            sign in / show status"));
@@ -2837,10 +2863,10 @@ Element App::HelpView() {
           "  O                sign out of the forum"));
     add(T("  Esc / q          关闭", "  Esc / q          close"));
   } else if (mode_ == Mode::Login) {
-    section("[设备码登录]", "[Device-code sign-in]");
+    section(T("[设备码登录]", "[Device-code sign-in]"));
     add(T("  Esc              取消登录", "  Esc              cancel sign-in"));
   } else if (mode_ == Mode::PasswordLogin) {
-    section("[密码登录]", "[Password sign-in]");
+    section(T("[密码登录]", "[Password sign-in]"));
     add(T("  Tab / ↑↓         切换用户名 / 密码 / 保存令牌",
           "  Tab / ↑↓         switch username / password / save token"));
     add(T("  Space / Enter    勾选“保存个人令牌”",
@@ -2853,14 +2879,14 @@ Element App::HelpView() {
     add(T("  Esc              返回登录菜单 / 只保留会话",
           "  Esc              back / keep the session only"));
   } else if (mode_ == Mode::ForumLogin) {
-    section("[论坛登录]", "[Forum sign-in]");
+    section(T("[论坛登录]", "[Forum sign-in]"));
     add(T("  Tab / ↑↓         切换用户名 / 密码",
           "  Tab / ↑↓         switch username / password"));
     add(T("  Enter            登录", "  Enter            sign in"));
     add(T("  输入             编辑", "  type             edit"));
     add(T("  Esc              返回登录菜单", "  Esc              back to sign-in"));
   } else if (tab_ == Tab::Extensions) {
-    section("[扩展页面]", "[Extension pages]");
+    section(T("[扩展页面]", "[Extension pages]"));
     add(T("  ↑↓ / j k         选择 / 滚动",
           "  ↑↓ / j k         select / scroll"));
     add(T("  Enter            打开页面或条目",
@@ -2879,7 +2905,7 @@ Element App::HelpView() {
     add(T("  L / O            登录 / 退出论坛账号",
           "  L / O            sign in / out of the forum"));
   } else if (tab_ == Tab::Me) {
-    section("[我的]", "[Me]");
+    section(T("[我的]", "[Me]"));
     add(T("  ↑↓ / j k         滚动", "  ↑↓ / j k         scroll"));
     add(T("  PgUp / PgDn      翻页", "  PgUp / PgDn      page"));
     add(T("  x                渲染 / 底层数据",
@@ -2890,7 +2916,7 @@ Element App::HelpView() {
     add(T("  s                设置", "  s                settings"));
   }
 
-  section("[帮助]", "[Help]");
+  section(T("[帮助]", "[Help]"));
   add(T("  ↑↓ / j k         滚动", "  ↑↓ / j k         scroll"));
   add(T("  PgUp / PgDn      翻页", "  PgUp / PgDn      page"));
   add(T("  Home / End       顶部 / 底部", "  Home / End       top / bottom"));
@@ -3126,7 +3152,7 @@ bool App::HandleEvent(Event event) {
     } else if (ForumLoggedIn()) {
       LogoutForum();
     } else {
-      SetStatus(T("尚未登录任何账号", "Not signed in"));
+      SetStatus(T("未登录", "Not signed in"));
     }
     return true;
   }
@@ -3339,12 +3365,10 @@ void App::RebuildTopBar() {
   struct PageDef {
     const char* id;
     Tab tab;
-    const char* zh;
-    const char* en;
   };
   static const PageDef kPages[] = {
-      {"extensions", Tab::Extensions, "扩展", "Extensions"},
-      {"me", Tab::Me, "我的", "Me"},
+      {"extensions", Tab::Extensions},
+      {"me", Tab::Me},
   };
 
   std::vector<TopBarSpec> specs;
@@ -3358,7 +3382,8 @@ void App::RebuildTopBar() {
   for (const PageDef& def : kPages) {
     TopBarEntry entry;
     entry.id = std::string("page:") + def.id;
-    entry.title = T(def.zh, def.en);
+    entry.title = def.tab == Tab::Extensions ? T("扩展", "Extensions")
+                                             : T("我的", "Me");
     entry.kind = TopBarEntry::Kind::Page;
     entry.page = def.tab;
     add(std::move(entry), true, false);
@@ -3801,7 +3826,7 @@ void App::OpenExtensionLogin(const std::string& pluginId) {
 void App::SubmitExtensionLogin() {
   if (extensionLogin_.busy) return;
   extensionLogin_.busy = true;
-  extensionLogin_.message = T("登录中…", "Signing in…");
+  extensionLogin_.message = T("正在登录…", "Signing in…");
   const std::string pluginId = extensionLogin_.pluginId;
   const nlohmann::json credentials = {
       {"username", extensionLogin_.username},
@@ -4075,7 +4100,7 @@ Element App::ShortcutSettingsView() {
 Element App::PluginManagerView() {
   const std::vector<PluginEntry> entries = plugins_.Entries();
   Elements lines;
-  lines.push_back(text(T("扩展管理", "Extensions")) | bold);
+  lines.push_back(text(T("扩展管理", "Extension manager")) | bold);
   lines.push_back(
       text(T("Space 启用 / 停用。停用后不再提供页面、动作和顶栏入口，"
              "设置与登录状态仍然保留。",
@@ -4120,7 +4145,7 @@ Element App::PluginManagerView() {
 
     std::string detail;
     if (entry.serverKind == "host") {
-      detail = T("服务器: 复用 ", "Server: ") + entry.serverService;
+      detail = T("服务器: 复用 ", "Server: shared ") + entry.serverService;
     } else if (entry.serverKind == "custom") {
       detail = T("服务器: ", "Server: ") +
                (entry.serverUrl.empty() ? T("自定义（未配置）",
@@ -4493,7 +4518,7 @@ bool App::HandleShortcutSettingsKey(Event event) {
     }
     if (ShortcutKeyTaken(cfg_.shortcuts, *normalized, selected.id)) {
       shortcutSettings_.message =
-          T("这个按键已被其他快捷方式占用", "That key is already bound");
+          T("这个按键已被占用", "That key is already bound");
       return true;
     }
     bool replaced = false;
@@ -4956,7 +4981,7 @@ bool App::HandleLoginMenuKey(Event event) {
     } else if (LoggedIn()) {
       Logout();
     } else {
-      SetStatus(T("尚未登录任何账号", "Not signed in"));
+      SetStatus(T("未登录", "Not signed in"));
     }
     return true;
   }

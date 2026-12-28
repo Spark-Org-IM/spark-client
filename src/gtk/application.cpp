@@ -163,6 +163,7 @@ Application::Application(AdwApplication* app, Config config,
   // The browser session is the default credential; the token is the fallback
   // after it expires. Both come from the same config file.
   api_.SetSession(config_.session.cookie);
+  SetTranslationLanguage(UiLanguage(config_));
   startup_sync_ = startup_sync;
   plugins_.LoadAll();
   worker_ = std::make_unique<Worker>([this] {
@@ -1635,17 +1636,35 @@ void Application::ShowSettings() {
   GtkWidget* language = adw_combo_row_new();
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(language),
                                 T(ctx, "语言", "Language").c_str());
-  const char* languages[] = {"跟随系统 / System", "中文", "English", nullptr};
-  GtkStringList* language_model = gtk_string_list_new(languages);
+  const std::string ui_lang = UiLanguage(config_);
+  language_tags_.clear();
+  language_tags_.push_back("system");
+  for (const std::string& tag : AvailableLanguageTags()) {
+    if (std::find(language_tags_.begin(), language_tags_.end(), tag) ==
+        language_tags_.end()) {
+      language_tags_.push_back(tag);
+    }
+  }
+  std::string preference = ToLower(Trim(config_.language));
+  if (preference.empty() || preference == "auto" || preference == "follow") {
+    preference = "system";
+  }
+  if (preference != "system" &&
+      std::find(language_tags_.begin(), language_tags_.end(), preference) ==
+          language_tags_.end()) {
+    language_tags_.push_back(preference);
+  }
+  GtkStringList* language_model = gtk_string_list_new(nullptr);
+  guint selected = 0;
+  for (std::size_t i = 0; i < language_tags_.size(); ++i) {
+    const std::string label =
+        LanguageDisplayName(language_tags_[i], ui_lang);
+    gtk_string_list_append(language_model, label.c_str());
+    if (language_tags_[i] == preference) selected = static_cast<guint>(i);
+  }
   adw_combo_row_set_model(ADW_COMBO_ROW(language),
                           G_LIST_MODEL(language_model));
   g_object_unref(language_model);
-  guint selected = 0;
-  if (config_.language.rfind("en", 0) == 0) {
-    selected = 2;
-  } else if (!config_.language.empty() && config_.language != "system") {
-    selected = 1;
-  }
   adw_combo_row_set_selected(ADW_COMBO_ROW(language), selected);
   g_signal_connect(language, "notify::selected",
                    G_CALLBACK(&Application::OnLanguageChanged), this);
@@ -1898,7 +1917,7 @@ void Application::ShowSettings() {
         ADW_PREFERENCES_ROW(logout_row),
         T(ctx, "退出论坛", "Sign out of forum").c_str());
     GtkWidget* logout_button =
-        gtk_button_new_with_label(T(ctx, "退出", "Sign out").c_str());
+        gtk_button_new_with_label(T(ctx, "退出登录", "Sign out").c_str());
     gtk_widget_set_valign(logout_button, GTK_ALIGN_CENTER);
     adw_action_row_add_suffix(ADW_ACTION_ROW(logout_row), logout_button);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(accounts), logout_row);
@@ -2022,7 +2041,7 @@ void Application::FillTopBarSettingsList() {
                    MakeDimLabel(Tr("显示", "Shown", lang), false));
     gtk_box_append(GTK_BOX(controls), shown);
     gtk_box_append(GTK_BOX(controls),
-                   MakeDimLabel(Tr("折叠", "Collapsed", lang), false));
+                   MakeDimLabel(Tr("折叠", "Collapse", lang), false));
     gtk_box_append(GTK_BOX(controls), collapsed);
     gtk_box_append(GTK_BOX(controls), spacer);
     gtk_box_append(GTK_BOX(controls), up);
@@ -2190,12 +2209,8 @@ void Application::OnToggleSidebar(GtkButton*, gpointer data) {
 void Application::OnLanguageChanged(GObject* object, GParamSpec*, gpointer data) {
   auto* self = static_cast<Application*>(data);
   const guint selected = adw_combo_row_get_selected(ADW_COMBO_ROW(object));
-  if (selected == 0) {
-    self->config_.language = "system";
-  } else if (selected == 2) {
-    self->config_.language = "en-us";
-  } else {
-    self->config_.language = "zh-cn";
+  if (selected < self->language_tags_.size()) {
+    self->config_.language = self->language_tags_[selected];
   }
   self->config_.Save();
   self->Toast(Tr("语言将在重启后生效", "Language changes take effect after restart",

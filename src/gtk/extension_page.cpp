@@ -151,7 +151,7 @@ void ExtensionPage::Build() {
   gtk_widget_add_controller(root_, keys);
 
   status_ = MakeStatusPage(icon_.c_str(), title_,
-                           T(ctx_, "正在加载…", "Loading…"));
+                           T(ctx_, "加载中…", "Loading…"));
   gtk_stack_add_named(GTK_STACK(root_), status_, "status");
 
   content_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
@@ -481,7 +481,7 @@ void ExtensionPage::RenderForm() {
   entries_.clear();
 
   const std::string title =
-      form_.value("title", T(ctx_, "填写表单", "Form"));
+      form_.value("title", T(ctx_, "填写表单", "Fill in form"));
   gtk_box_append(GTK_BOX(content_), MakeLabel(title, "title-2", false));
 
   for (const auto& field : ArrayField(form_, "fields")) {
@@ -538,27 +538,46 @@ void ExtensionPage::RenderForm() {
         struct Spec {
           MarkdownAction action;
           const char* label;
-          const char* zh;
-          const char* en;
         };
         static const Spec kSpecs[] = {
-            {MarkdownAction::Bold, "B", "粗体", "Bold"},
-            {MarkdownAction::Italic, "I", "斜体", "Italic"},
-            {MarkdownAction::Link, "Link", "链接", "Link"},
-            {MarkdownAction::Heading, "H2", "标题", "Heading"},
-            {MarkdownAction::Bullet, "•", "无序列表", "Bullet list"},
-            {MarkdownAction::Numbered, "1.", "有序列表", "Numbered list"},
-            {MarkdownAction::Quote, ">", "引用", "Quote"},
-            {MarkdownAction::Code, "</>", "代码", "Code"},
+            {MarkdownAction::Bold, "B"},
+            {MarkdownAction::Italic, "I"},
+            {MarkdownAction::Link, "Link"},
+            {MarkdownAction::Heading, "H2"},
+            {MarkdownAction::Bullet, "•"},
+            {MarkdownAction::Numbered, "1."},
+            {MarkdownAction::Quote, ">"},
+            {MarkdownAction::Code, "</>"},
+        };
+        const auto action_label = [this](MarkdownAction action) {
+          switch (action) {
+            case MarkdownAction::Bold:
+              return T(ctx_, "粗体", "Bold");
+            case MarkdownAction::Italic:
+              return T(ctx_, "斜体", "Italic");
+            case MarkdownAction::Link:
+              return T(ctx_, "链接", "Link");
+            case MarkdownAction::Heading:
+              return T(ctx_, "标题", "Heading");
+            case MarkdownAction::Bullet:
+              return T(ctx_, "无序列表", "Bullet list");
+            case MarkdownAction::Numbered:
+              return T(ctx_, "有序列表", "Numbered list");
+            case MarkdownAction::Quote:
+              return T(ctx_, "引用", "Quote");
+            case MarkdownAction::Code:
+              return T(ctx_, "代码", "Code");
+          }
+          return std::string();
         };
         for (const Spec& spec : kSpecs) {
-          const std::string label =
-              spec.action == MarkdownAction::Link
-                  ? T(ctx_, spec.zh, spec.en)
-                  : std::string(spec.label);
+          const std::string tooltip = action_label(spec.action);
+          const std::string label = spec.action == MarkdownAction::Link
+                                        ? tooltip
+                                        : std::string(spec.label);
           GtkWidget* button = gtk_button_new_with_label(label.c_str());
           gtk_widget_add_css_class(button, "flat");
-          gtk_widget_set_tooltip_text(button, T(ctx_, spec.zh, spec.en).c_str());
+          gtk_widget_set_tooltip_text(button, tooltip.c_str());
           g_object_set_data(G_OBJECT(button), "spark-markdown-view",
                             text_view);
           g_object_set_data(

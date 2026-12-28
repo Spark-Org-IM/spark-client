@@ -5,6 +5,7 @@
 #include <string>
 #include <utility>
 
+#include "i18n.h"
 #include "util.h"
 
 namespace spark::gtk {
@@ -145,7 +146,8 @@ void AddField(GtkWidget* list, const std::string& label,
 }
 
 GtkWidget* MakeRawExpander(const nlohmann::json& data) {
-  GtkWidget* expander = gtk_expander_new("底层数据");
+  GtkWidget* expander =
+      gtk_expander_new(Tr("底层数据", "Raw data").c_str());
   GtkWidget* label = gtk_label_new(data.dump(2).c_str());
   gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
   gtk_label_set_wrap(GTK_LABEL(label), TRUE);

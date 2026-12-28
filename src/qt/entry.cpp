@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "config.h"
+#include "i18n.h"
 #include "options.h"
 #include "qt/application.h"
 #include "util.h"
@@ -33,7 +34,7 @@ bool ApplyUrl(const std::string& raw, std::optional<std::string>& target,
               std::string& error) {
   const auto normalized = NormalizeUrl(raw);
   if (!normalized) {
-    error = "无效地址: " + raw;
+    error = Tr("无效地址: ", "Invalid address: ") + raw;
     return false;
   }
   target = *normalized;
@@ -41,6 +42,8 @@ bool ApplyUrl(const std::string& raw, std::optional<std::string>& target,
 }
 
 bool ApplyOptions(const Options& opts, Config& config, std::string& error) {
+  if (!opts.language.empty()) config.language = opts.language;
+  SetTranslationLanguage(config.language);
   if (!opts.baseUrl.empty() &&
       !ApplyUrl(opts.baseUrl, config.instance.mainOverride, error)) {
     return false;
@@ -56,12 +59,12 @@ bool ApplyOptions(const Options& opts, Config& config, std::string& error) {
   if (!opts.syncUrl.empty()) {
     const auto sync = NormalizeUrl(opts.syncUrl);
     if (!sync) {
-      error = "无效同步源地址: " + opts.syncUrl;
+      error = Tr("无效的服务源地址: ", "Invalid service-source URL: ") +
+              opts.syncUrl;
       return false;
     }
     config.instance.syncUrl = *sync;
   }
-  if (!opts.language.empty()) config.language = opts.language;
   if (opts.insecure) config.insecure = true;
   return true;
 }
@@ -104,7 +107,7 @@ int Run(int argc, char** argv) {
 
   Options opts = ParseOptions(filtered_argc, args.data());
   if (opts.showHelp) {
-    std::cout << Usage();
+    std::cout << Usage(opts.language);
     return 0;
   }
   if (opts.showVersion) {

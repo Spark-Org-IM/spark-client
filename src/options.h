@@ -24,6 +24,6 @@ struct Options {
 };
 
 Options ParseOptions(int argc, char** argv);
-std::string Usage();
+std::string Usage(const std::string& lang = {});
 
 }  // namespace spark

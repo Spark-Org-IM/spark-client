@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "config.h"
+#include "i18n.h"
 #include "gtk/application.h"
 #include "options.h"
 #include "util.h"
@@ -18,7 +19,7 @@ bool ApplyUrl(const std::string& raw, std::optional<std::string>& target,
               std::string& error) {
   const auto normalized = spark::NormalizeUrl(raw);
   if (!normalized) {
-    error = "无效地址: " + raw;
+    error = spark::Tr("无效地址: ", "Invalid address: ") + raw;
     return false;
   }
   target = *normalized;
@@ -27,6 +28,8 @@ bool ApplyUrl(const std::string& raw, std::optional<std::string>& target,
 
 bool ApplyOptions(const spark::Options& opts, spark::Config& config,
                   std::string& error) {
+  if (!opts.language.empty()) config.language = opts.language;
+  spark::SetTranslationLanguage(config.language);
   if (!opts.baseUrl.empty() &&
       !ApplyUrl(opts.baseUrl, config.instance.mainOverride, error)) {
     return false;
@@ -42,12 +45,12 @@ bool ApplyOptions(const spark::Options& opts, spark::Config& config,
   if (!opts.syncUrl.empty()) {
     const auto sync = spark::NormalizeUrl(opts.syncUrl);
     if (!sync) {
-      error = "无效同步源地址: " + opts.syncUrl;
+      error = spark::Tr("无效的服务源地址: ", "Invalid service-source URL: ") +
+              opts.syncUrl;
       return false;
     }
     config.instance.syncUrl = *sync;
   }
-  if (!opts.language.empty()) config.language = opts.language;
   if (opts.insecure) config.insecure = true;
   return true;
 }
@@ -91,7 +94,7 @@ bool ForwardUnifiedPushOpen(const std::string& json) {
 int main(int argc, char** argv) {
   spark::Options opts = spark::ParseOptions(argc, argv);
   if (opts.showHelp) {
-    std::cout << spark::Usage();
+    std::cout << spark::Usage(opts.language);
     return 0;
   }
   if (opts.showVersion) {

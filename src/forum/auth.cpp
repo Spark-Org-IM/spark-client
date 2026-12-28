@@ -1,5 +1,7 @@
 #include "forum/auth.h"
 
+#include "i18n.h"
+
 #include <regex>
 #include <string>
 
@@ -43,7 +45,8 @@ ApiError NetworkError(httplib::Error error) {
   ApiError e;
   e.status = 0;
   e.code = "network_error";
-  e.message = "无法连接论坛服务器（" +
+  e.message = Tr("无法连接论坛服务器（",
+                 "Cannot connect to the forum server (") +
               std::to_string(static_cast<int>(error)) + "）";
   return e;
 }
@@ -115,7 +118,7 @@ Result<ForumSession> ForumSignIn(const std::string& baseUrl, bool insecure,
   if (session.token.empty()) {
     ApiError e;
     e.code = "no_token";
-    e.message = "论坛没有返回令牌";
+    e.message = Tr("论坛没有返回令牌", "The forum did not return a token");
     return Result<ForumSession>::Err(std::move(e));
   }
   return Result<ForumSession>::Ok(std::move(session));

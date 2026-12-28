@@ -177,7 +177,7 @@ void RenderNews(std::vector<std::string>& out, const nlohmann::json& data,
 
 void RenderContact(std::vector<std::string>& out, const nlohmann::json& data,
                    int width, const std::string& lang) {
-  AddField(out, Tr("姓名", "Name", lang), JsonString(data, "name"), width);
+  AddField(out, Tr("姓名", "Full name", lang), JsonString(data, "name"), width);
   AddField(out, Tr("职务", "Title", lang), JsonString(data, "title"), width);
   AddBlank(out);
 
@@ -222,7 +222,8 @@ void RenderPlatform(std::vector<std::string>& out, const nlohmann::json& data,
 
 }  // namespace
 
-std::vector<std::string> BuildJsonLines(const nlohmann::json& json, int width) {
+std::vector<std::string> BuildJsonLines(const nlohmann::json& json, int width,
+                                        const std::string& lang) {
   std::vector<std::string> out;
   if (!json.is_object()) {
     return WrapText(json.dump(2),
@@ -231,7 +232,7 @@ std::vector<std::string> BuildJsonLines(const nlohmann::json& json, int width) {
   for (const auto& [key, value] : json.items()) {
     AppendJsonValue(out, key, value, width, 0);
   }
-  if (out.empty()) out.emplace_back("(空)");
+  if (out.empty()) out.emplace_back(Tr("(空)", "(empty)", lang));
   return out;
 }
 
@@ -239,7 +240,7 @@ std::vector<std::string> RenderDetailLines(const std::string& kind,
                                            const nlohmann::json& data,
                                            int width, bool raw,
                                            const std::string& lang) {
-  if (raw || !data.is_object()) return BuildJsonLines(data, width);
+  if (raw || !data.is_object()) return BuildJsonLines(data, width, lang);
 
   std::vector<std::string> out;
   const std::string normalized = ToLower(kind);
@@ -250,7 +251,7 @@ std::vector<std::string> RenderDetailLines(const std::string& kind,
   } else if (normalized == "platform") {
     RenderPlatform(out, data, width, lang);
   } else {
-    return BuildJsonLines(data, width);
+    return BuildJsonLines(data, width, lang);
   }
 
   while (!out.empty() && out.back().empty()) out.pop_back();
@@ -260,14 +261,14 @@ std::vector<std::string> RenderDetailLines(const std::string& kind,
 
 std::vector<std::string> RenderMeLines(const nlohmann::json& data, int width,
                                        bool raw, const std::string& lang) {
-  if (raw) return BuildJsonLines(data, width);
+  if (raw) return BuildJsonLines(data, width, lang);
 
   const nlohmann::json* user = &data;
   if (data.is_object() && data.contains("user") &&
       data.at("user").is_object()) {
     user = &data.at("user");
   }
-  if (!user->is_object()) return BuildJsonLines(data, width);
+  if (!user->is_object()) return BuildJsonLines(data, width, lang);
 
   std::vector<std::string> out;
   AddField(out, Tr("用户名", "Username", lang), JsonString(*user, "username"),

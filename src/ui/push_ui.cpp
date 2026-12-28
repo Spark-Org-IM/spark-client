@@ -73,16 +73,16 @@ Element App::UnifiedPushPromptView() {
     lines.push_back(text(line) | dim);
   }
   lines.push_back(text(""));
-  const auto prompt_row = [&](int index, const char* zh, const char* en) {
+  const auto prompt_row = [&](int index, const std::string& label) {
     const bool selected = push_.promptSelected == index;
     return hbox({
         text(selected ? "▶ " : "  ") |
             color(selected ? Color::Cyan : Color::GrayDark),
-        text(T(zh, en)) | (selected ? bold : nothing),
+        text(label) | (selected ? bold : nothing),
     });
   };
-  lines.push_back(prompt_row(0, "启用", "Enable"));
-  lines.push_back(prompt_row(1, "暂不启用", "Not now"));
+  lines.push_back(prompt_row(0, T("启用", "Enable")));
+  lines.push_back(prompt_row(1, T("暂不启用", "Not now")));
   lines.push_back(separator());
   lines.push_back(text(T("↑↓ 选择   Enter 确认   Esc 暂不启用",
                          "↑↓ select   Enter confirm   Esc not now")) |
@@ -345,7 +345,7 @@ Element App::UnifiedPushSettingsView() {
   if (push_.busy) {
     status = T("正在处理…", "Working…");
   } else if (!cfg_.push.enabled) {
-    status = T("已关闭", "Disabled");
+    status = T("已关闭", "Push off");
   } else if (!cfg_.push.lastError.empty() &&
              cfg_.push.lastError != "endpoint_pending") {
     status = PushRegistrationErrorText(cfg_.push.lastError, lang_);

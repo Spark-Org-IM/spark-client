@@ -202,7 +202,7 @@ void Application::ShowUnifiedPushDistributorDialog(
   auto state = std::make_shared<PushChoiceState>();
   AdwDialog* dialog = ADW_DIALOG(adw_dialog_new());
   adw_dialog_set_title(
-      dialog, Tr("选择 UnifiedPush 分发器",
+      dialog, Tr("请选择 UnifiedPush 分发器",
                  "Choose a UnifiedPush distributor", lang)
                   .c_str());
   adw_dialog_set_content_width(dialog, 440);
@@ -454,7 +454,7 @@ GtkWidget* Application::BuildUnifiedPushSettingsGroup() {
   if (push_busy_) {
     status = tr("正在处理…", "Working…");
   } else if (!config_.push.enabled) {
-    status = tr("已关闭", "Disabled");
+    status = tr("已关闭", "Push off");
   } else if (!config_.push.lastError.empty() &&
              config_.push.lastError != "endpoint_pending") {
     status =
@@ -584,19 +584,18 @@ void Application::OpenPushApproval(const PushPayload& payload) {
   gtk_widget_set_margin_end(content, 24);
   gtk_box_append(GTK_BOX(content), MakeHeading(heading));
 
-  auto add_detail = [&](const char* zh, const char* en,
+  auto add_detail = [&](const std::string& label,
                         const std::string& value) {
     if (Trim(value).empty()) return;
-    gtk_box_append(GTK_BOX(content),
-                   MakeDimLabel(tr(zh, en), false));
-    GtkWidget* label = MakeBodyLabel(value);
-    gtk_label_set_selectable(GTK_LABEL(label), TRUE);
-    gtk_label_set_wrap(GTK_LABEL(label), TRUE);
-    gtk_box_append(GTK_BOX(content), label);
+    gtk_box_append(GTK_BOX(content), MakeDimLabel(label, false));
+    GtkWidget* value_label = MakeBodyLabel(value);
+    gtk_label_set_selectable(GTK_LABEL(value_label), TRUE);
+    gtk_label_set_wrap(GTK_LABEL(value_label), TRUE);
+    gtk_box_append(GTK_BOX(content), value_label);
   };
-  add_detail("详情", "Details", state->approval.detail);
-  add_detail("IP 地址", "IP address", state->approval.ip);
-  add_detail("浏览器 / 客户端", "Browser / client",
+  add_detail(tr("详情", "Details"), state->approval.detail);
+  add_detail(tr("IP 地址", "IP address"), state->approval.ip);
+  add_detail(tr("浏览器 / 客户端", "Browser / client"),
              state->approval.userAgent);
 
   state->remaining =
@@ -680,7 +679,7 @@ void Application::OpenPushApproval(const PushPayload& payload) {
     if (code.empty()) {
       gtk_label_set_text(
           GTK_LABEL(state->status),
-          Tr("请输入两位确认码", "Enter the two-character code",
+          Tr("输入浏览器上显示的两位确认码", "Enter the two-character code",
              state->lang)
               .c_str());
       return;

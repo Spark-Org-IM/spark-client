@@ -193,6 +193,7 @@ class Application {
   std::string last_collapsed_id_;
   std::string current_page_ = "home";
   std::string pending_push_open_;
+  std::vector<std::string> language_tags_;
   bool push_busy_ = false;
   bool push_prompt_open_ = false;
   bool push_auth_active_ = false;

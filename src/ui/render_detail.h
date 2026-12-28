@@ -9,7 +9,8 @@ namespace spark {
 
 // Turns arbitrary JSON into indented, wrapped text lines. Used by the "raw
 // data" view and by any caller that needs a faithful dump.
-std::vector<std::string> BuildJsonLines(const nlohmann::json& json, int width);
+std::vector<std::string> BuildJsonLines(const nlohmann::json& json, int width,
+                                        const std::string& lang = "zh-cn");
 
 // Renders a news / contact / platform detail. When `raw` is true the result is
 // identical to BuildJsonLines(); otherwise it is a human-readable summary.

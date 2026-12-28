@@ -87,3 +87,23 @@ python3 scripts/weblate_sync.py push
 ```
 
 `push` 默认只上传 `po/spark-client.pot` 到 Weblate 源语言翻译；`--method translate|replace|add|fuzzy|approve|suggest` 可调整 Weblate 导入策略。`pull` 会用 Weblate 返回的文件覆盖本地 `po/*.po`（跳过源语言文件）。
+
+## translate 分支的 GitHub Actions 同步
+
+`translate` 分支额外带有 `.github/workflows/weblate.yml`，可在 Actions 页面手动触发：
+
+- `direction=pull`：从 Weblate 拉取全部翻译到 `po/`，校验 `msgfmt --check`，有变更时自动提交并推回 `translate`；
+- `direction=push`：校验 `po/spark-client.pot` 为最新后上传到 Weblate 源语言；
+- `direction=both`：先推送源字符串，再拉取翻译。
+
+需要在仓库 Secrets 中配置：
+
+| Secret | 说明 |
+| --- | --- |
+| `WEBLATE_URL` | Weblate 站点地址，例如 `https://weblate.example.org` |
+| `WEBLATE_TOKEN` | Weblate API Token（`Authorization: Token ...`） |
+| `WEBLATE_PROJECT` | 项目 slug |
+| `WEBLATE_COMPONENT` | 组件 slug |
+| `WEBLATE_SOURCE_LANG` | 可选，源语言代码，默认 `en` |
+
+如果已经启用 Weblate 的 Git 集成（Weblate 自动推送 `translate`），可以只用 `push` 或工作流手动拉取。

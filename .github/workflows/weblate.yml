@@ -1,0 +1,81 @@
+name: weblate
+
+# Manual Weblate sync for the translate branch.
+# Required repository secrets:
+#   WEBLATE_URL        e.g. https://weblate.example.org
+#   WEBLATE_TOKEN      Weblate API token
+#   WEBLATE_PROJECT    project slug
+#   WEBLATE_COMPONENT  component slug
+# Optional:
+#   WEBLATE_SOURCE_LANG  source language code (default: en)
+on:
+  workflow_dispatch:
+    inputs:
+      direction:
+        description: "Sync direction"
+        type: choice
+        default: pull
+        options:
+          - pull
+          - push
+          - both
+
+permissions:
+  contents: write
+
+concurrency:
+  group: weblate-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      WEBLATE_URL: ${{ secrets.WEBLATE_URL }}
+      WEBLATE_TOKEN: ${{ secrets.WEBLATE_TOKEN }}
+      WEBLATE_PROJECT: ${{ secrets.WEBLATE_PROJECT }}
+      WEBLATE_COMPONENT: ${{ secrets.WEBLATE_COMPONENT }}
+      WEBLATE_SOURCE_LANG: ${{ secrets.WEBLATE_SOURCE_LANG }}
+    steps:
+      - name: Check out translate
+        uses: actions/checkout@v7
+        with:
+          ref: translate
+          fetch-depth: 0
+
+      - name: Check configuration
+        run: |
+          set -eu
+          missing=""
+          for name in WEBLATE_URL WEBLATE_TOKEN WEBLATE_PROJECT WEBLATE_COMPONENT; do
+            eval "value=\${$name:-}"
+            if [ -z "$value" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "Missing repository secrets:$missing" >&2
+            exit 1
+          fi
+
+      - name: Pull translations from Weblate
+        if: inputs.direction == 'pull' || inputs.direction == 'both'
+        run: |
+          set -eu
+          python3 scripts/weblate_sync.py --dir po pull
+          msgfmt --check --statistics -o /dev/null po/*.po
+          if git diff --quiet -- po; then
+            echo "No translation changes."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add po
+          git commit -m "chore(i18n): pull translations from Weblate"
+          git push origin HEAD:translate
+
+      - name: Push source template to Weblate
+        if: inputs.direction == 'push' || inputs.direction == 'both'
+        run: |
+          set -eu
+          python3 scripts/i18n_extract.py --check
+          python3 scripts/weblate_sync.py --dir po push --pot po/spark-client.pot --method replace

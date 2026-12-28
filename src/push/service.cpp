@@ -49,69 +49,59 @@ std::unique_ptr<ApiClient> MakeApiClient(const Config& cfg) {
 
 std::string PushRegistrationErrorText(const std::string& code,
                                       const std::string& language) {
-  const std::string lang = IsEnglish(language) ? "en" : "zh";
   if (code == "disabled") {
-    return lang == "en" ? "Push is disabled" : "推送已关闭";
+    return Tr("推送已关闭", "Push is disabled", language);
   }
   if (code == "no_distributor") {
-    return lang == "en"
-               ? "No UnifiedPush distributor is installed"
-               : "未安装 UnifiedPush 分发器";
+    return Tr("未安装 UnifiedPush 分发器",
+              "No UnifiedPush distributor is installed", language);
   }
   if (code == "distributor_required") {
-    return lang == "en" ? "Choose a UnifiedPush distributor"
-                        : "请选择 UnifiedPush 分发器";
+    return Tr("请选择 UnifiedPush 分发器",
+              "Choose a UnifiedPush distributor", language);
   }
   if (code == "dbus_unavailable") {
-    return lang == "en" ? "Cannot connect to the session bus"
-                        : "无法连接会话总线";
+    return Tr("无法连接会话总线", "Cannot connect to the session bus",
+              language);
   }
   if (code == "service_busy") {
-    return lang == "en" ? "Another push process is busy; try again"
-                        : "另一个推送进程正在处理，请稍后重试";
+    return Tr("另一个推送进程正在处理，请稍后重试",
+              "Another push process is busy; try again", language);
   }
   if (code == "network_error") {
-    return lang == "en" ? "Network error while registering"
-                        : "注册时网络错误";
+    return Tr("注册时网络错误", "Network error while registering", language);
   }
   if (code == "action_required") {
-    return lang == "en" ? "The distributor needs your attention"
-                        : "分发器需要用户处理";
+    return Tr("分发器需要用户处理",
+              "The distributor needs your attention", language);
   }
   if (code == "vapid_required") {
-    return lang == "en" ? "The distributor requires VAPID"
-                        : "分发器要求 VAPID";
+    return Tr("分发器要求 VAPID", "The distributor requires VAPID", language);
   }
   if (code == "unauthorized") {
-    return lang == "en" ? "The distributor rejected the registration"
-                        : "分发器拒绝了注册";
+    return Tr("分发器拒绝了注册",
+              "The distributor rejected the registration", language);
   }
   if (code == "internal_error") {
-    return lang == "en" ? "Distributor internal error"
-                        : "分发器内部错误";
+    return Tr("分发器内部错误", "Distributor internal error", language);
   }
   if (code == "endpoint_pending") {
-    return lang == "en" ? "Registered; waiting for an endpoint"
-                        : "已注册，正在等待端点";
+    return Tr("已注册，正在等待端点",
+              "Registered; waiting for an endpoint", language);
   }
   if (code == "unregistered" || code == "registration_unregistered") {
-    return lang == "en" ? "The distributor unregistered this device"
-                        : "分发器已取消此设备的注册";
+    return Tr("分发器已取消此设备的注册",
+              "The distributor unregistered this device", language);
   }
-  if (code == "not_signed_in") {
-    return lang == "en" ? "Sign in to sync the push hook"
-                        : "登录后才能同步推送 Hook";
+  if (code == "not_signed_in" || code == "session_expired") {
+    return Tr("登录后才能同步推送 Hook",
+              "Sign in to sync the push hook", language);
   }
   if (code == "timeout") {
-    return lang == "en" ? "The distributor did not respond"
-                        : "分发器未响应";
+    return Tr("分发器未响应", "The distributor did not respond", language);
   }
   if (code == "registration_failed") {
-    return lang == "en" ? "Registration failed" : "注册失败";
-  }
-  if (code == "session_expired") {
-    return lang == "en" ? "Sign in to sync the push hook"
-                        : "登录后才能同步推送 Hook";
+    return Tr("注册失败", "Registration failed", language);
   }
   if (code.empty()) return {};
   return code;

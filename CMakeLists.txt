@@ -57,6 +57,11 @@ find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS SSL Crypto)
 find_package(SQLite3 REQUIRED)
 
+# Translation catalogs live in po/ at the repository root. Copy them into the
+# build tree so running spark-tui / ctest from a build directory finds them;
+# installed builds use share/spark-client/locale (SPARK_LOCALE_DIR).
+file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/po" DESTINATION "${CMAKE_BINARY_DIR}")
+
 if(MSVC)
   set(SPARK_TUI_WARNING_FLAGS /W4 /permissive- /utf-8)
 else()
@@ -185,7 +190,8 @@ target_link_libraries(spark_core PUBLIC spark_json spark_httplib
   PRIVATE spark_toml SQLite::SQLite3 ${CMAKE_DL_LIBS})
 target_compile_definitions(spark_core PRIVATE
   SPARK_TUI_VERSION="${PROJECT_VERSION}"
-  SPARK_PLUGIN_DIR="${CMAKE_INSTALL_FULL_LIBDIR}/spark-client/plugins")
+  SPARK_PLUGIN_DIR="${CMAKE_INSTALL_FULL_LIBDIR}/spark-client/plugins"
+  SPARK_LOCALE_DIR="${CMAKE_INSTALL_FULL_DATADIR}/spark-client/locale")
 if(UNIX AND NOT APPLE)
   target_link_libraries(spark_core PRIVATE PkgConfig::DBUS1)
   target_compile_definitions(spark_core PRIVATE SPARK_HAVE_DBUS=1)
@@ -400,6 +406,13 @@ install(FILES
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/spark-client/plugin"
         COMPONENT core)
 
+# Weblate/gettext catalogs. The runtime reader in i18n.cpp loads .po files
+# directly, so no build-time msgfmt is required.
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/po/"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/spark-client/locale"
+        COMPONENT core
+        FILES_MATCHING PATTERN "*.po")
+
 # ---------------------------------------------------------------------------
 # Install
 # ---------------------------------------------------------------------------
@@ -430,6 +443,12 @@ install(FILES packaging/spark-tui.svg
 # ---------------------------------------------------------------------------
 if(SPARK_TUI_BUILD_TESTS)
   enable_testing()
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_FOUND)
+    add_test(NAME spark-i18n-extract-check
+      COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/scripts/i18n_extract.py --check)
+  endif()
   add_executable(spark-tui-tests tests/test_core.cpp)
   target_link_libraries(spark-tui-tests PRIVATE spark_core)
   target_compile_options(spark-tui-tests PRIVATE ${SPARK_TUI_WARNING_FLAGS})

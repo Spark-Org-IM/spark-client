@@ -7,6 +7,7 @@
 
 #include "api/models.h"
 #include "config.h"
+#include "i18n.h"
 #include "markdown.h"
 #include "push/distributor.h"
 #include "push/payload.h"
@@ -35,6 +36,18 @@ std::string ReadFile(const std::string& path) {
   std::ifstream in(path);
   return std::string(std::istreambuf_iterator<char>(in),
                      std::istreambuf_iterator<char>());
+}
+
+void SetEnvVar(const char* name, const std::string& value) {
+#ifdef _WIN32
+  _putenv_s(name, value.c_str());
+#else
+  if (value.empty()) {
+    unsetenv(name);
+  } else {
+    setenv(name, value.c_str(), 1);
+  }
+#endif
 }
 
 }  // namespace
@@ -817,6 +830,67 @@ int main() {
     CHECK(UnifiedPushDistributorLabel("org.unifiedpush.Distributor.ntfy") ==
           "ntfy");
     CHECK(UnifiedPushDistributorLabel("plain") == "plain");
+  }
+
+  // i18n catalogs / Weblate .po loading ------------------------------------
+  {
+    const std::string dir = TempPath("spark-client-i18n-locale");
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    {
+      std::ofstream out(dir + "/xx.po");
+      out << "msgid \"\"\n"
+             "msgstr \"\"\n"
+             "\"Language: xx\\n\"\n"
+             "\"Content-Type: text/plain; charset=UTF-8\\n\"\n"
+             "\n"
+             "msgid \"English\"\n"
+             "msgstr \"译文\"\n"
+             "\n"
+             "#, fuzzy\n"
+             "msgid \"Fuzzy\"\n"
+             "msgstr \"模糊\"\n"
+             "\n"
+             "msgid \"Multi\\nline\"\n"
+             "msgstr \"多行\"\n";
+    }
+    {
+      std::ofstream out(dir + "/zh_Hans.po");
+      out << "msgid \"\"\n"
+             "msgstr \"\"\n"
+             "\"Language: zh_Hans\\n\"\n"
+             "\"Content-Type: text/plain; charset=UTF-8\\n\"\n"
+             "\n"
+             "msgid \"English\"\n"
+             "msgstr \"中文翻译\"\n"
+             "\n"
+             "msgid \"Multi\\nline\"\n"
+             "msgstr \"多行\"\n";
+    }
+    SetEnvVar("SPARK_LOCALE_DIR", dir);
+    ClearTranslationCache();
+    CHECK(Tr("中文", "English", "xx") == "译文");
+    CHECK(Tr("中文", "English", "xx-YY") == "译文");
+    CHECK(Tr("中文", "English", "en-us") == "English");
+    CHECK(Tr("中文", "English", "yy") == "English");
+    CHECK(Tr("中文", "English", "zh-cn") == "中文翻译");
+    CHECK(Tr("中文", "English", "zh-tw") == "中文翻译");
+    CHECK(Tr("中文", "Multi\nline", "zh-cn") == "多行");
+    CHECK(Tr("中文", "Fuzzy", "xx") == "Fuzzy");
+    CHECK(LanguageDisplayName("zh-cn", "en-us") == "中文");
+    CHECK(LanguageDisplayName("zh-tw", "en-us") == "繁體中文");
+    CHECK(LanguageDisplayName("de", "en-us") == "Deutsch");
+    CHECK(LanguageDisplayName("system", "zh-cn") == "跟随系统");
+    CHECK(LanguageDisplayName("system", "en-us") == "System");
+    CHECK(ResolveLanguageTag("de-ch", {"de", "en-us"}, "en-us") == "de");
+    CHECK(ResolveLanguageTag("zh-hans", {"zh-cn", "en-us"}, "en-us") ==
+          "zh-cn");
+    SetTranslationLanguage("xx");
+    CHECK(Tr("中文", "English") == "译文");
+    SetTranslationLanguage("zh-cn");
+    ClearTranslationCache();
+    SetEnvVar("SPARK_LOCALE_DIR", "");
+    std::filesystem::remove_all(dir);
   }
 
   if (g_failures != 0) {

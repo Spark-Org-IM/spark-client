@@ -1,5 +1,7 @@
 #include "config.h"
 
+#include "i18n.h"
+
 #ifndef _WIN32
 #include <sys/stat.h>
 #endif
@@ -706,7 +708,8 @@ bool Config::Save() {
     } catch (const std::exception&) {
       // The file was changed into malformed TOML by another process or an
       // editor. Refuse to overwrite it with defaults; keep it for recovery.
-      loadError = "配置文件格式错误，拒绝覆盖";
+      loadError = Tr("配置文件格式错误，拒绝覆盖",
+                     "Invalid configuration file; refusing to overwrite it");
       return false;
     }
     if (!disk.empty()) {

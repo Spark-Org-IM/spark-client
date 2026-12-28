@@ -117,26 +117,39 @@ QWidget* MakeMarkdownToolbar(QPlainTextEdit* edit, const PageContext& ctx) {
   struct Spec {
     MarkdownAction action;
     const char* label;
-    const char* zh;
-    const char* en;
   };
   static const Spec kSpecs[] = {
-      {MarkdownAction::Bold, "B", "粗体", "Bold"},
-      {MarkdownAction::Italic, "I", "斜体", "Italic"},
-      {MarkdownAction::Link, "Link", "链接", "Link"},
-      {MarkdownAction::Heading, "H2", "标题", "Heading"},
-      {MarkdownAction::Bullet, "•", "无序列表", "Bullet list"},
-      {MarkdownAction::Numbered, "1.", "有序列表", "Numbered list"},
-      {MarkdownAction::Quote, ">", "引用", "Quote"},
-      {MarkdownAction::Code, "</>", "代码", "Code"},
+      {MarkdownAction::Bold, "B"},
+      {MarkdownAction::Italic, "I"},
+      {MarkdownAction::Link, "Link"},
+      {MarkdownAction::Heading, "H2"},
+      {MarkdownAction::Bullet, "•"},
+      {MarkdownAction::Numbered, "1."},
+      {MarkdownAction::Quote, ">"},
+      {MarkdownAction::Code, "</>"},
+  };
+  const auto action_label = [&ctx](MarkdownAction action) {
+    switch (action) {
+      case MarkdownAction::Bold: return T(ctx, "粗体", "Bold");
+      case MarkdownAction::Italic: return T(ctx, "斜体", "Italic");
+      case MarkdownAction::Link: return T(ctx, "链接", "Link");
+      case MarkdownAction::Heading: return T(ctx, "标题", "Heading");
+      case MarkdownAction::Bullet: return T(ctx, "无序列表", "Bullet list");
+      case MarkdownAction::Numbered:
+        return T(ctx, "有序列表", "Numbered list");
+      case MarkdownAction::Quote: return T(ctx, "引用", "Quote");
+      case MarkdownAction::Code: return T(ctx, "代码", "Code");
+    }
+    return std::string();
   };
   for (const Spec& spec : kSpecs) {
+    const std::string tooltip = action_label(spec.action);
     const QString label = spec.action == MarkdownAction::Link
-                              ? Q(T(ctx, spec.zh, spec.en))
+                              ? Q(tooltip)
                               : Q(spec.label);
     auto* button = new QPushButton(label);
     button->setCursor(Qt::PointingHandCursor);
-    button->setToolTip(Q(T(ctx, spec.zh, spec.en)));
+    button->setToolTip(Q(tooltip));
     QObject::connect(button, &QPushButton::clicked, edit,
                      [edit, action = spec.action] {
                        ApplyMarkdownToPlainTextEdit(edit, action);
@@ -191,7 +204,7 @@ void ExtensionPage::Build() {
   scroller_ = MakeScrolled(content_);
   root_->addWidget(scroller_);
 
-  ShowStatus(T(ctx_, "正在加载…", "Loading…"), "");
+  ShowStatus(T(ctx_, "加载中…", "Loading…"), "");
 }
 
 void ExtensionPage::OnShown() {
@@ -598,7 +611,7 @@ void ExtensionPage::RenderForm() {
   entries_.clear();
 
   const std::string title =
-      form_.value("title", T(ctx_, "填写表单", "Form"));
+      form_.value("title", T(ctx_, "填写表单", "Fill in form"));
   content_layout_->addWidget(MakeHeading(Q(title)));
 
   for (const auto& field : ArrayField(form_, "fields")) {

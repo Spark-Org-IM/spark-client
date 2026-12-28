@@ -172,6 +172,7 @@ Application::Application(Config config, bool startup_sync,
   // The browser session is the default credential; the token is the fallback
   // after it expires. Both come from the same config file.
   api_.SetSession(config_.session.cookie);
+  SetTranslationLanguage(UiLanguage(config_));
   startup_sync_ = startup_sync;
   plugins_.LoadAll();
   worker_ = std::make_unique<Worker>([this] {
@@ -1418,23 +1419,24 @@ void Application::ApplyForumLogout(const nlohmann::json& result) {
 
 void Application::ShowAbout() {
   const PageContext ctx = MakeContext();
-  QMessageBox::about(
-      window_, Q(T(ctx, "关于 Spark ORG", "About Spark ORG")),
-      Q(T(ctx,
-          "Spark ORG 客户端\n版本 " SPARK_TUI_VERSION
-          "\n\nQt 前端（动态链接 Qt，LGPLv3）\n\n"
-          "主页: https://sparkorg.dpdns.org\n"
-          "问题反馈: https://github.com/Spark-Org-IM/spark-client/issues\n"
-          "许可证: MIT\n"
-          "开发者: Spark ORG, Jianyin Li\n\n"
-          "© 2026 Spark ORG",
-          "Spark ORG client\nVersion " SPARK_TUI_VERSION
-          "\n\nQt frontend (dynamically linked Qt, LGPLv3)\n\n"
-          "Website: https://sparkorg.dpdns.org\n"
-          "Issues: https://github.com/Spark-Org-IM/spark-client/issues\n"
-          "License: MIT\n"
-          "Developers: Spark ORG, Jianyin Li\n\n"
-          "© 2026 Spark ORG")));
+  const std::string about =
+      T(ctx, "Spark ORG 客户端", "Spark ORG client") + "\n" +
+      T(ctx, "版本 ", "Version ") + SPARK_TUI_VERSION + "\n\n" +
+      T(ctx,
+        "Qt 前端（动态链接 Qt，LGPLv3）\n\n"
+        "主页: https://sparkorg.dpdns.org\n"
+        "问题反馈: https://github.com/Spark-Org-IM/spark-client/issues\n"
+        "许可证: MIT\n"
+        "开发者: Spark ORG, Jianyin Li\n\n"
+        "© 2026 Spark ORG",
+        "Qt frontend (dynamically linked Qt, LGPLv3)\n\n"
+        "Website: https://sparkorg.dpdns.org\n"
+        "Issues: https://github.com/Spark-Org-IM/spark-client/issues\n"
+        "License: MIT\n"
+        "Developers: Spark ORG, Jianyin Li\n\n"
+        "© 2026 Spark ORG");
+  QMessageBox::about(window_, Q(T(ctx, "关于 Spark ORG", "About Spark ORG")),
+                     Q(about));
 }
 
 void Application::ShowSettings() {
@@ -1599,24 +1601,43 @@ void Application::ShowSettings() {
   add_section(T(ctx, "外观", "Appearance"));
   auto* appearance = new QFormLayout;
   auto* language = new QComboBox;
-  language->addItem(Q(T(ctx, "跟随系统 / System", "Follow the system")));
-  language->addItem(Q(T(ctx, "中文", "Chinese")));
-  language->addItem("English");
-  if (config_.language.rfind("en", 0) == 0) {
-    language->setCurrentIndex(2);
-  } else if (!config_.language.empty() && config_.language != "system") {
-    language->setCurrentIndex(1);
+  auto language_tags = std::make_shared<std::vector<std::string>>();
+  language_tags->push_back("system");
+  for (const std::string& tag : AvailableLanguageTags()) {
+    if (std::find(language_tags->begin(), language_tags->end(), tag) ==
+        language_tags->end()) {
+      language_tags->push_back(tag);
+    }
   }
+  std::string preference = ToLower(Trim(config_.language));
+  if (preference.empty() || preference == "auto" || preference == "follow") {
+    preference = "system";
+  }
+  if (preference != "system" &&
+      std::find(language_tags->begin(), language_tags->end(), preference) ==
+          language_tags->end()) {
+    language_tags->push_back(preference);
+  }
+  const std::string qt_ui_lang = UiLanguage(config_);
+  int selected_language = 0;
+  for (std::size_t i = 0; i < language_tags->size(); ++i) {
+    language->addItem(Q(LanguageDisplayName((*language_tags)[i], qt_ui_lang)));
+    if ((*language_tags)[i] == preference) {
+      selected_language = static_cast<int>(i);
+    }
+  }
+  language->setCurrentIndex(selected_language);
   connect(language, &QComboBox::currentIndexChanged, this,
-          [this, language](int index) {
-            config_.language = index == 0   ? "system"
-                               : index == 2 ? "en-us"
-                                            : "zh-cn";
+          [this, language_tags](int index) {
+            if (index < 0 ||
+                index >= static_cast<int>(language_tags->size())) {
+              return;
+            }
+            config_.language = (*language_tags)[static_cast<std::size_t>(index)];
             config_.Save();
             Toast(Tr("语言将在重启后生效",
                      "Language changes take effect after restart",
                      UiLanguage(config_)));
-            (void)language;
           });
   appearance->addRow(Q(T(ctx, "语言", "Language")), language);
 
@@ -2100,7 +2121,7 @@ void Application::FillTopBarRows(QVBoxLayout* rows) {
       SaveTopBarPrefs();
       RebuildSidebar();
     });
-    auto* collapsed = new QCheckBox(Q(T(ctx, "折叠", "Collapsed")));
+    auto* collapsed = new QCheckBox(Q(T(ctx, "折叠", "Collapse")));
     collapsed->setChecked(entry.collapsed);
     connect(collapsed, &QCheckBox::toggled, this, [this, i](bool checked) {
       if (i >= static_cast<int>(topbar_.size())) return;

@@ -1,5 +1,7 @@
 #include "instance_sync.h"
 
+#include "i18n.h"
+
 #include <utility>
 
 #include "service_source.h"
@@ -51,7 +53,10 @@ void StartInstanceSync(Config& cfg, Worker& worker,
 
       applied.ok = saved;
       if (!saved) {
-        applied.error = cfg.loadError.empty() ? "无法保存配置" : cfg.loadError;
+        applied.error =
+            cfg.loadError.empty()
+                ? Tr("无法保存配置", "Could not save the configuration")
+                : cfg.loadError;
       }
       applied.mainSignedOut = outcome.mainSignedOut;
       applied.forumSignedOut = outcome.forumSignedOut;

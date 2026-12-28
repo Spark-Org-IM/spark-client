@@ -229,22 +229,23 @@ void MePage::Load() {
       form->setContentsMargins(0, 0, 0, 0);
       form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
       form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-      const auto add_field = [form, this](const char* zh, const char* en,
+      const auto add_field = [form, this](const std::string& label,
                                           const std::string& value) {
         if (value.empty()) return;
-        form->addRow(Q(T(ctx_, zh, en)), MakeLabel(Q(value), true, true));
+        form->addRow(Q(label), MakeLabel(Q(value), true, true));
       };
-      add_field("显示名", "Display name", DisplayName(*user));
-      add_field("最近在线", "Last seen", JsonString(*user, "lastSeenAt"));
-      add_field("显示邮箱", "Display email",
+      add_field(T(ctx_, "显示名", "Display name"), DisplayName(*user));
+      add_field(T(ctx_, "最近在线", "Last seen"),
+                JsonString(*user, "lastSeenAt"));
+      add_field(T(ctx_, "显示邮箱", "Display email"),
                 JsonString(*user, "displayEmail"));
-      add_field("声明邮箱", "Declared emails",
+      add_field(T(ctx_, "声明邮箱", "Declared emails"),
                 Join(StringList(*user, "emails"), ", "));
-      add_field("PGP 指纹", "PGP fingerprint",
+      add_field(T(ctx_, "PGP 指纹", "PGP fingerprint"),
                 JsonString(*user, "pgpFingerprint"));
-      add_field("PGP 算法", "PGP algorithm",
+      add_field(T(ctx_, "PGP 算法", "PGP algorithm"),
                 JsonString(*user, "pgpAlgorithm"));
-      add_field("PGP 创建时间", "PGP created",
+      add_field(T(ctx_, "PGP 创建时间", "PGP created"),
                 JsonString(*user, "pgpCreatedAt"));
       layout->addWidget(frame);
 
@@ -515,7 +516,7 @@ void MePage::ShowPasswordLogin() {
   password->setEchoMode(QLineEdit::Password);
   form->addRow(Q(T(ctx_, "用户名", "Username")), username);
   form->addRow(Q(T(ctx_, "密码", "Password")), password);
-  auto* code_label = new QLabel(Q(T(ctx_, "验证码", "Code")));
+  auto* code_label = new QLabel(Q(T(ctx_, "验证码", "Verification code")));
   auto* code = new QLineEdit;
   code->setPlaceholderText(Q(T(ctx_, "6 位验证器代码或一次性恢复码",
                                "6-digit authenticator code or recovery code")));
@@ -927,7 +928,7 @@ void MePage::ShowPasswordLogin() {
             if (state->cookie.empty()) {
               state->phase = 0;
               state->status->setText(Q(T(
-                  ctx_, "两步验证会话已失效，请重新输入密码",
+                  ctx_, "两步验证会话已过期，请重新输入密码",
                   "The second-step session expired; enter the password again")));
               state->username->setEnabled(true);
               state->password->setEnabled(true);
@@ -1057,7 +1058,7 @@ void MePage::SaveToken(const DeviceToken& token) {
   loaded_ = false;
   if (ctx_.auth_changed) ctx_.auth_changed();
   Load();
-  if (ctx_.toast) ctx_.toast(T(ctx_, "登录成功", "Signed in"));
+  if (ctx_.toast) ctx_.toast(T(ctx_, "已登录", "Signed in"));
 }
 
 void MePage::FinishSessionLogin() {

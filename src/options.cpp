@@ -4,6 +4,8 @@
 #include <iostream>
 #include <string>
 
+#include "i18n.h"
+
 namespace spark {
 namespace {
 
@@ -24,9 +26,12 @@ Options ParseOptions(int argc, char** argv) {
 
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
+    const auto t = [&opts](const char* zh, const char* en) {
+      return Tr(zh, en, opts.language);
+    };
     auto next = [&](const char* name) -> std::string {
       if (i + 1 >= argc) {
-        std::cerr << "缺少参数: " << name << "\n";
+        std::cerr << t("缺少参数: ", "Missing argument: ") << name << "\n";
         opts.showHelp = true;
         return {};
       }
@@ -89,7 +94,9 @@ Options ParseOptions(int argc, char** argv) {
     } else if (arg == "--no-sync") {
       opts.noSync = true;
     } else {
-      std::cerr << "未知参数: " << arg << "（使用 --help 查看帮助）\n";
+      std::cerr << t("未知参数: ", "Unknown option: ") << arg
+                << t("（使用 --help 查看帮助）", " (use --help for help)")
+                << "\n";
     }
   }
 
@@ -106,8 +113,8 @@ Options ParseOptions(int argc, char** argv) {
   return opts;
 }
 
-std::string Usage() {
-  return R"(spark-tui — Spark ORG API v2 终端客户端
+std::string Usage(const std::string& lang) {
+  return Tr(R"SPARK(spark-tui — Spark ORG API v2 终端客户端
 
 用法:
   spark-tui [选项]
@@ -123,7 +130,7 @@ std::string Usage() {
       地址优先级: 手动覆盖 > 上次同步值 > 内置默认
 
 其它选项:
-  -l, --lang LANG        语言: system | zh-cn | en-us
+  -l, --lang LANG        界面语言: system | zh-cn | en-us | 任意 BCP 47 标签
   -k, --insecure         跳过 TLS 证书校验（自签名开发环境）
       --config PATH      配置文件（默认: ~/.config/spark-client/main.toml）
       --ui MODE          前端: auto | tui | gtk（默认 auto）
@@ -142,7 +149,42 @@ std::string Usage() {
   1/2 扩展/我的   ↑↓/jk 选择   Enter 打开   / 搜索   o 打开链接
   i 导入 PGP 公钥   r 刷新   l 临时切换语言   s 设置   P 插件动作
   L 登录菜单   O 登出   ? 帮助   q 退出
-)";
-}
+)SPARK",
+            R"SPARK(spark-tui — Spark ORG API v2 terminal client
 
+Usage:
+  spark-tui [options]
+  spark-extcfg <command>  Extension config / data tool (shipped with sparkapp-core)
+
+Instance addresses:
+  -u, --base-url URL     Override the main server (same as --main-url)
+      --sync-url URL     Service source services.json
+                         (default: https://spark-org-im.github.io/api/services.json)
+      --status-url URL   Override the status server
+      --forum-url URL    Override the forum server (Flarum instance)
+      --no-sync          Do not sync the service source at startup
+      Priority: manual override > last synced value > built-in default
+
+Other options:
+  -l, --lang LANG        UI language: system | zh-cn | en-us | any BCP 47 tag
+  -k, --insecure         Skip TLS certificate verification (self-signed dev)
+      --config PATH      Config file (default: ~/.config/spark-client/main.toml)
+      --ui MODE          Frontend: auto | tui | gtk (default auto)
+  -h, --help             Show this help
+  -v, --version          Show version
+
+Environment:
+  SPARK_TUI_BASE_URL, SPARK_TUI_SYNC_URL, SPARK_TUI_STATUS_URL,
+  SPARK_TUI_FORUM_URL, SPARK_TUI_LANG, SPARK_TUI_CONFIG, SPARK_UI,
+  SPARK_TUI_INSECURE, SPARK_TUI_NO_SYNC
+
+Local development:
+  spark-tui -u https://127.0.0.1:8096 -k --no-sync
+
+Shortcuts:
+  1/2 Extensions/Me   ↑↓/jk select   Enter open   / search   o open link
+  i import PGP key   r refresh   l switch language   s settings   P plugin actions
+  L sign-in menu   O sign out   ? help   q quit
+)SPARK", lang);
+}
 }  // namespace spark

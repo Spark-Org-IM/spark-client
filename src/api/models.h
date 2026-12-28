@@ -6,6 +6,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "i18n.h"
+
 namespace spark {
 
 struct SiteInfo {
@@ -47,7 +49,7 @@ struct ApiError {
       if (!code.empty()) out += " — ";
       out += message;
     }
-    if (out.empty()) out = "未知错误";
+    if (out.empty()) out = Tr("未知错误", "Unknown error");
     return out;
   }
 };

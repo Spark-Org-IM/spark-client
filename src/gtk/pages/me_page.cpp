@@ -475,7 +475,7 @@ void MePage::ShowPasswordLogin() {
   gtk_box_append(GTK_BOX(content), save_token);
 
   GtkWidget* code_label =
-      MakeDimLabel(T(ctx_, "验证码", "Code"), false);
+      MakeDimLabel(T(ctx_, "验证码", "Verification code"), false);
   GtkWidget* code = gtk_entry_new();
   gtk_entry_set_placeholder_text(
       GTK_ENTRY(code),
@@ -662,7 +662,7 @@ void MePage::OnPasswordSubmit(GtkButton*, gpointer data) {
     state->phase = 0;
     gtk_label_set_text(
         GTK_LABEL(state->status),
-        T(ctx, "两步验证会话已失效，请重新输入密码",
+        T(ctx, "两步验证会话已过期，请重新输入密码",
           "The second-step session expired; enter the password again")
             .c_str());
     gtk_widget_set_sensitive(state->username, TRUE);
@@ -788,7 +788,7 @@ void MePage::BeginSudoForToken(PasswordLoginUi* state) {
       if (!status.ok) {
         gtk_label_set_text(
             GTK_LABEL(state->status),
-            T(ctx_, "无法读取身份验证方式，已只保留会话；关闭窗口即可。",
+            T(ctx_, "无法读取身份验证方式，已只保留会话。关闭窗口即可。",
               "Could not read the verification methods; only the session was "
               "saved. Close the dialog to continue.")
                 .c_str());
@@ -806,7 +806,7 @@ void MePage::CheckSudoForToken(PasswordLoginUi* state,
   if (!status.is_object() || status.empty()) {
     gtk_label_set_text(
         GTK_LABEL(state->status),
-        T(ctx_, "无法读取身份验证方式，已只保留会话；关闭窗口即可。",
+        T(ctx_, "无法读取身份验证方式，已只保留会话。关闭窗口即可。",
           "Could not read the verification methods; only the session was "
           "saved. Close the dialog to continue.")
             .c_str());
@@ -1110,7 +1110,7 @@ void MePage::SaveToken(const DeviceToken& token) {
   loaded_ = false;
   if (ctx_.auth_changed) ctx_.auth_changed();
   Load();
-  if (ctx_.toast) ctx_.toast(T(ctx_, "登录成功", "Signed in"));
+  if (ctx_.toast) ctx_.toast(T(ctx_, "已登录", "Signed in"));
 }
 
 void MePage::SignOut() {

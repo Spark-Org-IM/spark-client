@@ -8,26 +8,38 @@
 //             as a whole directory only.
 
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
+#include "i18n.h"
 #include "plugin/store.h"
 
 namespace {
 
 void Usage() {
-  std::puts(
+  const std::string usage = spark::Tr(
       "用法:\n"
       "  spark-extcfg list\n"
       "  spark-extcfg paths <id>\n"
       "  spark-extcfg edit <id>\n"
       "  spark-extcfg data clear <id>\n"
       "  spark-extcfg data backup <id> <目录>\n"
-      "  spark-extcfg data import <id> <目录>\n");
+      "  spark-extcfg data import <id> <目录>\n",
+      "Usage:\n"
+      "  spark-extcfg list\n"
+      "  spark-extcfg paths <id>\n"
+      "  spark-extcfg edit <id>\n"
+      "  spark-extcfg data clear <id>\n"
+      "  spark-extcfg data backup <id> <directory>\n"
+      "  spark-extcfg data import <id> <directory>\n");
+  std::fputs(usage.c_str(), stdout);
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
+  const char* env_lang = std::getenv("SPARK_TUI_LANG");
+  spark::SetTranslationLanguage(env_lang != nullptr ? env_lang : "");
   if (argc < 2) {
     Usage();
     return 2;

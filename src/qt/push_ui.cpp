@@ -173,7 +173,7 @@ void Application::ShowUnifiedPushDistributorDialog(
   auto* dialog = new QDialog(window_);
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle(
-      Q(Tr("选择 UnifiedPush 分发器", "Choose a UnifiedPush distributor",
+      Q(Tr("请选择 UnifiedPush 分发器", "Choose a UnifiedPush distributor",
            lang)));
   dialog->resize(440, 320);
   auto* layout = new QVBoxLayout(dialog);
@@ -395,7 +395,7 @@ QWidget* Application::BuildUnifiedPushSettingsSection() {
   if (push_busy_) {
     status = T(ctx, "正在处理…", "Working…");
   } else if (!config_.push.enabled) {
-    status = T(ctx, "已关闭", "Disabled");
+    status = T(ctx, "已关闭", "Push off");
   } else if (!config_.push.lastError.empty() &&
              config_.push.lastError != "endpoint_pending") {
     status = PushRegistrationErrorText(config_.push.lastError, lang);
@@ -415,7 +415,7 @@ QWidget* Application::BuildUnifiedPushSettingsSection() {
   button_layout->setContentsMargins(0, 0, 0, 0);
   button_layout->setSpacing(8);
   auto* refresh =
-      new QPushButton(Q(T(ctx, "刷新分发器", "Refresh distributors")));
+      new QPushButton(Q(T(ctx, "刷新分发器列表", "Refresh distributors")));
   auto* register_button =
       new QPushButton(Q(T(ctx, "重新注册", "Register again")));
   register_button->setEnabled(config_.push.enabled && !push_busy_);
@@ -509,15 +509,15 @@ void Application::OpenPushApproval(const PushPayload& payload) {
   dialog->setWindowTitle(Q(heading));
   layout->addWidget(MakeHeading(heading));
 
-  const auto add_detail = [&](const char* zh, const char* en,
+  const auto add_detail = [&](const std::string& label,
                               const std::string& value) {
     if (Trim(value).empty()) return;
-    layout->addWidget(MakeDimLabel(Tr(zh, en, lang)));
+    layout->addWidget(MakeDimLabel(label));
     layout->addWidget(MakeLabel(value, true, true));
   };
-  add_detail("详情", "Details", state->approval.detail);
-  add_detail("IP 地址", "IP address", state->approval.ip);
-  add_detail("浏览器 / 客户端", "Browser / client",
+  add_detail(Tr("详情", "Details", lang), state->approval.detail);
+  add_detail(Tr("IP 地址", "IP address", lang), state->approval.ip);
+  add_detail(Tr("浏览器 / 客户端", "Browser / client", lang),
              state->approval.userAgent);
 
   state->remaining = new QLabel(
@@ -582,7 +582,7 @@ void Application::OpenPushApproval(const PushPayload& payload) {
         NormalizePushApprovalCode(S(state->entry->text()));
     if (code.empty()) {
       if (state->status != nullptr) {
-        state->status->setText(Q(Tr("请输入两位确认码",
+        state->status->setText(Q(Tr("输入浏览器上显示的两位确认码",
                                     "Enter the two-character code",
                                     state->lang)));
       }

@@ -1,0 +1,3303 @@
+# Spark ORG client translation.
+# Generated initially by scripts/i18n_extract.py; Weblate maintains it.
+msgid ""
+msgstr ""
+"Project-Id-Version: spark-client\n"
+"Report-Msgid-Bugs-To: https://github.com/Spark-Org-IM/spark-client/issues\n"
+"POT-Creation-Date: 2026-12-28 00:00+0000\n"
+"PO-Revision-Date: 2026-12-28 00:00+0000\n"
+"Last-Translator: Spark ORG\n"
+"Language-Team: Chinese (Simplified) <i18n-zh@sparkorg.dpdns.org>\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Generator: scripts/i18n_extract.py\n"
+
+#: src/ui/extension_view.cpp:1017
+msgid "   / search"
+msgstr "   / 搜索"
+
+#: src/ui/extension_view.cpp:1019
+msgid "   Esc back"
+msgstr "   Esc 返回"
+
+#: src/ui/extension_view.cpp:1097
+msgid "   e "
+msgstr "   e "
+
+#: src/ui/extension_view.cpp:1011
+msgid "   e new"
+msgstr "   e 新建"
+
+#: src/ui/extension_view.cpp:1016
+msgid "   m more"
+msgstr "   m 更多"
+
+#: src/ui/extension_view.cpp:1018
+#: src/ui/extension_view.cpp:1104
+msgid "   r refresh"
+msgstr "   r 刷新"
+
+#: src/ui/app.cpp:2412
+msgid "   status "
+msgstr "   状态 "
+
+#: src/ui/app.cpp:2897
+msgid "  /                edit the query (when the page has an input)"
+msgstr "  /                输入搜索词（页面有输入框时）"
+
+#: src/ui/app.cpp:2764
+msgid "  1                Extensions"
+msgstr "  1                扩展页面"
+
+#: src/ui/app.cpp:2765
+msgid "  2                Me"
+msgstr "  2                我的"
+
+#: src/ui/app.cpp:2769
+msgid "  ?                open / close help"
+msgstr "  ?                打开 / 关闭帮助"
+
+#: src/ui/app.cpp:2923
+msgid "  ? / Esc / q      close help"
+msgstr "  ? / Esc / q      关闭帮助"
+
+#: src/ui/app.cpp:2780
+msgid "  Ctrl-C           quit immediately"
+msgstr "  Ctrl-C           立即退出"
+
+#: src/ui/app.cpp:2836
+msgid "  Ctrl-S           save"
+msgstr "  Ctrl-S           保存"
+
+#: src/ui/app.cpp:2824
+msgid "  Enter            extension settings"
+msgstr "  Enter            扩展设置"
+
+#: src/ui/app.cpp:2814
+msgid "  Enter            next field / run on the last (multi-line opens an editor)"
+msgstr "  Enter            下一字段 / 最后一项执行（多行打开编辑器）"
+
+#: src/ui/app.cpp:2833
+msgid "  Enter            next field / save"
+msgstr "  Enter            下一项 / 保存"
+
+#: src/ui/app.cpp:2809
+msgid "  Enter            open"
+msgstr "  Enter            打开"
+
+#: src/ui/app.cpp:2797
+msgid "  Enter            open / toggle"
+msgstr "  Enter            进入 / 切换"
+
+#: src/ui/app.cpp:2892
+msgid "  Enter            open a page or item"
+msgstr "  Enter            打开页面或条目"
+
+#: src/ui/app.cpp:2842
+#: src/ui/app.cpp:2885
+msgid "  Enter            sign in"
+msgstr "  Enter            登录"
+
+#: src/ui/app.cpp:2860
+msgid "  Enter            sign in / show status"
+msgstr "  Enter            登录 / 查看状态"
+
+#: src/ui/app.cpp:2874
+msgid "  Enter            sign in / submit code / confirm"
+msgstr "  Enter            登录 / 提交验证码 / 确认身份"
+
+#: src/ui/app.cpp:2802
+msgid "  Enter / Ctrl-S   save"
+msgstr "  Enter / Ctrl-S   保存"
+
+#: src/ui/app.cpp:2789
+msgid "  Enter / y        apply changes"
+msgstr "  Enter / y        应用变更"
+
+#: src/ui/app.cpp:2879
+msgid "  Esc              back / keep the session only"
+msgstr "  Esc              返回登录菜单 / 只保留会话"
+
+#: src/ui/app.cpp:2837
+#: src/ui/app.cpp:2843
+msgid "  Esc              back to extensions"
+msgstr "  Esc              返回扩展管理"
+
+#: src/ui/app.cpp:2805
+#: src/ui/app.cpp:2829
+#: src/ui/app.cpp:2856
+msgid "  Esc              back to settings"
+msgstr "  Esc              返回设置"
+
+#: src/ui/app.cpp:2887
+msgid "  Esc              back to sign-in"
+msgstr "  Esc              返回登录菜单"
+
+#: src/ui/app.cpp:2818
+msgid "  Esc              back to the action list"
+msgstr "  Esc              返回动作列表"
+
+#: src/ui/app.cpp:2867
+msgid "  Esc              cancel sign-in"
+msgstr "  Esc              取消登录"
+
+#: src/ui/app.cpp:2810
+msgid "  Esc / q          back"
+msgstr "  Esc / q          返回"
+
+#: src/ui/app.cpp:2848
+msgid "  Esc / q          back to settings"
+msgstr "  Esc / q          返回设置"
+
+#: src/ui/app.cpp:2793
+msgid "  Esc / q          cancel changes"
+msgstr "  Esc / q          取消变更"
+
+#: src/ui/app.cpp:2864
+msgid "  Esc / q          close"
+msgstr "  Esc / q          关闭"
+
+#: src/ui/app.cpp:2798
+msgid "  Esc / q          close settings"
+msgstr "  Esc / q          关闭设置"
+
+#: src/ui/app.cpp:2904
+msgid "  Esc / q          go back"
+msgstr "  Esc / q          返回上一级"
+
+#: src/ui/app.cpp:2817
+msgid "  F5 / Ctrl-R      run"
+msgstr "  F5 / Ctrl-R      执行"
+
+#: src/ui/app.cpp:2803
+msgid "  F5 / Ctrl-R      sync service source now"
+msgstr "  F5 / Ctrl-R      立即同步服务源"
+
+#: src/ui/app.cpp:2922
+msgid "  Home / End       top / bottom"
+msgstr "  Home / End       顶部 / 底部"
+
+#: src/ui/app.cpp:2855
+msgid "  J / K            move down / up"
+msgstr "  J / K            下移 / 上移"
+
+#: src/ui/app.cpp:2914
+msgid "  L                sign in"
+msgstr "  L                登录"
+
+#: src/ui/app.cpp:2776
+msgid "  L                sign-in menu (Spark ORG / forum)"
+msgstr "  L                登录菜单（Spark ORG / 论坛）"
+
+#: src/ui/app.cpp:2905
+msgid "  L / O            sign in / out of the forum"
+msgstr "  L / O            登录 / 退出论坛账号"
+
+#: src/ui/app.cpp:2778
+#: src/ui/app.cpp:2915
+msgid "  O                sign out"
+msgstr "  O                登出"
+
+#: src/ui/app.cpp:2790
+msgid "  O                sign out invalid session"
+msgstr "  O                退出失效的登录"
+
+#: src/ui/app.cpp:2862
+msgid "  O                sign out of the forum"
+msgstr "  O                退出论坛登录"
+
+#: src/ui/app.cpp:2772
+msgid "  P                plugin actions"
+msgstr "  P                插件动作"
+
+#: src/ui/app.cpp:2910
+#: src/ui/app.cpp:2921
+msgid "  PgUp / PgDn      page"
+msgstr "  PgUp / PgDn      翻页"
+
+#: src/ui/app.cpp:2823
+msgid "  Space            enable / disable"
+msgstr "  Space            启用 / 停用"
+
+#: src/ui/app.cpp:2835
+msgid "  Space            toggle / cycle"
+msgstr "  空格             切换开关 / 选项"
+
+#: src/ui/app.cpp:2872
+msgid "  Space / Enter    toggle \"save personal token\""
+msgstr "  Space / Enter    勾选“保存个人令牌”"
+
+#: src/ui/app.cpp:2852
+msgid "  Space / v        show / hide"
+msgstr "  Space / v        显示 / 隐藏"
+
+#: src/ui/app.cpp:2766
+msgid "  Tab / Shift-Tab  switch tabs"
+msgstr "  Tab / Shift-Tab  切换标签"
+
+#: src/ui/app.cpp:2801
+#: src/ui/app.cpp:2813
+msgid "  Tab / ↑↓         switch field"
+msgstr "  Tab / ↑↓         切换字段"
+
+#: src/ui/app.cpp:2840
+#: src/ui/app.cpp:2883
+msgid "  Tab / ↑↓         switch username / password"
+msgstr "  Tab / ↑↓         切换用户名 / 密码"
+
+#: src/ui/app.cpp:2870
+msgid "  Tab / ↑↓         switch username / password / save token"
+msgstr "  Tab / ↑↓         切换用户名 / 密码 / 保存令牌"
+
+#: src/ui/app.cpp:1987
+msgid "  [Raw data]"
+msgstr "  [底层数据]"
+
+#: src/ui/app.cpp:2847
+msgid "  c                clear"
+msgstr "  c                清空"
+
+#: src/ui/app.cpp:2853
+msgid "  c                collapse / expand"
+msgstr "  c                收进 / 移出已折叠"
+
+#: src/ui/app.cpp:2827
+msgid "  c / b / i        clear / backup / import data"
+msgstr "  c / b / i        清空 / 备份 / 导入数据"
+
+#: src/ui/app.cpp:2826
+msgid "  e                edit config in $EDITOR"
+msgstr "  e                用编辑器改配置"
+
+#: src/ui/app.cpp:2894
+msgid "  e / n            fill in the extension's form"
+msgstr "  e / n            填写扩展提供的表单"
+
+#: src/ui/app.cpp:2901
+msgid "  i                import a contact's PGP key"
+msgstr "  i                导入联系人的 PGP 公钥"
+
+#: src/ui/app.cpp:2825
+msgid "  l                extension sign-in"
+msgstr "  l                扩展登录"
+
+#: src/ui/app.cpp:2773
+msgid "  l                switch language temporarily (not saved)"
+msgstr "  l                临时切换语言（不保存）"
+
+#: src/ui/app.cpp:2896
+msgid "  m                load the next page"
+msgstr "  m                加载下一页"
+
+#: src/ui/app.cpp:2899
+msgid "  o                open the link in a browser"
+msgstr "  o                在浏览器打开链接"
+
+#: src/ui/app.cpp:2779
+msgid "  q                quit (asks first)"
+msgstr "  q                退出（会先确认）"
+
+#: src/ui/app.cpp:2903
+#: src/ui/app.cpp:2913
+msgid "  r                refresh"
+msgstr "  r                刷新"
+
+#: src/ui/app.cpp:2775
+msgid "  r                refresh current page"
+msgstr "  r                刷新当前页面"
+
+#: src/ui/app.cpp:2792
+msgid "  r                retry token checks"
+msgstr "  r                重新检查令牌"
+
+#: src/ui/app.cpp:2771
+#: src/ui/app.cpp:2916
+msgid "  s                settings"
+msgstr "  s                设置"
+
+#: src/ui/app.cpp:2878
+#: src/ui/app.cpp:2886
+msgid "  type             edit"
+msgstr "  输入             编辑"
+
+#: src/ui/app.cpp:2911
+msgid "  x                rendered / raw data"
+msgstr "  x                渲染 / 底层数据"
+
+#: src/ui/app.cpp:2876
+msgid "  y                save a token to outlive the session"
+msgstr "  y                会话过期后自动续期（保存令牌）"
+
+#: src/ui/app.cpp:2086
+msgid "  y  save a token        Enter  session only"
+msgstr "  y  保存个人令牌      Enter  只保留会话"
+
+#: src/ui/app.cpp:2767
+msgid "  ← / →            select a top bar entry (Enter opens)"
+msgstr "  ← / →            选择顶栏元素（Enter 打开）"
+
+#: src/ui/app.cpp:2832
+msgid "  ↑↓ / Tab         switch field"
+msgstr "  ↑↓ / Tab         切换字段"
+
+#: src/ui/app.cpp:2846
+#: src/ui/app.cpp:2909
+#: src/ui/app.cpp:2920
+msgid "  ↑↓ / j k         scroll"
+msgstr "  ↑↓ / j k         滚动"
+
+#: src/ui/app.cpp:2890
+msgid "  ↑↓ / j k         select / scroll"
+msgstr "  ↑↓ / j k         选择 / 滚动"
+
+#: src/ui/app.cpp:2822
+msgid "  ↑↓ / j k         select a module"
+msgstr "  ↑↓ / j k         选择模块"
+
+#: src/ui/app.cpp:2859
+msgid "  ↑↓ / j k         select account"
+msgstr "  ↑↓ / j k         选择账号"
+
+#: src/ui/app.cpp:2808
+msgid "  ↑↓ / j k         select an action"
+msgstr "  ↑↓ / j k         选择动作"
+
+#: src/ui/app.cpp:2851
+msgid "  ↑↓ / j k         select an entry"
+msgstr "  ↑↓ / j k         选择元素"
+
+#: src/ui/app.cpp:2796
+msgid "  ↑↓ / j k         select entry"
+msgstr "  ↑↓ / j k         选择条目"
+
+#: src/gtk/pages/me_page.cpp:873
+#: src/ui/app.cpp:805
+#: src/ui/app.cpp:814
+#: src/ui/app.cpp:832
+msgid " (current "
+msgstr "（当前 "
+
+#: src/options.cpp:98
+msgid " (use --help for help)"
+msgstr "（使用 --help 查看帮助）"
+
+#: src/ui/push_ui.cpp:480
+msgid " Approve or deny it in the desktop app."
+msgstr "。请在图形客户端中批准或拒绝。"
+
+#: src/gtk/application.cpp:1742
+#: src/ui/app.cpp:2443
+msgid " actions"
+msgstr " 个动作"
+
+#: src/ui/push_ui.cpp:300
+msgid " distributor(s)"
+msgstr " 个分发器"
+
+#: src/ui/app.cpp:2564
+#: src/ui/extension_view.cpp:1162
+msgid " multi-line"
+msgstr " 多行"
+
+#: src/gtk/application.cpp:1739
+msgid " pages"
+msgstr " 个页面"
+
+#: src/gtk/pages/me_page.cpp:874
+#: src/ui/app.cpp:806
+#: src/ui/app.cpp:815
+#: src/ui/app.cpp:834
+msgid " points)"
+msgstr " 点）"
+
+#: src/gtk/push_ui.cpp:65
+#: src/qt/push_ui.cpp:48
+msgid " s"
+msgstr " 秒"
+
+#: src/ui/app.cpp:2244
+msgid " seconds"
+msgstr " 秒检查一次"
+
+#: src/ui/app.cpp:2243
+msgid " seconds, checking every "
+msgstr " 秒，每 "
+
+#: src/ui/app.cpp:3903
+#: src/ui/render_detail.cpp:235
+msgid "(empty)"
+msgstr "(空)"
+
+#: src/ui/render_detail.cpp:258
+#: src/ui/render_detail.cpp:324
+msgid "(no content)"
+msgstr "(无内容)"
+
+#: src/ui/app.cpp:2411
+#: src/ui/app.cpp:2413
+#: src/ui/app.cpp:2417
+msgid "(none)"
+msgstr "(无)"
+
+#: src/ui/app.cpp:973
+msgid "). The session is still valid; press Enter to finish."
+msgstr "）。会话仍然有效，按 Enter 完成。"
+
+#: src/ui/app.cpp:4159
+msgid ", actions "
+msgstr "，动作 "
+
+#: src/ui/app.cpp:4160
+msgid ", settings "
+msgstr "，设置 "
+
+#: src/ui/app.cpp:2232
+msgid "1. Open in your browser:"
+msgstr "1. 在浏览器打开："
+
+#: src/ui/app.cpp:2236
+msgid "2. Enter the code:"
+msgstr "2. 输入代码："
+
+#: src/ui/app.cpp:2112
+msgid "6-digit authenticator code or a one-time recovery code; valid for 10 minutes"
+msgstr "验证器 6 位代码或一次性恢复码，10 分钟内有效"
+
+#: src/gtk/pages/me_page.cpp:482
+#: src/qt/me_page.cpp:521
+msgid "6-digit authenticator code or recovery code"
+msgstr "6 位验证器代码或一次性恢复码"
+
+#: src/ui/app.cpp:5001
+msgid "; press O to sign out"
+msgstr "；按 O 退出"
+
+#: src/ui/app.cpp:1733
+msgid "? Help"
+msgstr "? 帮助"
+
+#: src/ui/app.cpp:802
+msgid "A code was emailed to the account address; enter it to save a token"
+msgstr "验证码已发送到账号邮箱，请输入邮件里的验证码（用于保存令牌）"
+
+#: src/gtk/pages/me_page.cpp:907
+#: src/qt/me_page.cpp:705
+msgid "A code was emailed to the account address; enter it to save a token."
+msgstr "验证码已发送到账号邮箱；输入后即可保存令牌。"
+
+#: src/gtk/application.cpp:1712
+msgid "A disabled extension contributes no pages, actions or top bar entries; its settings and sign-in stay."
+msgstr "停用后扩展不再提供页面、动作和顶栏入口；设置与登录状态保留。"
+
+#: src/qt/application.cpp:1703
+msgid "A disabled extension contributes no pages, actions or top bar entries; its settings and sign-in stay. Restart to apply."
+msgstr "停用后扩展不再提供页面、动作和顶栏入口；设置与登录状态保留，重启后生效。"
+
+#: src/qt/application.cpp:2009
+msgid "A forum token is stored"
+msgstr "论坛令牌已保存"
+
+#: src/gtk/push_ui.cpp:389
+#: src/qt/push_ui.cpp:340
+#: src/ui/push_ui.cpp:440
+msgid "A push operation is already running"
+msgstr "推送正在处理中，请稍候"
+
+#: src/ui/app.cpp:1597
+msgid "A service-source review is already in progress"
+msgstr "正在确认服务源变更，请稍候"
+
+#: src/gtk/application.cpp:2270
+#: src/gtk/application.cpp:416
+#: src/qt/application.cpp:1589
+#: src/qt/application.cpp:423
+#: src/ui/app.cpp:1314
+#: src/ui/app.cpp:1593
+msgid "A sync is already running"
+msgstr "同步进行中，请稍候"
+
+#: src/gtk/application.cpp:592
+#: src/qt/application.cpp:1438
+#: src/qt/application.cpp:625
+msgid "About Spark ORG"
+msgstr "关于 Spark ORG"
+
+#: src/gtk/detail.cpp:165
+#: src/qt/me_page.cpp:127
+#: src/qt/me_page.cpp:215
+msgid "Account"
+msgstr "账号"
+
+#: src/ui/app.cpp:1986
+msgid "Account info"
+msgstr "账号信息"
+
+#: src/gtk/application.cpp:1866
+#: src/qt/application.cpp:1864
+msgid "Accounts"
+msgstr "账号"
+
+#: src/ui/extension_view.cpp:1097
+#: src/ui/extension_view.cpp:1101
+msgid "Action"
+msgstr "操作"
+
+#: src/qt/plugins_page.cpp:32
+msgid "Actions provided by installed plugins. Whether an action also appears in the sidebar depends on the top bar settings; results are shown in the status bar."
+msgstr "已安装插件提供的操作。动作出现在侧栏还是只在这里，取决于顶栏设置；执行结果会显示在状态栏。"
+
+#: src/gtk/application.cpp:407
+#: src/qt/application.cpp:414
+#: src/ui/app.cpp:1486
+msgid "Addresses saved"
+msgstr "地址已保存"
+
+#: src/gtk/application.cpp:403
+#: src/qt/application.cpp:410
+#: src/ui/app.cpp:1482
+msgid "Addresses saved; the forum address changed, sign in to the forum again"
+msgstr "地址已保存；论坛地址已更改，请重新登录论坛"
+
+#: src/gtk/pages/me_page.cpp:471
+#: src/qt/me_page.cpp:529
+#: src/ui/app.cpp:2133
+msgid "Also save a personal token (keeps working after the session expires)"
+msgstr "同时保存个人令牌（会话过期后自动续期）"
+
+#: src/ui/render_detail.cpp:191
+msgid "Alt email"
+msgstr "备用邮箱"
+
+#: src/ui/render_detail.cpp:195
+msgid "Alt homepage"
+msgstr "备用主页"
+
+#: src/ui/render_detail.cpp:187
+msgid "Alt phone"
+msgstr "备用电话"
+
+#: src/push/service.cpp:68
+msgid "Another push process is busy; try again"
+msgstr "另一个推送进程正在处理，请稍后重试"
+
+#: src/gtk/application.cpp:1614
+#: src/qt/application.cpp:1601
+msgid "Appearance"
+msgstr "外观"
+
+#: src/gtk/push_ui.cpp:709
+#: src/qt/push_ui.cpp:615
+msgid "Approval failed: "
+msgstr "批准失败: "
+
+#: src/gtk/push_ui.cpp:568
+#: src/qt/push_ui.cpp:503
+msgid "Approval request"
+msgstr "审批请求"
+
+#: src/ui/push_ui.cpp:478
+msgid "Approval request: "
+msgstr "收到登录审批请求: "
+
+#: src/gtk/push_ui.cpp:620
+#: src/qt/push_ui.cpp:545
+msgid "Approve"
+msgstr "批准"
+
+#: src/gtk/push_ui.cpp:691
+#: src/qt/push_ui.cpp:596
+msgid "Approving…"
+msgstr "正在批准…"
+
+#: src/gtk/application.cpp:1633
+#: src/ui/app.cpp:2268
+msgid "Automatic"
+msgstr "自动"
+
+#: src/gtk/pages/plugins_page.cpp:193
+msgid "Available actions"
+msgstr "可用动作"
+
+#: src/ui/render_detail.cpp:287
+msgid "Avatar"
+msgstr "头像"
+
+#: src/gtk/application.cpp:630
+#: src/gtk/extension_page.cpp:363
+#: src/qt/application.cpp:660
+msgid "Back"
+msgstr "返回"
+
+#: src/ui/app.cpp:4173
+msgid "Backup directory: "
+msgstr "备份目录: "
+
+#: src/gtk/application.cpp:2447
+#: src/qt/application.cpp:1828
+#: src/ui/app.cpp:4565
+msgid "Binding cleared"
+msgstr "已清除绑定"
+
+#: src/ui/render_detail.cpp:170
+msgid "Body"
+msgstr "正文"
+
+#: src/gtk/extension_page.cpp:555
+#: src/qt/extension_page.cpp:133
+msgid "Bold"
+msgstr "粗体"
+
+#: src/gtk/application.cpp:2473
+#: src/qt/application.cpp:1857
+#: src/ui/app.cpp:4537
+msgid "Bound: "
+msgstr "已绑定: "
+
+#: src/gtk/push_ui.cpp:598
+#: src/qt/push_ui.cpp:520
+msgid "Browser / client"
+msgstr "浏览器 / 客户端"
+
+#: src/gtk/extension_page.cpp:563
+#: src/qt/extension_page.cpp:137
+msgid "Bullet list"
+msgstr "无序列表"
+
+#: src/ui/render_detail.cpp:217
+msgid "Button"
+msgstr "按钮"
+
+#: src/gtk/extension_page.cpp:614
+#: src/gtk/pages/me_page.cpp:244
+#: src/gtk/pages/me_page.cpp:430
+#: src/qt/application.cpp:1145
+#: src/qt/application.cpp:1280
+#: src/qt/application.cpp:1357
+#: src/qt/extension_page.cpp:675
+#: src/qt/me_page.cpp:548
+msgid "Cancel"
+msgstr "取消"
+
+#: src/ui/app.cpp:4501
+#: src/ui/app.cpp:4663
+msgid "Cancelled"
+msgstr "已取消"
+
+#: src/forum/auth.cpp:48
+msgid "Cannot connect to the forum server ("
+msgstr "无法连接论坛服务器（"
+
+#: src/api/client.cpp:19
+msgid "Cannot connect to the server ("
+msgstr "无法连接服务器（"
+
+#: src/service_source.cpp:154
+msgid "Cannot connect to the service source ("
+msgstr "无法连接同步源（"
+
+#: src/push/service.cpp:64
+msgid "Cannot connect to the session bus"
+msgstr "无法连接会话总线"
+
+#: src/ui/app.cpp:2693
+msgid "Change order, visibility, and whether an entry goes into the collapsed group."
+msgstr "调整顺序、是否显示，以及是否收进“已折叠”。"
+
+#: src/ui/app.cpp:4947
+msgid "Changes cancelled"
+msgstr "已取消变更"
+
+#: src/ui/app.cpp:1568
+msgid "Changes saved"
+msgstr "已保存变更"
+
+#: src/ui/app.cpp:1564
+msgid "Changes saved; the forum address changed, sign in to the forum again"
+msgstr "已保存变更；论坛地址已更改，请重新登录论坛"
+
+#: src/ui/app.cpp:1915
+msgid "Checking credentials…"
+msgstr "正在验证登录凭据…"
+
+#: src/ui/app.cpp:695
+msgid "Checking how to verify identity…"
+msgstr "正在检查身份验证方式…"
+
+#: src/gtk/pages/me_page.cpp:779
+#: src/qt/me_page.cpp:804
+msgid "Checking how to verify…"
+msgstr "正在检查身份验证方式…"
+
+#: src/gtk/pages/me_page.cpp:406
+#: src/qt/me_page.cpp:476
+msgid "Choose Sign in again."
+msgstr "请重新点击“登录”。"
+
+#: src/gtk/push_ui.cpp:205
+#: src/push/service.cpp:60
+#: src/qt/push_ui.cpp:176
+msgid "Choose a UnifiedPush distributor"
+msgstr "请选择 UnifiedPush 分发器"
+
+#: src/ui/app.cpp:4187
+msgid "Clear this extension's data? y confirm / n cancel"
+msgstr "清除该扩展的数据？y 确认 / n 取消"
+
+#: src/qt/application.cpp:2026
+#: src/qt/application.cpp:2086
+#: src/qt/me_page.cpp:366
+msgid "Close"
+msgstr "关闭"
+
+#: src/gtk/extension_page.cpp:569
+#: src/qt/extension_page.cpp:141
+msgid "Code"
+msgstr "代码"
+
+#: src/ui/app.cpp:2101
+#: src/ui/app.cpp:2110
+msgid "Code / recovery code"
+msgstr "验证码 / 恢复码"
+
+#: src/gtk/application.cpp:2044
+#: src/qt/application.cpp:2124
+msgid "Collapse"
+msgstr "折叠"
+
+#: src/gtk/application.cpp:952
+#: src/qt/application.cpp:986
+#: src/ui/app.cpp:3542
+msgid "Collapsed"
+msgstr "已折叠"
+
+#: src/ui/app.cpp:2734
+msgid "Collapsed: no"
+msgstr "折叠: 否"
+
+#: src/ui/app.cpp:2733
+msgid "Collapsed: yes"
+msgstr "折叠: 是"
+
+#: src/ui/app.cpp:2339
+msgid "Config file: "
+msgstr "配置文件: "
+
+#: src/ui/app.cpp:4662
+msgid "Configuration updated"
+msgstr "配置已更新"
+
+#: src/gtk/push_ui.cpp:572
+#: src/qt/push_ui.cpp:507
+msgid "Confirm elevation"
+msgstr "提权确认"
+
+#: src/gtk/pages/me_page.cpp:904
+#: src/gtk/pages/me_page.cpp:915
+#: src/gtk/pages/me_page.cpp:924
+#: src/gtk/pages/me_page.cpp:937
+#: src/qt/me_page.cpp:679
+#: src/qt/me_page.cpp:728
+#: src/qt/me_page.cpp:754
+msgid "Confirm identity"
+msgstr "身份确认"
+
+#: src/ui/app.cpp:2089
+msgid "Confirm identity to save a token"
+msgstr "确认身份以保存令牌"
+
+#: src/gtk/pages/me_page.cpp:255
+#: src/qt/me_page.cpp:341
+msgid "Confirm in your browser"
+msgstr "在浏览器中确认登录"
+
+#: src/gtk/push_ui.cpp:570
+#: src/qt/push_ui.cpp:505
+msgid "Confirm sign-in"
+msgstr "确认登录"
+
+#: src/ui/render_detail.cpp:164
+msgid "Coordinates"
+msgstr "坐标"
+
+#: src/gtk/pages/me_page.cpp:1188
+msgid "Copied"
+msgstr "已复制"
+
+#: src/gtk/pages/me_page.cpp:274
+msgid "Copy code"
+msgstr "复制代码"
+
+#: src/ui/app.cpp:306
+#: src/ui/app.cpp:4653
+msgid "Could not create a temporary file"
+msgstr "无法创建临时文件"
+
+#: src/gtk/detail.cpp:150
+msgid "Could not load"
+msgstr "加载失败"
+
+#: src/ui/app.cpp:278
+msgid "Could not load account: "
+msgstr "读取账号失败: "
+
+#: src/ui/app.cpp:210
+msgid "Could not load site: "
+msgstr "无法加载站点: "
+
+#: src/gtk/pages/me_page.cpp:219
+#: src/qt/me_page.cpp:1129
+msgid "Could not load the account"
+msgstr "读取账号失败"
+
+#: src/gtk/extension_page.cpp:799
+#: src/qt/extension_page.cpp:550
+msgid "Could not open the link"
+msgstr "无法打开链接"
+
+#: src/gtk/pages/me_page.cpp:1007
+#: src/qt/me_page.cpp:621
+msgid "Could not read the elevation state; no token was saved. Close the dialog to continue."
+msgstr "无法确认提权状态，令牌未保存；关闭窗口即可。"
+
+#: src/ui/app.cpp:923
+msgid "Could not read the elevation state; no token was saved. Press Esc to keep the session only."
+msgstr "无法确认提权状态，令牌未保存；按 Esc 只保留会话。"
+
+#: src/gtk/pages/me_page.cpp:791
+#: src/gtk/pages/me_page.cpp:809
+#: src/qt/me_page.cpp:637
+msgid "Could not read the verification methods; only the session was saved. Close the dialog to continue."
+msgstr "无法读取身份验证方式，已只保留会话。关闭窗口即可。"
+
+#: src/ui/app.cpp:707
+#: src/ui/app.cpp:722
+msgid "Could not read the verification methods; the session is kept and no token was saved. Press Enter to finish."
+msgstr "无法读取身份验证方式，已只保留会话（令牌未保存）。按 Enter 完成。"
+
+#: src/gtk/application.cpp:378
+#: src/instance_sync.cpp:58
+#: src/qt/application.cpp:385
+#: src/ui/app.cpp:1463
+#: src/ui/app.cpp:1542
+msgid "Could not save the configuration"
+msgstr "无法保存配置"
+
+#: src/gtk/pages/me_page.cpp:895
+#: src/qt/me_page.cpp:698
+msgid "Could not send the email code; no token was saved. Close the dialog to continue."
+msgstr "无法发送邮箱验证码，令牌未保存；关闭窗口即可。"
+
+#: src/ui/app.cpp:795
+msgid "Could not send the email code; no token was saved. Press Esc to keep the session only."
+msgstr "无法发送邮箱验证码，令牌未保存；按 Esc 只保留会话。"
+
+#: src/entry/main.cpp:130
+msgid "Could not start %s: %s\n"
+msgstr "无法启动 %s: %s\n"
+
+#: src/ui/app.cpp:135
+#: src/ui/push_ui.cpp:498
+msgid "Could not start xdg-open"
+msgstr "无法启动 xdg-open"
+
+#: src/gtk/application.cpp:1800
+#: src/qt/application.cpp:1793
+msgid "Ctrl+letter or F1-F12; clear the field to remove the binding."
+msgstr "Ctrl+字母 或 F1–F12；清空输入框可取消绑定。"
+
+#: src/gtk/pages/me_page.cpp:938
+#: src/qt/me_page.cpp:757
+#: src/ui/app.cpp:2098
+msgid "Current password"
+msgstr "当前密码"
+
+#: src/ui/app.cpp:4605
+msgid "Data backed up"
+msgstr "已备份数据"
+
+#: src/ui/app.cpp:4639
+msgid "Data cleared"
+msgstr "已清空数据"
+
+#: src/ui/app.cpp:4606
+msgid "Data imported"
+msgstr "已导入数据"
+
+#: src/ui/render_detail.cpp:159
+msgid "Date"
+msgstr "日期"
+
+#: src/gtk/detail.cpp:177
+#: src/qt/me_page.cpp:242
+#: src/ui/render_detail.cpp:291
+msgid "Declared emails"
+msgstr "声明邮箱"
+
+#: src/gtk/push_ui.cpp:740
+#: src/qt/push_ui.cpp:648
+msgid "Denial failed: "
+msgstr "拒绝失败: "
+
+#: src/gtk/push_ui.cpp:617
+#: src/qt/push_ui.cpp:543
+msgid "Deny"
+msgstr "拒绝"
+
+#: src/gtk/push_ui.cpp:722
+#: src/qt/push_ui.cpp:629
+msgid "Denying…"
+msgstr "正在拒绝…"
+
+#: src/ui/render_detail.cpp:214
+msgid "Description"
+msgstr "简介"
+
+#: src/gtk/application.cpp:1597
+#: src/qt/application.cpp:1662
+msgid "Desktop notifications"
+msgstr "桌面通知"
+
+#: src/gtk/push_ui.cpp:596
+#: src/qt/push_ui.cpp:518
+#: src/ui/extension_view.cpp:1078
+msgid "Details"
+msgstr "详情"
+
+#: src/ui/app.cpp:2223
+msgid "Device-code sign-in"
+msgstr "设备码登录"
+
+#: src/ui/app.cpp:4597
+msgid "Directory is empty"
+msgstr "目录不能为空"
+
+#: src/ui/app.cpp:4139
+msgid "Disabled"
+msgstr "已停用"
+
+#: src/ui/app.cpp:4720
+msgid "Disabled "
+msgstr "已停用 "
+
+#: src/gtk/application.cpp:2530
+#: src/qt/application.cpp:1732
+msgid "Disabled; takes effect after a restart"
+msgstr "已停用，重启后生效"
+
+#: src/ui/push_ui.cpp:223
+msgid "Disabling UnifiedPush…"
+msgstr "正在关闭 UnifiedPush…"
+
+#: src/gtk/detail.cpp:175
+#: src/qt/me_page.cpp:240
+#: src/ui/render_detail.cpp:283
+msgid "Display email"
+msgstr "显示邮箱"
+
+#: src/gtk/detail.cpp:172
+#: src/gtk/detail.cpp:190
+#: src/qt/me_page.cpp:237
+#: src/qt/me_page.cpp:264
+#: src/ui/render_detail.cpp:279
+msgid "Display name"
+msgstr "显示名"
+
+#: src/gtk/push_ui.cpp:408
+#: src/qt/push_ui.cpp:359
+#: src/qt/push_ui.cpp:362
+#: src/ui/push_ui.cpp:363
+msgid "Distributor"
+msgstr "分发器"
+
+#: src/push/service.cpp:86
+msgid "Distributor internal error"
+msgstr "分发器内部错误"
+
+#: src/gtk/push_ui.cpp:344
+#: src/qt/push_ui.cpp:304
+#: src/ui/push_ui.cpp:270
+msgid "Distributor switched and registered"
+msgstr "已切换分发器并完成注册"
+
+#: src/ui/push_ui.cpp:423
+msgid "Distributor: "
+msgstr "分发器: "
+
+#: src/gtk/pages/plugins_page.cpp:94
+#: src/qt/application.cpp:1188
+#: src/ui/app.cpp:3727
+#: src/ui/app.cpp:4286
+msgid "Done"
+msgstr "完成"
+
+#: src/qt/application.cpp:1695
+msgid "Edit top bar entries"
+msgstr "编辑顶栏元素"
+
+#: src/ui/app.cpp:2335
+#: src/ui/app.cpp:2406
+msgid "Effective forum server: "
+msgstr "生效论坛服务器: "
+
+#: src/ui/app.cpp:2331
+#: src/ui/app.cpp:2398
+msgid "Effective main server: "
+msgstr "生效主服务器: "
+
+#: src/ui/app.cpp:2402
+msgid "Effective status server: "
+msgstr "生效状态服务器: "
+
+#: src/ui/render_detail.cpp:189
+msgid "Email"
+msgstr "邮箱"
+
+#: src/ui/app.cpp:317
+msgid "Empty content; cancelled"
+msgstr "内容为空，已取消"
+
+#: src/gtk/push_ui.cpp:128
+#: src/qt/push_ui.cpp:105
+#: src/ui/push_ui.cpp:84
+msgid "Enable"
+msgstr "启用"
+
+#: src/ui/push_ui.cpp:361
+msgid "Enable UnifiedPush"
+msgstr "启用 UnifiedPush 推送"
+
+#: src/qt/push_ui.cpp:334
+msgid "Enable UnifiedPush notifications"
+msgstr "启用 UnifiedPush 推送"
+
+#: src/gtk/push_ui.cpp:489
+#: src/qt/push_ui.cpp:427
+#: src/ui/push_ui.cpp:459
+msgid "Enable UnifiedPush notifications first"
+msgstr "请先开启 UnifiedPush 推送"
+
+#: src/gtk/push_ui.cpp:119
+#: src/qt/push_ui.cpp:94
+#: src/qt/push_ui.cpp:96
+#: src/ui/push_ui.cpp:62
+msgid "Enable desktop push?"
+msgstr "开启桌面推送？"
+
+#: src/ui/app.cpp:4138
+msgid "Enabled"
+msgstr "已启用"
+
+#: src/ui/app.cpp:4720
+msgid "Enabled "
+msgstr "已启用 "
+
+#: src/gtk/application.cpp:2530
+#: src/qt/application.cpp:1732
+msgid "Enabled; takes effect after a restart"
+msgstr "已启用，重启后生效"
+
+#: src/gtk/application.cpp:2344
+#: src/qt/application.cpp:1912
+#: src/ui/app.cpp:1012
+msgid "Enter a username or email"
+msgstr "请输入用户名或邮箱"
+
+#: src/ui/app.cpp:1958
+msgid "Enter apply   Esc cancel"
+msgstr "Enter 应用   Esc 取消"
+
+#: src/ui/app.cpp:2155
+msgid "Enter confirm   Esc keep the session only"
+msgstr "Enter 确认   Esc 只保留会话"
+
+#: src/ui/app.cpp:4183
+msgid "Enter run   Esc cancel"
+msgstr "Enter 执行   Esc 取消"
+
+#: src/ui/app.cpp:2425
+msgid "Enter save   F5 sync now   Esc back to settings"
+msgstr "Enter 保存   F5 立即同步   Esc 返回设置"
+
+#: src/gtk/pages/me_page.cpp:639
+#: src/qt/me_page.cpp:906
+#: src/ui/app.cpp:584
+msgid "Enter the 6-digit authenticator code or a recovery code"
+msgstr "请输入验证器 6 位代码或一次性恢复码"
+
+#: src/gtk/pages/me_page.cpp:549
+#: src/gtk/pages/me_page.cpp:657
+#: src/qt/me_page.cpp:828
+#: src/qt/me_page.cpp:924
+#: src/ui/app.cpp:599
+msgid "Enter the code"
+msgstr "请输入验证码"
+
+#: src/ui/app.cpp:873
+msgid "Enter the code or recovery code"
+msgstr "请输入验证码或恢复码"
+
+#: src/ui/app.cpp:812
+msgid "Enter the emailed code to continue saving the token"
+msgstr "请继续输入邮箱验证码（用于保存令牌）"
+
+#: src/gtk/pages/me_page.cpp:917
+#: src/qt/me_page.cpp:715
+msgid "Enter the emailed code to continue saving the token."
+msgstr "请继续输入邮箱验证码（用于保存令牌）。"
+
+#: src/gtk/push_ui.cpp:608
+#: src/gtk/push_ui.cpp:682
+#: src/qt/push_ui.cpp:529
+#: src/qt/push_ui.cpp:585
+msgid "Enter the two-character code"
+msgstr "输入浏览器上显示的两位确认码"
+
+#: src/ui/push_ui.cpp:366
+#: src/ui/push_ui.cpp:368
+msgid "Enter to run"
+msgstr "Enter 执行"
+
+#: src/ui/app.cpp:2159
+msgid "Enter verify   Esc cancel"
+msgstr "Enter 验证   Esc 取消登录"
+
+#: src/ui/app.cpp:872
+msgid "Enter your current password"
+msgstr "请输入当前密码"
+
+#: src/gtk/pages/me_page.cpp:939
+#: src/qt/me_page.cpp:761
+#: src/ui/app.cpp:846
+msgid "Enter your current password to confirm (for saving a token)"
+msgstr "请输入当前密码确认身份（用于保存令牌）"
+
+#: src/gtk/application.cpp:2348
+#: src/gtk/pages/me_page.cpp:579
+#: src/qt/application.cpp:1919
+#: src/qt/me_page.cpp:851
+#: src/ui/app.cpp:1018
+#: src/ui/app.cpp:537
+msgid "Enter your password"
+msgstr "请输入密码"
+
+#: src/gtk/pages/me_page.cpp:572
+#: src/qt/me_page.cpp:845
+#: src/ui/app.cpp:531
+msgid "Enter your username"
+msgstr "请输入用户名"
+
+#: src/ui/app.cpp:2476
+msgid "Esc / q back"
+msgstr "Esc / q 返回"
+
+#: src/ui/app.cpp:2249
+msgid "Esc cancel"
+msgstr "Esc 取消"
+
+#: src/gtk/push_ui.cpp:55
+#: src/qt/push_ui.cpp:39
+msgid "Expired"
+msgstr "已过期"
+
+#: src/ui/extension_view.cpp:1210
+#: src/ui/extension_view.cpp:929
+msgid "Extension"
+msgstr "扩展"
+
+#: src/gtk/extension_page.cpp:208
+#: src/qt/extension_page.cpp:257
+#: src/ui/extension_view.cpp:1222
+msgid "Extension error"
+msgstr "扩展出错"
+
+#: src/ui/app.cpp:2283
+#: src/ui/app.cpp:4103
+msgid "Extension manager"
+msgstr "扩展管理"
+
+#: src/ui/extension_view.cpp:904
+msgid "Extension pages"
+msgstr "扩展页面"
+
+#: src/gtk/application.cpp:1205
+#: src/qt/application.cpp:1235
+#: src/ui/app.cpp:3866
+msgid "Extension settings: "
+msgstr "扩展设置: "
+
+#: src/ui/app.cpp:4035
+msgid "Extension shortcuts"
+msgstr "扩展快捷键"
+
+#: src/gtk/application.cpp:1709
+#: src/qt/application.cpp:1701
+#: src/ui/app.cpp:3385
+msgid "Extensions"
+msgstr "扩展"
+
+#: src/ui/app.cpp:4037
+msgid "Extensions only declare what they do; you choose the key here (Ctrl+letter or F1-F12)."
+msgstr "扩展只声明用途；按键由你在这里设置（Ctrl+字母 或 F1–F12）。"
+
+#: src/gtk/pages/plugins_page.cpp:112
+#: src/qt/application.cpp:1195
+#: src/ui/app.cpp:4280
+msgid "Failed: "
+msgstr "执行失败: "
+
+#: src/gtk/extension_page.cpp:484
+#: src/qt/extension_page.cpp:614
+#: src/ui/extension_view.cpp:1111
+msgid "Fill in form"
+msgstr "填写表单"
+
+#: src/gtk/application.cpp:1628
+msgid "Follow the system (libadwaita default)"
+msgstr "跟随系统（libadwaita 默认）"
+
+#: src/ui/extension_view.cpp:1014
+msgid "Form"
+msgstr "表单"
+
+#: src/qt/application.cpp:1496
+msgid "Forum"
+msgstr "论坛"
+
+#: src/gtk/application.cpp:1527
+msgid "Forum (empty = automatic)"
+msgstr "论坛（留空自动）"
+
+#: src/gtk/application.cpp:1876
+#: src/gtk/detail.cpp:187
+#: src/qt/application.cpp:1878
+#: src/qt/me_page.cpp:253
+#: src/ui/app.cpp:2018
+msgid "Forum account"
+msgstr "论坛账号"
+
+#: src/gtk/application.cpp:278
+#: src/qt/application.cpp:285
+#: src/ui/app.cpp:1283
+msgid "Forum address updated: "
+msgstr "论坛地址已更新: "
+
+#: src/gtk/application.cpp:274
+#: src/qt/application.cpp:281
+#: src/ui/app.cpp:1279
+msgid "Forum address updated; sign in again: "
+msgstr "论坛地址已更新，请重新登录论坛: "
+
+#: src/gtk/application.cpp:1893
+#: src/qt/application.cpp:1892
+msgid "Forum password"
+msgstr "论坛密码"
+
+#: src/ui/app.cpp:1373
+#: src/ui/app.cpp:2394
+msgid "Forum server"
+msgstr "论坛服务器"
+
+#: src/ui/app.cpp:2200
+msgid "Forum sign-in"
+msgstr "论坛登录"
+
+#: src/gtk/application.cpp:2376
+#: src/qt/application.cpp:1955
+#: src/ui/app.cpp:1051
+msgid "Forum sign-in failed: "
+msgstr "论坛登录失败: "
+
+#: src/ui/app.cpp:1945
+msgid "Forum token"
+msgstr "论坛令牌"
+
+#: src/qt/application.cpp:1891
+msgid "Forum username"
+msgstr "论坛用户名"
+
+#: src/gtk/application.cpp:1886
+msgid "Forum username / email"
+msgstr "论坛用户名 / 邮箱"
+
+#: src/ui/push_ui.cpp:298
+msgid "Found "
+msgstr "找到 "
+
+#: src/ui/render_detail.cpp:180
+msgid "Full name"
+msgstr "姓名"
+
+#: src/gtk/extension_page.cpp:561
+#: src/qt/extension_page.cpp:136
+msgid "Heading"
+msgstr "标题"
+
+#: src/ui/render_detail.cpp:193
+msgid "Homepage"
+msgstr "主页"
+
+#: src/gtk/push_ui.cpp:597
+#: src/qt/push_ui.cpp:519
+msgid "IP address"
+msgstr "IP 地址"
+
+#: src/ui/app.cpp:910
+msgid "Identity check failed: "
+msgstr "身份确认失败: "
+
+#: src/qt/me_page.cpp:615
+msgid "Identity check failed; no token was saved. The session is still valid; try again."
+msgstr "身份确认失败，令牌未保存；会话仍然有效，可再试一次。"
+
+#: src/gtk/pages/me_page.cpp:996
+msgid "Identity check failed; no token was saved; the session is still valid."
+msgstr "身份确认失败，令牌未保存；会话仍然有效。"
+
+#: src/ui/render_detail.cpp:145
+msgid "Images"
+msgstr "图片"
+
+#: src/gtk/extension_page.cpp:338
+#: src/gtk/extension_page.cpp:447
+#: src/qt/extension_page.cpp:411
+#: src/qt/extension_page.cpp:561
+msgid "Import PGP key"
+msgstr "导入 PGP 公钥"
+
+#: src/ui/app.cpp:4174
+msgid "Import directory: "
+msgstr "导入目录: "
+
+#: src/gtk/extension_page.cpp:821
+#: src/qt/extension_page.cpp:420
+#: src/qt/extension_page.cpp:570
+#: src/ui/extension_view.cpp:538
+msgid "Import failed; check gpg"
+msgstr "导入失败，请检查 gpg"
+
+#: src/gtk/pages/me_page.cpp:602
+#: src/qt/me_page.cpp:873
+#: src/ui/app.cpp:555
+msgid "Incorrect username or password"
+msgstr "用户名或密码错误"
+
+#: src/gtk/application.cpp:1489
+#: src/qt/application.cpp:1477
+msgid "Instances"
+msgstr "实例"
+
+#: src/ui/app.cpp:2273
+msgid "Interface language"
+msgstr "界面语言"
+
+#: src/ui/app.cpp:1215
+msgid "Interface language: "
+msgstr "界面语言: "
+
+#: src/main.cpp:20
+msgid "Invalid "
+msgstr "无效的"
+
+#: src/gtk/main.cpp:22
+#: src/qt/entry.cpp:37
+msgid "Invalid address: "
+msgstr "无效地址: "
+
+#: src/config.cpp:711
+msgid "Invalid configuration file; refusing to overwrite it"
+msgstr "配置文件格式错误，拒绝覆盖"
+
+#: src/gtk/application.cpp:2319
+#: src/qt/application.cpp:1572
+#: src/ui/app.cpp:1344
+msgid "Invalid forum server URL"
+msgstr "论坛服务器地址无效"
+
+#: src/ui/app.cpp:4516
+msgid "Invalid key"
+msgstr "按键无效"
+
+#: src/gtk/application.cpp:2303
+#: src/qt/application.cpp:1555
+#: src/ui/app.cpp:1330
+msgid "Invalid main server URL"
+msgstr "主服务器地址无效"
+
+#: src/service_source.cpp:131
+#: src/service_source.cpp:137
+msgid "Invalid service-source URL"
+msgstr "同步源地址无效"
+
+#: src/gtk/main.cpp:48
+#: src/main.cpp:67
+#: src/qt/entry.cpp:62
+msgid "Invalid service-source URL: "
+msgstr "无效的服务源地址: "
+
+#: src/gtk/application.cpp:2311
+#: src/qt/application.cpp:1564
+#: src/ui/app.cpp:1337
+msgid "Invalid status server URL"
+msgstr "状态服务器地址无效"
+
+#: src/gtk/application.cpp:2244
+#: src/gtk/application.cpp:2266
+#: src/qt/application.cpp:1529
+#: src/qt/application.cpp:1585
+#: src/ui/app.cpp:1320
+#: src/ui/app.cpp:1578
+msgid "Invalid sync source URL"
+msgstr "同步源地址无效"
+
+#: src/gtk/extension_page.cpp:557
+#: src/qt/extension_page.cpp:134
+msgid "Italic"
+msgstr "斜体"
+
+#: src/gtk/application.cpp:1638
+#: src/qt/application.cpp:1642
+msgid "Language"
+msgstr "语言"
+
+#: src/gtk/application.cpp:2216
+#: src/qt/application.cpp:1638
+msgid "Language changes take effect after restart"
+msgstr "语言将在重启后生效"
+
+#: src/ui/app.cpp:1179
+msgid "Language: "
+msgstr "语言: "
+
+#: src/gtk/detail.cpp:173
+#: src/qt/me_page.cpp:238
+#: src/ui/render_detail.cpp:281
+msgid "Last seen"
+msgstr "最近在线"
+
+#: src/ui/app.cpp:2410
+msgid "Last sync: main "
+msgstr "上次同步: 主 "
+
+#: src/ui/app.cpp:2416
+msgid "Last synced forum: "
+msgstr "上次同步论坛: "
+
+#: src/gtk/application.cpp:1492
+#: src/qt/application.cpp:1512
+msgid "Leave main, status or forum empty to use the synced or default address; changes take effect immediately."
+msgstr "主服务器 / 状态服务器 / 论坛留空表示使用同步值或默认值；地址变更立即生效。"
+
+#: src/gtk/extension_page.cpp:559
+#: src/qt/extension_page.cpp:135
+msgid "Link"
+msgstr "链接"
+
+#: src/ui/render_detail.cpp:154
+msgid "Links"
+msgstr "链接"
+
+#: src/ui/push_ui.cpp:319
+msgid "Linux only; receives notifications and approval requests through a D-Bus distributor."
+msgstr "仅 Linux 支持；通过 D-Bus 分发器接收通知和审批。"
+
+#: src/gtk/application.cpp:1955
+#: src/qt/application.cpp:2069
+msgid "List order is top bar order; collapsed entries go into the collapsed group."
+msgstr "列表顺序就是顶栏顺序；折叠的元素收进“已折叠”。"
+
+#: src/gtk/extension_page.cpp:325
+#: src/qt/extension_page.cpp:399
+msgid "Load more"
+msgstr "加载更多"
+
+#: src/gtk/extension_page.cpp:154
+#: src/gtk/pages/me_page.cpp:124
+#: src/qt/extension_page.cpp:207
+#: src/qt/me_page.cpp:155
+#: src/ui/app.cpp:1977
+#: src/ui/extension_view.cpp:1081
+#: src/ui/extension_view.cpp:888
+#: src/ui/extension_view.cpp:932
+msgid "Loading…"
+msgstr "加载中…"
+
+#: src/ui/push_ui.cpp:134
+#: src/ui/push_ui.cpp:287
+msgid "Looking for distributors…"
+msgstr "正在检测分发器…"
+
+#: src/qt/application.cpp:1486
+#: src/ui/app.cpp:1365
+#: src/ui/app.cpp:2390
+msgid "Main server"
+msgstr "主服务器"
+
+#: src/gtk/application.cpp:1509
+msgid "Main server (empty = automatic)"
+msgstr "主服务器（留空自动）"
+
+#: src/gtk/application.cpp:263
+#: src/qt/application.cpp:271
+#: src/ui/app.cpp:1268
+msgid "Main server updated: "
+msgstr "主服务器已更新: "
+
+#: src/gtk/application.cpp:259
+#: src/qt/application.cpp:267
+#: src/ui/app.cpp:1264
+msgid "Main server updated; signed out, sign in again: "
+msgstr "主服务器已更新并已退出登录，请重新登录: "
+
+#: src/ui/app.cpp:2267
+msgid "Manual"
+msgstr "手动"
+
+#: src/ui/extension_view.cpp:1185
+msgid "Markdown: Ctrl-B bold  Ctrl-E italic  Ctrl-L link  Ctrl-T heading  Ctrl-U bullet  Ctrl-N numbered  Ctrl-Q quote  Ctrl-G code"
+msgstr "Markdown: Ctrl-B 粗体  Ctrl-E 斜体  Ctrl-L 链接  Ctrl-T 标题  Ctrl-U 列表  Ctrl-N 编号  Ctrl-Q 引用  Ctrl-G 代码"
+
+#: src/gtk/pages/me_page.h:25
+#: src/qt/me_page.h:26
+#: src/ui/app.cpp:3386
+msgid "Me"
+msgstr "我的"
+
+#: src/qt/application.cpp:2202
+msgid "Minimised to the system tray; click the tray icon to reopen"
+msgstr "已最小化到系统托盘，点击托盘图标可重新打开"
+
+#: src/options.cpp:34
+msgid "Missing argument: "
+msgstr "缺少参数: "
+
+#: src/ui/render_detail.cpp:212
+msgid "Name"
+msgstr "名称"
+
+#: src/push/service.cpp:72
+msgid "Network error while registering"
+msgstr "注册时网络错误"
+
+#: src/ui/app.cpp:393
+msgid "Network is unstable; retrying…"
+msgstr "网络不稳定，正在重试…"
+
+#: src/gtk/extension_page.cpp:348
+#: src/qt/extension_page.cpp:432
+msgid "New"
+msgstr "新建"
+
+#: src/gtk/application.cpp:1589
+msgid "New notices reported by extensions appear in the window; when enabled they are also sent as desktop notifications."
+msgstr "扩展报告的新通知会同时显示在窗口内；开启后还会发送桌面系统通知。"
+
+#: src/push/service.cpp:56
+msgid "No UnifiedPush distributor is installed"
+msgstr "未安装 UnifiedPush 分发器"
+
+#: src/ui/push_ui.cpp:295
+#: src/ui/push_ui.cpp:398
+msgid "No UnifiedPush distributor was found; install one first."
+msgstr "未找到 UnifiedPush 分发器，请先安装一个分发器应用。"
+
+#: src/gtk/application.cpp:362
+#: src/qt/application.cpp:369
+#: src/ui/app.cpp:1384
+msgid "No changes"
+msgstr "没有变更"
+
+#: src/gtk/push_ui.cpp:411
+#: src/qt/push_ui.cpp:364
+msgid "No distributor found"
+msgstr "未找到分发器"
+
+#: src/ui/app.cpp:4044
+msgid "No extension declares a global shortcut."
+msgstr "没有扩展声明全局快捷键。"
+
+#: src/ui/extension_view.cpp:881
+msgid "No extension provides pages."
+msgstr "没有安装提供页面的扩展。"
+
+#: src/gtk/application.cpp:1719
+#: src/qt/application.cpp:1713
+msgid "No extensions installed"
+msgstr "未安装扩展"
+
+#: src/entry/main.cpp:252
+msgid "No frontend was found: install the sparkapp-tui, sparkapp-gtk or sparkapp-qt package."
+msgstr "未找到任何前端：请安装 sparkapp-tui、sparkapp-gtk 或 sparkapp-qt 软件包。"
+
+#: src/ui/extension_view.cpp:521
+msgid "No link to open"
+msgstr "没有可打开的链接"
+
+#: src/ui/app.cpp:4005
+msgid "No notifications"
+msgstr "暂无通知"
+
+#: src/ui/app.cpp:967
+msgid "No plaintext was returned"
+msgstr "服务器没有返回令牌明文"
+
+#: src/ui/app.cpp:2450
+msgid "No plugins are installed."
+msgstr "没有安装插件。"
+
+#: src/ui/app.cpp:4113
+msgid "No plugins or extensions installed."
+msgstr "没有安装插件或扩展。"
+
+#: src/ui/extension_view.cpp:534
+msgid "No public key to import"
+msgstr "没有可导入的公钥"
+
+#: src/ui/app.cpp:2700
+msgid "No top bar entries."
+msgstr "没有顶栏元素。"
+
+#: src/ui/push_ui.cpp:342
+msgid "Not found"
+msgstr "未找到"
+
+#: src/gtk/push_ui.cpp:130
+#: src/qt/push_ui.cpp:106
+#: src/ui/push_ui.cpp:85
+msgid "Not now"
+msgstr "暂不启用"
+
+#: src/gtk/push_ui.cpp:468
+#: src/qt/push_ui.cpp:408
+#: src/ui/push_ui.cpp:358
+msgid "Not registered"
+msgstr "尚未注册"
+
+#: src/ui/push_ui.cpp:340
+msgid "Not selected"
+msgstr "未选择"
+
+#: src/gtk/application.cpp:1869
+#: src/gtk/application.cpp:1878
+#: src/gtk/pages/me_page.cpp:114
+#: src/qt/application.cpp:1869
+#: src/qt/application.cpp:1880
+#: src/qt/me_page.cpp:146
+#: src/ui/app.cpp:1967
+#: src/ui/app.cpp:2017
+#: src/ui/app.cpp:2020
+#: src/ui/app.cpp:3155
+#: src/ui/app.cpp:4984
+msgid "Not signed in"
+msgstr "未登录"
+
+#: src/gtk/extension_page.cpp:299
+#: src/qt/extension_page.cpp:368
+#: src/ui/extension_view.cpp:968
+msgid "Nothing here yet"
+msgstr "暂无内容"
+
+#: src/gtk/extension_page.cpp:258
+#: src/qt/extension_page.cpp:321
+msgid "Nothing to show"
+msgstr "没有可显示的视图"
+
+#: src/ui/push_ui.cpp:491
+#: src/ui/push_ui.cpp:506
+msgid "Notice: "
+msgstr "通知: "
+
+#: src/gtk/application.cpp:1586
+#: src/qt/application.cpp:1653
+#: src/ui/app.cpp:2291
+#: src/ui/app.cpp:3997
+msgid "Notifications"
+msgstr "通知"
+
+#: src/gtk/extension_page.cpp:565
+#: src/qt/extension_page.cpp:139
+msgid "Numbered list"
+msgstr "有序列表"
+
+#: src/ui/app.cpp:2271
+#: src/ui/app.cpp:2313
+#: src/ui/app.cpp:2421
+#: src/ui/app.cpp:3262
+#: src/ui/app.cpp:3884
+#: src/ui/push_ui.cpp:362
+msgid "Off"
+msgstr "关"
+
+#: src/ui/app.cpp:2271
+#: src/ui/app.cpp:2311
+#: src/ui/app.cpp:2421
+#: src/ui/app.cpp:3262
+#: src/ui/app.cpp:3884
+#: src/ui/push_ui.cpp:362
+msgid "On"
+msgstr "开"
+
+#: src/gtk/application.cpp:2453
+#: src/qt/application.cpp:1834
+#: src/ui/app.cpp:4511
+msgid "Only Ctrl+letter or F1-F12"
+msgstr "只支持 Ctrl+字母 或 F1–F12"
+
+#: src/api/client.cpp:336
+msgid "Only GET and POST are supported"
+msgstr "仅支持 GET / POST"
+
+#: src/push/relay.cpp:224
+msgid "Open"
+msgstr "打开"
+
+#: src/gtk/pages/me_page.cpp:277
+#: src/qt/me_page.cpp:361
+msgid "Open in browser"
+msgstr "在浏览器打开"
+
+#: src/gtk/extension_page.cpp:435
+#: src/qt/extension_page.cpp:546
+msgid "Open link"
+msgstr "打开链接"
+
+#: src/ui/app.cpp:134
+#: src/ui/push_ui.cpp:496
+msgid "Opened in browser: "
+msgstr "已在浏览器打开: "
+
+#: src/ui/app.cpp:4930
+msgid "Order saved"
+msgstr "顺序已保存"
+
+#: src/gtk/detail.cpp:181
+#: src/qt/me_page.cpp:246
+#: src/ui/render_detail.cpp:297
+msgid "PGP algorithm"
+msgstr "PGP 算法"
+
+#: src/gtk/detail.cpp:183
+#: src/qt/me_page.cpp:248
+#: src/ui/render_detail.cpp:299
+msgid "PGP created"
+msgstr "PGP 创建时间"
+
+#: src/gtk/detail.cpp:179
+#: src/qt/me_page.cpp:244
+#: src/ui/render_detail.cpp:201
+#: src/ui/render_detail.cpp:295
+msgid "PGP fingerprint"
+msgstr "PGP 指纹"
+
+#: src/gtk/extension_page.cpp:820
+#: src/qt/extension_page.cpp:419
+#: src/qt/extension_page.cpp:569
+#: src/ui/extension_view.cpp:536
+msgid "PGP public key imported"
+msgstr "已导入 PGP 公钥"
+
+#: src/ui/render_detail.cpp:204
+#: src/ui/render_detail.cpp:319
+msgid "PGP public key: hidden (press x for raw data)"
+msgstr "PGP 公钥: 已省略（按 x 查看底层数据）"
+
+#: src/ui/render_detail.cpp:304
+msgid "PGP self-signatures"
+msgstr "PGP 自签名数"
+
+#: src/ui/render_detail.cpp:316
+msgid "PGP status: revoked"
+msgstr "PGP 状态: 已撤销"
+
+#: src/ui/render_detail.cpp:309
+msgid "PGP third-party signatures"
+msgstr "PGP 第三方签名数"
+
+#: src/gtk/application.cpp:1999
+#: src/qt/application.cpp:2106
+#: src/ui/app.cpp:2714
+#: src/ui/app.cpp:2717
+msgid "Page"
+msgstr "页面"
+
+#: src/gtk/application.cpp:1377
+#: src/gtk/pages/me_page.cpp:463
+#: src/qt/application.cpp:1345
+#: src/qt/me_page.cpp:518
+#: src/ui/app.cpp:2125
+#: src/ui/app.cpp:2207
+#: src/ui/app.cpp:3975
+msgid "Password"
+msgstr "密码"
+
+#: src/api/client.cpp:327
+msgid "Path cannot be empty"
+msgstr "路径不能为空"
+
+#: src/ui/render_detail.cpp:185
+msgid "Phone"
+msgstr "电话"
+
+#: src/ui/render_detail.cpp:163
+msgid "Place"
+msgstr "地点"
+
+#: src/gtk/application.cpp:2001
+#: src/qt/application.cpp:2108
+#: src/ui/app.cpp:2715
+msgid "Plugin"
+msgstr "插件"
+
+#: src/qt/plugins_page.cpp:30
+#: src/ui/app.cpp:2440
+msgid "Plugin actions"
+msgstr "插件动作"
+
+#: src/gtk/pages/plugins_page.cpp:156
+#: src/qt/plugins_page.h:25
+msgid "Plugins"
+msgstr "插件"
+
+#: src/ui/app.cpp:2454
+msgid "Plugins are optional packages and appear here once installed; the TUI/GUI works without them."
+msgstr "插件是可选包，安装后会自动出现在这里；不装不影响 TUI / GUI。"
+
+#: src/ui/extension_view.cpp:958
+msgid "Press / to search"
+msgstr "按 / 输入关键词"
+
+#: src/ui/app.cpp:4086
+msgid "Press Ctrl+letter or F1-F12, Esc cancels"
+msgstr "按下 Ctrl+字母 或 F1–F12，Esc 取消"
+
+#: src/ui/app.cpp:1969
+msgid "Press L for the sign-in menu (device code / password / forum account)"
+msgstr "按 L 打开登录菜单（设备码 / 用户名密码 / 论坛账号）"
+
+#: src/ui/app.cpp:2385
+msgid "Priority: manual override > last sync > built-in"
+msgstr "优先级: 手动覆盖 > 上次同步值 > 内置默认"
+
+#: src/gtk/push_ui.cpp:363
+#: src/qt/push_ui.cpp:324
+msgid "Push"
+msgstr "推送"
+
+#: src/push/service.cpp:53
+msgid "Push is disabled"
+msgstr "推送已关闭"
+
+#: src/gtk/push_ui.cpp:457
+#: src/qt/push_ui.cpp:398
+#: src/ui/push_ui.cpp:348
+msgid "Push off"
+msgstr "已关闭"
+
+#: src/qt/application.cpp:1425
+msgid "Qt frontend (dynamically linked Qt, LGPLv3)\n\nWebsite: https://sparkorg.dpdns.org\nIssues: https://github.com/Spark-Org-IM/spark-client/issues\nLicense: MIT\nDevelopers: Spark ORG, Jianyin Li\n\n© 2026 Spark ORG"
+msgstr "Qt 前端（动态链接 Qt，LGPLv3）\n\n主页: https://sparkorg.dpdns.org\n问题反馈: https://github.com/Spark-Org-IM/spark-client/issues\n许可证: MIT\n开发者: Spark ORG, Jianyin Li\n\n© 2026 Spark ORG"
+
+#: src/gtk/application.cpp:595
+#: src/qt/application.cpp:627
+#: src/qt/application.cpp:729
+msgid "Quit"
+msgstr "退出"
+
+#: src/ui/app.cpp:1785
+msgid "Quit?"
+msgstr "确定退出？"
+
+#: src/gtk/extension_page.cpp:567
+#: src/qt/extension_page.cpp:140
+msgid "Quote"
+msgstr "引用"
+
+#: src/gtk/widgets.cpp:150
+msgid "Raw data"
+msgstr "底层数据"
+
+#: src/ui/app.cpp:3215
+msgid "Raw data: off"
+msgstr "底层数据: 关"
+
+#: src/ui/app.cpp:3214
+msgid "Raw data: on"
+msgstr "底层数据: 开"
+
+#: src/gtk/push_ui.cpp:120
+#: src/qt/push_ui.cpp:97
+#: src/ui/push_ui.cpp:65
+msgid "Receive new notices, announcements and sign-in approvals through a UnifiedPush distributor on Linux, even while Spark ORG is closed. A UnifiedPush distributor must be installed."
+msgstr "在 Linux 上通过 UnifiedPush 分发器接收新通知、公告和登录审批，应用关闭时也能收到。需要安装支持 UnifiedPush 的分发器。"
+
+#: src/gtk/push_ui.cpp:366
+#: src/qt/push_ui.cpp:326
+msgid "Receive notices, announcements and sign-in approvals through a UnifiedPush distributor on Linux, even while the app is closed."
+msgstr "Linux 上通过 UnifiedPush 分发器接收通知、公告和登录审批；应用关闭时也能收到。"
+
+#: src/gtk/application.cpp:1841
+#: src/qt/application.cpp:1762
+msgid "Recent notifications"
+msgstr "最近通知"
+
+#: src/gtk/application.cpp:582
+#: src/gtk/application.cpp:594
+#: src/gtk/extension_page.cpp:274
+#: src/gtk/extension_page.cpp:372
+#: src/qt/application.cpp:614
+#: src/qt/application.cpp:622
+#: src/qt/extension_page.cpp:340
+#: src/qt/extension_page.cpp:476
+msgid "Refresh"
+msgstr "刷新"
+
+#: src/qt/push_ui.cpp:418
+#: src/ui/push_ui.cpp:367
+msgid "Refresh distributors"
+msgstr "刷新分发器列表"
+
+#: src/gtk/application.cpp:2185
+#: src/qt/application.cpp:611
+msgid "Refreshing…"
+msgstr "正在刷新…"
+
+#: src/gtk/push_ui.cpp:483
+msgid "Register"
+msgstr "重新注册"
+
+#: src/gtk/push_ui.cpp:476
+#: src/qt/push_ui.cpp:420
+#: src/ui/push_ui.cpp:365
+msgid "Register again"
+msgstr "重新注册"
+
+#: src/push/service.cpp:89
+msgid "Registered; waiting for an endpoint"
+msgstr "已注册，正在等待端点"
+
+#: src/ui/push_ui.cpp:192
+msgid "Registering UnifiedPush…"
+msgstr "正在注册 UnifiedPush…"
+
+#: src/push/service.cpp:104
+msgid "Registration failed"
+msgstr "注册失败"
+
+#: src/gtk/extension_page.cpp:457
+#: src/qt/extension_page.cpp:582
+msgid "Reply"
+msgstr "回复"
+
+#: src/gtk/push_ui.cpp:479
+msgid "Request a fresh endpoint and reconcile the site hook"
+msgstr "重新向分发器获取端点并同步站点 Hook"
+
+#: src/gtk/push_ui.cpp:702
+#: src/qt/push_ui.cpp:608
+msgid "Request approved"
+msgstr "已批准此请求"
+
+#: src/gtk/push_ui.cpp:733
+#: src/qt/push_ui.cpp:641
+msgid "Request denied"
+msgstr "已拒绝此请求"
+
+#: src/gtk/pages/me_page.cpp:327
+#: src/qt/me_page.cpp:397
+#: src/ui/app.cpp:337
+msgid "Request failed: "
+msgstr "申请失败: "
+
+#: src/gtk/pages/me_page.cpp:269
+#: src/qt/me_page.cpp:358
+msgid "Requesting a device code…"
+msgstr "正在申请设备码…"
+
+#: src/ui/app.cpp:2228
+#: src/ui/app.cpp:327
+msgid "Requesting device code…"
+msgstr "正在申请设备码…"
+
+#: src/gtk/extension_page.cpp:656
+#: src/gtk/pages/plugins_page.cpp:65
+#: src/qt/application.cpp:1163
+#: src/qt/extension_page.cpp:702
+#: src/ui/app.cpp:4260
+#: src/ui/extension_view.cpp:393
+msgid "Required: "
+msgstr "请填写: "
+
+#: src/gtk/extension_page.cpp:205
+#: src/gtk/pages/me_page.cpp:215
+#: src/qt/extension_page.cpp:253
+#: src/qt/me_page.cpp:1126
+msgid "Retry"
+msgstr "重试"
+
+#: src/ui/app.cpp:1900
+msgid "Review source changes"
+msgstr "确认服务源变更"
+
+#: src/ui/render_detail.cpp:280
+msgid "Role"
+msgstr "角色"
+
+#: src/gtk/pages/plugins_page.cpp:244
+#: src/qt/application.cpp:1142
+msgid "Run"
+msgstr "执行"
+
+#: src/main.cpp:76
+msgid "Run spark-gtk or spark-client for the GTK frontend\n"
+msgstr "GTK 前端请运行 spark-gtk 或 spark-client\n"
+
+#: src/ui/app.cpp:3699
+msgid "Running shortcut…"
+msgstr "执行快捷键…"
+
+#: src/gtk/pages/plugins_page.cpp:79
+#: src/qt/application.cpp:1171
+#: src/ui/app.cpp:2593
+#: src/ui/app.cpp:4267
+msgid "Running…"
+msgstr "正在执行…"
+
+#: src/gtk/application.cpp:1215
+#: src/gtk/application.cpp:1545
+#: src/gtk/application.cpp:1571
+#: src/qt/application.cpp:1279
+msgid "Save"
+msgstr "保存"
+
+#: src/gtk/application.cpp:1569
+#: src/qt/application.cpp:1505
+msgid "Save addresses"
+msgstr "保存地址"
+
+#: src/gtk/application.cpp:1543
+#: src/qt/application.cpp:1503
+msgid "Save source"
+msgstr "保存同步源"
+
+#: src/ui/app.cpp:4909
+#: src/ui/app.cpp:4918
+msgid "Saved"
+msgstr "已保存"
+
+#: src/gtk/pages/me_page.cpp:1024
+#: src/qt/me_page.cpp:562
+#: src/ui/app.cpp:958
+msgid "Saving a personal token…"
+msgstr "正在保存个人令牌…"
+
+#: src/gtk/extension_page.cpp:283
+#: src/qt/extension_page.cpp:349
+#: src/ui/extension_view.cpp:941
+msgid "Search"
+msgstr "搜索"
+
+#: src/ui/app.cpp:2459
+msgid "Search paths:"
+msgstr "扫描目录："
+
+#: src/gtk/pages/me_page.cpp:882
+#: src/qt/me_page.cpp:689
+#: src/ui/app.cpp:786
+msgid "Sending the email code…"
+msgstr "正在发送邮箱验证码…"
+
+#: src/ui/app.cpp:4150
+msgid "Server: "
+msgstr "服务器: "
+
+#: src/ui/app.cpp:4155
+msgid "Server: none"
+msgstr "服务器: 不使用"
+
+#: src/ui/app.cpp:4148
+msgid "Server: shared "
+msgstr "服务器: 复用 "
+
+#: src/ui/app.cpp:2266
+#: src/ui/app.cpp:2383
+msgid "Service source & instance addresses"
+msgstr "服务源与实例地址"
+
+#: src/service_source.cpp:159
+msgid "Service source returned HTTP "
+msgstr "同步源返回 HTTP "
+
+#: src/ui/app.cpp:1257
+msgid "Service source sync failed: "
+msgstr "服务源同步失败: "
+
+#: src/ui/app.cpp:1652
+msgid "Service source synced"
+msgstr "服务源已同步"
+
+#: src/gtk/application.cpp:267
+#: src/qt/application.cpp:275
+#: src/ui/app.cpp:1272
+msgid "Service source synced; new main server unreachable, kept "
+msgstr "服务源已同步；新主服务器不可达，保留 "
+
+#: src/gtk/pages/me_page.cpp:166
+#: src/qt/me_page.cpp:185
+msgid "Session expired"
+msgstr "登录已过期"
+
+#: src/gtk/application.cpp:1481
+#: src/gtk/application.cpp:1752
+#: src/gtk/application.cpp:591
+#: src/qt/application.cpp:1454
+#: src/qt/application.cpp:1744
+#: src/qt/application.cpp:623
+#: src/ui/app.cpp:2326
+msgid "Settings"
+msgstr "设置"
+
+#: src/gtk/application.cpp:1328
+#: src/qt/application.cpp:1312
+#: src/ui/app.cpp:3803
+msgid "Settings saved"
+msgstr "设置已保存"
+
+#: src/gtk/push_ui.cpp:220
+#: src/qt/push_ui.cpp:183
+msgid "Several distributors are available; choose the one that receives push messages:"
+msgstr "检测到多个分发器，请选择接收推送的一个："
+
+#: src/ui/push_ui.cpp:161
+msgid "Several distributors were found; choose one and press Enter to register again"
+msgstr "检测到多个分发器，请选择后按 Enter 重新注册"
+
+#: src/gtk/application.cpp:1797
+#: src/qt/application.cpp:1791
+#: src/ui/app.cpp:2294
+#: src/ui/app.cpp:2928
+msgid "Shortcuts"
+msgstr "快捷键"
+
+#: src/ui/app.cpp:2270
+msgid "Show raw data in details"
+msgstr "详情显示底层数据"
+
+#: src/ui/app.cpp:3261
+msgid "Show raw data in details: "
+msgstr "详情显示底层数据: "
+
+#: src/gtk/application.cpp:1676
+#: src/qt/application.cpp:1650
+msgid "Show raw detail data"
+msgstr "详情显示底层数据"
+
+#: src/qt/application.cpp:720
+msgid "Show window"
+msgstr "显示主窗口"
+
+#: src/gtk/application.cpp:2041
+#: src/qt/application.cpp:2116
+msgid "Shown"
+msgstr "显示"
+
+#: src/ui/app.cpp:2730
+msgid "Shown: off"
+msgstr "显示: 关"
+
+#: src/ui/app.cpp:2729
+msgid "Shown: on"
+msgstr "显示: 开"
+
+#: src/qt/application.cpp:600
+msgid "Sidebar"
+msgstr "侧栏"
+
+#: src/gtk/application.cpp:1356
+#: src/gtk/application.cpp:1771
+#: src/gtk/application.cpp:1900
+#: src/gtk/pages/me_page.cpp:237
+#: src/gtk/pages/me_page.cpp:494
+#: src/qt/application.cpp:1354
+#: src/qt/application.cpp:1752
+#: src/qt/me_page.cpp:334
+#: src/qt/me_page.cpp:544
+#: src/ui/app.cpp:2013
+msgid "Sign in"
+msgstr "登录"
+
+#: src/ui/app.cpp:2470
+msgid "Sign in again for full permissions, or grant them on the server."
+msgstr "重新登录获取完整权限，或在服务端给账号授权。"
+
+#: src/gtk/pages/me_page.cpp:115
+#: src/qt/me_page.cpp:147
+msgid "Sign in by confirming in your browser, or with a username and password (two-factor supported)."
+msgstr "可以用浏览器确认登录，或直接输入用户名和密码（支持两步验证）。"
+
+#: src/gtk/application.cpp:1898
+#: src/qt/application.cpp:1899
+msgid "Sign in to forum"
+msgstr "登录论坛"
+
+#: src/push/service.cpp:97
+msgid "Sign in to sync the push hook"
+msgstr "登录后才能同步推送 Hook"
+
+#: src/gtk/pages/me_page.cpp:95
+#: src/qt/me_page.cpp:311
+msgid "Sign in with browser"
+msgstr "浏览器登录"
+
+#: src/gtk/pages/me_page.cpp:424
+#: src/gtk/pages/me_page.cpp:98
+#: src/qt/me_page.cpp:315
+#: src/qt/me_page.cpp:494
+msgid "Sign in with password"
+msgstr "用户名密码登录"
+
+#: src/ui/app.cpp:2118
+msgid "Sign in with the account password. The browser session is stored by default; a personal token is optional."
+msgstr "用账号密码登录，默认保存浏览器会话；也可以额外保存个人令牌。"
+
+#: src/gtk/application.cpp:1349
+#: src/qt/application.cpp:1329
+#: src/ui/app.cpp:3935
+msgid "Sign in: "
+msgstr "登录: "
+
+#: src/gtk/application.cpp:1920
+#: src/gtk/pages/me_page.cpp:191
+#: src/qt/me_page.cpp:271
+msgid "Sign out"
+msgstr "退出登录"
+
+#: src/gtk/application.cpp:1918
+#: src/qt/application.cpp:1994
+msgid "Sign out of forum"
+msgstr "退出论坛"
+
+#: src/gtk/application.cpp:1432
+#: src/gtk/pages/me_page.cpp:390
+#: src/qt/application.cpp:1382
+#: src/qt/me_page.cpp:462
+#: src/ui/app.cpp:3852
+msgid "Sign-in failed"
+msgstr "登录失败"
+
+#: src/gtk/pages/me_page.cpp:613
+#: src/qt/me_page.cpp:883
+#: src/ui/app.cpp:404
+#: src/ui/app.cpp:562
+msgid "Sign-in failed: "
+msgstr "登录失败: "
+
+#: src/gtk/application.cpp:1425
+#: src/gtk/application.cpp:1872
+#: src/gtk/pages/me_page.cpp:1113
+#: src/qt/application.cpp:1375
+#: src/qt/application.cpp:1872
+#: src/qt/me_page.cpp:1061
+#: src/ui/app.cpp:1704
+#: src/ui/app.cpp:1800
+#: src/ui/app.cpp:2016
+#: src/ui/app.cpp:2078
+#: src/ui/app.cpp:3843
+#: src/ui/app.cpp:476
+#: src/ui/app.cpp:478
+msgid "Signed in"
+msgstr "已登录"
+
+#: src/gtk/pages/me_page.cpp:1058
+#: src/qt/me_page.cpp:1074
+#: src/ui/app.cpp:942
+msgid "Signed in (session)"
+msgstr "登录成功（会话）"
+
+#: src/ui/app.cpp:4993
+#: src/ui/app.cpp:5006
+msgid "Signed in to Spark ORG; press O to sign out"
+msgstr "Spark ORG 已登录；按 O 登出"
+
+#: src/gtk/application.cpp:2394
+#: src/qt/application.cpp:1983
+#: src/ui/app.cpp:1081
+msgid "Signed in to the forum"
+msgstr "论坛登录成功"
+
+#: src/ui/app.cpp:5000
+msgid "Signed in to the forum as "
+msgstr "论坛已登录为 "
+
+#: src/ui/app.cpp:970
+msgid "Signed in, but the token was not saved ("
+msgstr "登录成功，但令牌没有保存（"
+
+#: src/gtk/pages/me_page.cpp:1036
+#: src/qt/me_page.cpp:572
+msgid "Signed in, but the token was not saved; the session is still valid. Close the dialog to continue."
+msgstr "登录成功，但令牌没有保存；会话仍然有效。关闭窗口即可。"
+
+#: src/gtk/pages/me_page.cpp:1160
+#: src/qt/me_page.cpp:1122
+#: src/ui/app.cpp:1111
+msgid "Signed out"
+msgstr "已登出"
+
+#: src/gtk/application.cpp:2406
+#: src/qt/application.cpp:1999
+#: src/ui/app.cpp:1091
+msgid "Signed out of the forum"
+msgstr "已退出论坛登录"
+
+#: src/qt/application.cpp:1925
+#: src/ui/app.cpp:1025
+msgid "Signing in to the forum…"
+msgstr "正在登录论坛…"
+
+#: src/gtk/pages/me_page.cpp:588
+#: src/qt/application.cpp:1369
+#: src/qt/me_page.cpp:859
+#: src/ui/app.cpp:3829
+#: src/ui/app.cpp:544
+msgid "Signing in…"
+msgstr "正在登录…"
+
+#: src/gtk/pages/me_page.cpp:1128
+#: src/qt/me_page.cpp:1090
+msgid "Signing out…"
+msgstr "正在退出…"
+
+#: src/ui/render_detail.cpp:219
+msgid "Site page"
+msgstr "站内页"
+
+#: src/ui/render_detail.cpp:197
+msgid "Social"
+msgstr "社交"
+
+#: src/ui/render_detail.cpp:175
+#: src/ui/render_detail.cpp:207
+msgid "Source"
+msgstr "原文"
+
+#: src/ui/app.cpp:4105
+msgid "Space toggles a module. A disabled module contributes no pages, actions or top bar entries; its settings and sign-in stay."
+msgstr "Space 启用 / 停用。停用后不再提供页面、动作和顶栏入口，设置与登录状态仍然保留。"
+
+#: src/ui/app.cpp:2015
+msgid "Spark ORG account"
+msgstr "Spark ORG 账号"
+
+#: src/qt/application.cpp:1423
+msgid "Spark ORG client"
+msgstr "Spark ORG 客户端"
+
+#: src/ui/app.cpp:1943
+msgid "Spark ORG credential"
+msgstr "Spark ORG 凭据"
+
+#: src/ui/app.cpp:2073
+msgid "Spark ORG password sign-in"
+msgstr "Spark ORG 密码登录"
+
+#: src/gtk/pages/me_page.cpp:1027
+#: src/qt/me_page.cpp:565
+#: src/ui/app.cpp:959
+msgid "Spark desktop client"
+msgstr "Spark 桌面客户端"
+
+#: src/gtk/push_ui.cpp:452
+#: src/ui/push_ui.cpp:364
+msgid "Status"
+msgstr "状态"
+
+#: src/qt/application.cpp:1491
+#: src/ui/app.cpp:1369
+#: src/ui/app.cpp:2392
+msgid "Status server"
+msgstr "状态服务器"
+
+#: src/gtk/application.cpp:1518
+msgid "Status server (empty = automatic)"
+msgstr "状态服务器（留空自动）"
+
+#: src/qt/push_ui.cpp:411
+msgid "Status: "
+msgstr "状态: "
+
+#: src/gtk/extension_page.cpp:609
+#: src/qt/extension_page.cpp:671
+msgid "Submit"
+msgstr "提交"
+
+#: src/ui/extension_view.cpp:1176
+msgid "Submitting…"
+msgstr "提交中…"
+
+#: src/ui/push_ui.cpp:249
+msgid "Switching distributor…"
+msgstr "正在切换分发器…"
+
+#: src/gtk/application.cpp:1557
+msgid "Sync"
+msgstr "同步"
+
+#: src/gtk/application.cpp:433
+#: src/qt/application.cpp:440
+#: src/ui/app.cpp:1617
+msgid "Sync failed: "
+msgstr "同步失败: "
+
+#: src/gtk/application.cpp:422
+#: src/qt/application.cpp:429
+msgid "Sync is not available"
+msgstr "同步不可用"
+
+#: src/gtk/application.cpp:2277
+#: src/qt/application.cpp:1597
+msgid "Sync not started: "
+msgstr "同步未启动: "
+
+#: src/gtk/application.cpp:1555
+#: src/qt/application.cpp:1504
+msgid "Sync now"
+msgstr "立即同步"
+
+#: src/ui/app.cpp:2420
+msgid "Sync on startup: "
+msgstr "启动时自动同步: "
+
+#: src/gtk/application.cpp:1501
+#: src/qt/application.cpp:1481
+#: src/ui/app.cpp:1361
+#: src/ui/app.cpp:2389
+msgid "Sync source"
+msgstr "同步源"
+
+#: src/gtk/application.cpp:2253
+#: src/qt/application.cpp:1538
+msgid "Sync source saved"
+msgstr "同步源已保存"
+
+#: src/gtk/application.cpp:454
+#: src/qt/application.cpp:461
+#: src/ui/app.cpp:1641
+msgid "Synced; forum address updated, sign in again: "
+msgstr "已同步；论坛地址已更新，请重新登录论坛: "
+
+#: src/gtk/application.cpp:458
+#: src/qt/application.cpp:465
+#: src/ui/app.cpp:1646
+msgid "Synced; forum: "
+msgstr "已同步；论坛: "
+
+#: src/gtk/application.cpp:439
+#: src/qt/application.cpp:446
+#: src/ui/app.cpp:1626
+msgid "Synced; main server switched and signed out; sign in again: "
+msgstr "已同步；主服务器已切换并已退出登录，请重新登录: "
+
+#: src/gtk/application.cpp:444
+#: src/qt/application.cpp:451
+#: src/ui/app.cpp:1631
+msgid "Synced; main server: "
+msgstr "已同步；主服务器: "
+
+#: src/gtk/application.cpp:448
+#: src/qt/application.cpp:455
+#: src/ui/app.cpp:1635
+msgid "Synced; new main server unreachable, kept the old address"
+msgstr "已同步；新主服务器不可达，保留原地址"
+
+#: src/gtk/application.cpp:462
+#: src/qt/application.cpp:469
+#: src/ui/app.cpp:1649
+msgid "Synced; status server: "
+msgstr "已同步；状态服务器: "
+
+#: src/ui/app.cpp:1249
+#: src/ui/app.cpp:1604
+#: src/ui/app.cpp:2349
+msgid "Syncing service source…"
+msgstr "正在同步服务源…"
+
+#: src/ui/app.cpp:2430
+msgid "Syncing…"
+msgstr "同步中…"
+
+#: src/i18n.cpp:590
+msgid "System"
+msgstr "跟随系统"
+
+#: src/qt/application.cpp:1671
+msgid "System tray icon"
+msgstr "系统托盘图标"
+
+#: src/ui/app.cpp:2215
+#: src/ui/app.cpp:3981
+msgid "Tab / ↑↓ switch   Enter sign in   Esc back"
+msgstr "Tab / ↑↓ 切换   Enter 登录   Esc 返回"
+
+#: src/ui/app.cpp:2164
+msgid "Tab / ↑↓ switch   Space toggles the token option   Enter sign in   Esc back"
+msgstr "Tab / ↑↓ 切换   Space 勾选保存令牌   Enter 登录   Esc 返回"
+
+#: src/ui/app.cpp:2596
+msgid "Tab / ↑↓ switch field   Enter next field (run on the last one; multi-line opens an editor)   Ctrl-R run   Esc back"
+msgstr "Tab / ↑↓ 切换字段   Enter 下一字段（最后一项执行；多行字段打开编辑器）   Ctrl-R 执行   Esc 返回"
+
+#: src/ui/extension_view.cpp:1193
+msgid "Tab / ↑↓ switch fields   Enter toggles a bool or cycles a select (multi-line opens an editor), otherwise next field   Ctrl-R submit   Esc cancel"
+msgstr "Tab / ↑↓ 切换字段   Enter 布尔切换或选择循环（多行打开编辑器），其余进入下一字段   Ctrl-R 提交   Esc 取消"
+
+#: src/gtk/application.cpp:2458
+#: src/qt/application.cpp:1841
+#: src/ui/app.cpp:4521
+msgid "That key is already bound"
+msgstr "这个按键已被占用"
+
+#: src/gtk/pages/me_page.cpp:905
+#: src/gtk/pages/me_page.cpp:916
+#: src/qt/me_page.cpp:681
+msgid "The 6-digit emailed code"
+msgstr "邮件里的 6 位验证码"
+
+#: src/gtk/application.cpp:1617
+msgid "The GTK frontend follows GNOME's dark mode, accent color and high contrast settings."
+msgstr "GTK 前端会跟随 GNOME 的深色模式、强调色和高对比度设置。"
+
+#: src/gtk/pages/me_page.cpp:925
+#: src/qt/me_page.cpp:730
+msgid "The authenticator's current 6-digit code or a recovery code"
+msgstr "验证器当前的 6 位代码或一个恢复码"
+
+#: src/gtk/pages/me_page.cpp:131
+#: src/gtk/pages/me_page.cpp:314
+#: src/gtk/pages/me_page.cpp:531
+#: src/qt/me_page.cpp:384
+msgid "The background worker is not available."
+msgstr "后台工作线程不可用。"
+
+#: src/qt/me_page.cpp:556
+msgid "The background worker is unavailable."
+msgstr "后台工作线程不可用。"
+
+#: src/gtk/pages/me_page.cpp:694
+#: src/qt/me_page.cpp:958
+#: src/ui/app.cpp:626
+msgid "The code is invalid or already used"
+msgstr "验证码无效或已使用"
+
+#: src/ui/app.cpp:898
+msgid "The code or password is wrong; no token was saved and the session is still valid. Try again, or press Esc to keep the session only."
+msgstr "验证码或密码不正确；令牌未保存，会话仍然有效。可再试一次，或按 Esc 只保留会话。"
+
+#: src/gtk/pages/me_page.cpp:983
+msgid "The code or password is wrong; no token was saved and the session is still valid. Try again."
+msgstr "验证码或密码不正确；令牌未保存，会话仍然有效。可再试一次。"
+
+#: src/ui/app.cpp:2465
+msgid "The current token has no matching plugin actions (missing scopes)."
+msgstr "当前令牌没有可用的插件动作（缺少对应 scopes）。"
+
+#: src/gtk/pages/me_page.cpp:405
+#: src/qt/me_page.cpp:475
+msgid "The device code expired"
+msgstr "设备码已过期"
+
+#: src/ui/app.cpp:416
+msgid "The device code expired; press Esc and try again"
+msgstr "设备码已过期，请按 Esc 后重试"
+
+#: src/push/service.cpp:101
+msgid "The distributor did not respond"
+msgstr "分发器未响应"
+
+#: src/push/service.cpp:75
+msgid "The distributor needs your attention"
+msgstr "分发器需要用户处理"
+
+#: src/push/service.cpp:82
+msgid "The distributor rejected the registration"
+msgstr "分发器拒绝了注册"
+
+#: src/push/service.cpp:79
+msgid "The distributor requires VAPID"
+msgstr "分发器要求 VAPID"
+
+#: src/push/service.cpp:93
+msgid "The distributor unregistered this device"
+msgstr "分发器已取消此设备的注册"
+
+#: src/gtk/extension_page.cpp:259
+#: src/qt/extension_page.cpp:322
+msgid "The extension returned no content."
+msgstr "扩展没有返回页面内容。"
+
+#: src/ui/extension_view.cpp:897
+msgid "The extension returned no renderable view."
+msgstr "扩展没有返回可显示的视图。"
+
+#: src/ui/app.cpp:1949
+msgid "The forum address changed: saving signs out of the forum, sign in again afterwards"
+msgstr "论坛地址已更改：保存后将退出论坛登录，需要重新登录"
+
+#: src/forum/auth.cpp:121
+#: src/gtk/application.cpp:2381
+#: src/qt/application.cpp:1966
+#: src/ui/app.cpp:1058
+msgid "The forum did not return a token"
+msgstr "论坛没有返回令牌"
+
+#: src/ui/app.cpp:3999
+msgid "The last 100 notifications from extensions; c clears them."
+msgstr "最近 100 条来自扩展的通知；c 清空。"
+
+#: src/gtk/application.cpp:392
+#: src/qt/application.cpp:399
+#: src/ui/app.cpp:1473
+#: src/ui/app.cpp:1557
+msgid "The main server conflicts with the signed-in account, so it was not saved; other changes were saved. Sign out, then save the main server again"
+msgstr "主服务器地址与当前登录冲突，未保存主服务器；其他变更已保存。请退出登录后重新保存主服务器地址"
+
+#: src/gtk/application.cpp:354
+#: src/qt/application.cpp:361
+#: src/ui/app.cpp:1448
+msgid "The main server conflicts with the signed-in account; sign out before saving it"
+msgstr "主服务器地址与当前登录冲突，未保存主服务器；请退出登录后再保存"
+
+#: src/gtk/application.cpp:1366
+#: src/qt/application.cpp:1336
+msgid "The password is only used to obtain a token and is not saved."
+msgstr "密码只用于换取令牌，不会保存。"
+
+#: src/ui/app.cpp:3937
+msgid "The password is used once to obtain a token and is not saved."
+msgstr "凭据只用于换取令牌，密码不会保存。"
+
+#: src/gtk/pages/me_page.cpp:442
+#: src/qt/me_page.cpp:502
+msgid "The password is used only for this sign-in. A browser session (about two weeks) is stored by default; optionally also save a personal token so the client keeps working after it expires. Two-factor accounts also need the 6-digit authenticator code or a recovery code."
+msgstr "密码只用于本次登录。登录后默认保存浏览器会话（约两周）；可以额外保存个人令牌，让客户端在会话过期后继续工作。启用两步验证的账号还需要验证器 6 位代码或一次性恢复码。"
+
+#: src/gtk/push_ui.cpp:542
+#: src/qt/push_ui.cpp:474
+msgid "The personal notices page is unavailable; enable the Home extension"
+msgstr "未找到个人通知页面，请启用主页扩展"
+
+#: src/gtk/pages/me_page.cpp:665
+#: src/gtk/pages/me_page.cpp:705
+#: src/qt/me_page.cpp:930
+#: src/qt/me_page.cpp:966
+#: src/ui/app.cpp:608
+#: src/ui/app.cpp:644
+msgid "The second-step session expired; enter the password again"
+msgstr "两步验证会话已过期，请重新输入密码"
+
+#: src/api/client.cpp:139
+msgid "The server returned invalid JSON"
+msgstr "服务器返回了无法解析的 JSON"
+
+#: src/gtk/pages/me_page.cpp:623
+#: src/qt/me_page.cpp:890
+#: src/ui/app.cpp:570
+msgid "The server returned no session for the second step"
+msgstr "服务器没有返回会话，无法完成两步验证"
+
+#: src/gtk/pages/me_page.cpp:747
+#: src/qt/me_page.cpp:782
+#: src/ui/app.cpp:670
+msgid "The server returned no session; cannot sign in"
+msgstr "服务器没有返回会话，无法登录"
+
+#: src/ui/app.cpp:1522
+msgid "The service source changed in the background; cancel and retry"
+msgstr "服务源已在后台更新，请取消后重新编辑"
+
+#: src/service_source.cpp:83
+msgid "The service source has invalid JSON"
+msgstr "同步源 JSON 格式错误"
+
+#: src/service_source.cpp:119
+msgid "The service source has no home_domain, services.STATUS or services.FORUM"
+msgstr "同步源没有 home_domain、services.STATUS 或 services.FORUM"
+
+#: src/service_source.cpp:67
+msgid "The service source is empty"
+msgstr "同步源内容为空"
+
+#: src/service_source.cpp:73
+msgid "The service source is not a valid domain"
+msgstr "同步源不是有效的域名"
+
+#: src/gtk/application.cpp:465
+#: src/qt/application.cpp:472
+msgid "The service source is up to date"
+msgstr "服务源已是最新"
+
+#: src/gtk/pages/me_page.cpp:149
+#: src/qt/me_page.cpp:169
+#: src/ui/app.cpp:258
+msgid "The session expired; using the saved personal token"
+msgstr "会话已过期，已改用保存的个人令牌"
+
+#: src/gtk/pages/me_page.cpp:822
+msgid "The session is gone; no token was saved. Close the dialog to continue."
+msgstr "会话已失效，令牌未保存；按取消关闭即可。"
+
+#: src/ui/app.cpp:740
+#: src/ui/app.cpp:951
+msgid "The session is gone; no token was saved. Press Enter to finish."
+msgstr "会话已失效，令牌未保存。按 Enter 完成。"
+
+#: src/ui/app.cpp:2080
+msgid "The session is saved (about two weeks). Also save a personal token so the client keeps working after it expires."
+msgstr "会话已保存（约两周有效）。是否同时保存个人令牌，以便会话过期后自动续期？"
+
+#: src/ui/app.cpp:274
+msgid "The stored credentials are no longer valid; sign in again"
+msgstr "登录凭据已失效，请重新登录"
+
+#: src/gtk/pages/me_page.cpp:167
+#: src/qt/me_page.cpp:186
+msgid "The stored credentials are no longer valid; sign in again."
+msgstr "登录凭据已失效，请重新登录。"
+
+#: src/gtk/application.cpp:2248
+#: src/qt/application.cpp:1533
+msgid "The sync source is unchanged"
+msgstr "同步源未变化"
+
+#: src/ui/app.cpp:2092
+msgid "The token keeps working after the session expires; without it only the session works."
+msgstr "令牌会在会话过期后自动续期；不保存则只会话有效。"
+
+#: src/gtk/application.cpp:1625
+msgid "Theme"
+msgstr "主题"
+
+#: src/gtk/pages/plugins_page.cpp:185
+msgid "These actions come from installed optional plugins; the client proxies their requests."
+msgstr "这些动作由已安装的可选插件提供；请求由客户端代为发送。"
+
+#: src/gtk/pages/me_page.cpp:948
+#: src/qt/me_page.cpp:768
+msgid "This account elevates with a passkey, GPG, a linked provider or phone approval, which the desktop client does not support here yet; only the session was saved. Close the dialog to continue."
+msgstr "该账号的提权方式（通行密钥 / GPG / 第三方登录 / 手机批准）在桌面端暂不支持，已只保存会话。关闭窗口即可。"
+
+#: src/ui/app.cpp:851
+msgid "This account elevates with a passkey, GPG, a linked provider or phone approval, which the desktop client does not support here yet; the session is kept. Press Enter to finish."
+msgstr "该账号的提权方式（通行密钥 / GPG / 第三方登录 / 手机批准）在桌面端暂不支持，已只保留会话。按 Enter 完成。"
+
+#: src/ui/app.cpp:2581
+msgid "This action needs no input."
+msgstr "这个动作不需要参数。"
+
+#: src/ui/app.cpp:3817
+msgid "This extension does not use sign-in"
+msgstr "这个扩展不使用登录"
+
+#: src/gtk/application.cpp:1184
+#: src/qt/application.cpp:1219
+#: src/ui/app.cpp:3743
+msgid "This extension has no settings"
+msgstr "这个扩展没有设置项"
+
+#: src/ui/extension_view.cpp:1168
+msgid "This form needs no input."
+msgstr "这个表单不需要输入。"
+
+#: src/gtk/push_ui.cpp:60
+#: src/gtk/push_ui.cpp:64
+#: src/qt/push_ui.cpp:44
+#: src/qt/push_ui.cpp:47
+msgid "Time left: "
+msgstr "剩余时间: "
+
+#: src/ui/render_detail.cpp:181
+msgid "Title"
+msgstr "职务"
+
+#: src/gtk/pages/me_page.cpp:928
+#: src/qt/me_page.cpp:736
+#: src/ui/app.cpp:828
+msgid "To save a token, enter another authenticator or recovery code."
+msgstr "为了保存令牌，请继续输入验证器代码或恢复码。"
+
+#: src/gtk/application.cpp:576
+msgid "Toggle sidebar"
+msgstr "显示/隐藏侧边栏"
+
+#: src/gtk/pages/me_page.cpp:607
+#: src/qt/me_page.cpp:876
+#: src/ui/app.cpp:557
+msgid "Too many attempts; the account is temporarily locked"
+msgstr "尝试次数过多，账号已临时锁定，请稍后再试"
+
+#: src/gtk/pages/me_page.cpp:990
+msgid "Too many failed verifications; try again later."
+msgstr "验证失败次数过多，请稍后再试。"
+
+#: src/ui/app.cpp:904
+msgid "Too many failed verifications; try again later. Press Esc to keep the session only."
+msgstr "验证失败次数过多，请稍后再试。按 Esc 只保留会话。"
+
+#: src/qt/me_page.cpp:612
+msgid "Too many failed verifications; try again later. The session is still valid."
+msgstr "验证失败次数过多，请稍后再试；会话仍然有效。"
+
+#: src/gtk/pages/me_page.cpp:699
+#: src/qt/me_page.cpp:962
+#: src/ui/app.cpp:630
+msgid "Too many wrong codes; enter the password again"
+msgstr "验证码错误次数过多，请重新输入密码"
+
+#: src/gtk/application.cpp:1687
+#: src/qt/application.cpp:1686
+msgid "Top bar"
+msgstr "顶栏"
+
+#: src/ui/app.cpp:1839
+msgid "Top bar empty"
+msgstr "顶栏为空"
+
+#: src/gtk/application.cpp:1690
+#: src/gtk/application.cpp:1939
+#: src/qt/application.cpp:2057
+#: src/ui/app.cpp:2276
+msgid "Top bar entries"
+msgstr "顶栏元素"
+
+#: src/ui/app.cpp:2691
+msgid "Top bar settings"
+msgstr "顶栏设置"
+
+#: src/qt/application.cpp:1681
+msgid "Tray notifications (when desktop notifications fail)"
+msgstr "托盘通知（桌面通知不可用时）"
+
+#: src/ui/app.cpp:2106
+msgid "Two-factor authentication"
+msgstr "两步验证"
+
+#: src/gtk/pages/me_page.cpp:711
+#: src/qt/me_page.cpp:971
+#: src/ui/app.cpp:647
+msgid "Two-factor is locked; use a recovery code or contact an admin"
+msgstr "两步验证已被锁定，请用恢复码或联系管理员"
+
+#: src/ui/app.cpp:2022
+msgid "Two-factor supported"
+msgstr "支持两步验证"
+
+#: src/ui/render_detail.cpp:218
+msgid "URL"
+msgstr "地址"
+
+#: src/qt/application.cpp:1811
+msgid "Unbound"
+msgstr "未绑定"
+
+#: src/gtk/push_ui.cpp:309
+#: src/qt/push_ui.cpp:266
+#: src/ui/push_ui.cpp:231
+msgid "UnifiedPush disabled"
+msgstr "已关闭 UnifiedPush"
+
+#: src/gtk/push_ui.cpp:310
+#: src/qt/push_ui.cpp:267
+#: src/ui/push_ui.cpp:232
+msgid "UnifiedPush disabled (the distributor did not respond)"
+msgstr "已关闭 UnifiedPush（分发器未响应）"
+
+#: src/gtk/push_ui.cpp:374
+#: src/ui/app.cpp:2307
+#: src/ui/push_ui.cpp:317
+msgid "UnifiedPush notifications"
+msgstr "UnifiedPush 推送"
+
+#: src/gtk/push_ui.cpp:283
+#: src/qt/push_ui.cpp:237
+#: src/ui/push_ui.cpp:201
+msgid "UnifiedPush registered"
+msgstr "UnifiedPush 已注册"
+
+#: src/gtk/push_ui.cpp:285
+#: src/qt/push_ui.cpp:239
+#: src/ui/push_ui.cpp:203
+msgid "UnifiedPush registered; waiting for endpoint"
+msgstr "UnifiedPush 已注册，等待端点"
+
+#: src/gtk/push_ui.cpp:288
+#: src/gtk/push_ui.cpp:347
+#: src/qt/push_ui.cpp:242
+#: src/qt/push_ui.cpp:307
+#: src/ui/push_ui.cpp:206
+#: src/ui/push_ui.cpp:273
+msgid "UnifiedPush registration failed: "
+msgstr "UnifiedPush 注册失败: "
+
+#: src/api/models.h:52
+#: src/gtk/extension_page.cpp:203
+#: src/qt/extension_page.cpp:252
+#: src/ui/extension_view.cpp:1226
+msgid "Unknown error"
+msgstr "未知错误"
+
+#: src/options.cpp:97
+msgid "Unknown option: "
+msgstr "未知参数: "
+
+#: src/tools/extcfg.cpp:20
+msgid "Usage:\n  spark-extcfg list\n  spark-extcfg paths <id>\n  spark-extcfg edit <id>\n  spark-extcfg data clear <id>\n  spark-extcfg data backup <id> <directory>\n  spark-extcfg data import <id> <directory>\n"
+msgstr "用法:\n  spark-extcfg list\n  spark-extcfg paths <id>\n  spark-extcfg edit <id>\n  spark-extcfg data clear <id>\n  spark-extcfg data backup <id> <目录>\n  spark-extcfg data import <id> <目录>\n"
+
+#: src/ui/app.cpp:2201
+msgid "Use your Flarum account. The password is used once and never saved"
+msgstr "使用 Flarum 账号登录；密码只用于本次登录，不会保存"
+
+#: src/gtk/detail.cpp:188
+#: src/gtk/pages/me_page.cpp:456
+#: src/gtk/pages/me_page.cpp:459
+#: src/qt/application.cpp:1344
+#: src/qt/me_page.cpp:258
+#: src/qt/me_page.cpp:517
+#: src/ui/app.cpp:2108
+#: src/ui/app.cpp:2123
+#: src/ui/render_detail.cpp:274
+msgid "Username"
+msgstr "用户名"
+
+#: src/gtk/application.cpp:1373
+#: src/ui/app.cpp:2205
+#: src/ui/app.cpp:3973
+msgid "Username / email"
+msgstr "用户名 / 邮箱"
+
+#: src/ui/app.cpp:2021
+msgid "Username and password"
+msgstr "用户名密码登录"
+
+#: src/ui/app.cpp:4436
+msgid "Username and password are required"
+msgstr "用户名和密码都不能为空"
+
+#: src/qt/application.cpp:1888
+msgid "Username or email"
+msgstr "用户名或邮箱"
+
+#: src/ui/app.cpp:2242
+msgid "Valid for "
+msgstr "有效期 "
+
+#: src/gtk/pages/me_page.cpp:478
+#: src/qt/me_page.cpp:519
+msgid "Verification code"
+msgstr "验证码"
+
+#: src/gtk/pages/me_page.cpp:718
+#: src/qt/me_page.cpp:977
+#: src/ui/app.cpp:652
+msgid "Verification failed: "
+msgstr "验证失败: "
+
+#: src/gtk/pages/me_page.cpp:964
+#: src/qt/me_page.cpp:593
+#: src/ui/app.cpp:888
+msgid "Verifying identity…"
+msgstr "正在确认身份…"
+
+#: src/gtk/pages/me_page.cpp:678
+#: src/qt/me_page.cpp:942
+#: src/ui/app.cpp:614
+msgid "Verifying…"
+msgstr "正在验证…"
+
+#: src/qt/application.cpp:1424
+#: src/ui/app.cpp:2342
+msgid "Version "
+msgstr "版本 "
+
+#: src/gtk/application.cpp:1693
+msgid "Visibility, collapsed group and order"
+msgstr "可见性、折叠与顺序"
+
+#: src/qt/application.cpp:1692
+msgid "Visibility, collapsing and order"
+msgstr "可见性、折叠与顺序"
+
+#: src/gtk/pages/me_page.cpp:343
+#: src/qt/me_page.cpp:409
+msgid "Waiting for approval…"
+msgstr "等待浏览器确认…"
+
+#: src/ui/app.cpp:342
+#: src/ui/app.cpp:376
+msgid "Waiting for browser approval…"
+msgstr "等待浏览器确认…"
+
+#: src/gtk/push_ui.cpp:455
+#: src/qt/push_ui.cpp:396
+#: src/ui/app.cpp:2309
+#: src/ui/push_ui.cpp:346
+msgid "Working…"
+msgstr "正在处理…"
+
+#: src/ui/app.cpp:2866
+msgid "[Device-code sign-in]"
+msgstr "[设备码登录]"
+
+#: src/ui/app.cpp:2821
+msgid "[Extension manager]"
+msgstr "[扩展管理]"
+
+#: src/ui/app.cpp:2889
+msgid "[Extension pages]"
+msgstr "[扩展页面]"
+
+#: src/ui/app.cpp:2831
+msgid "[Extension settings]"
+msgstr "[扩展设置]"
+
+#: src/ui/app.cpp:2839
+msgid "[Extension sign-in]"
+msgstr "[扩展登录]"
+
+#: src/ui/app.cpp:2882
+msgid "[Forum sign-in]"
+msgstr "[论坛登录]"
+
+#: src/ui/app.cpp:2763
+msgid "[Global]"
+msgstr "[全局]"
+
+#: src/ui/app.cpp:2919
+msgid "[Help]"
+msgstr "[帮助]"
+
+#: src/ui/app.cpp:2908
+msgid "[Me]"
+msgstr "[我的]"
+
+#: src/ui/app.cpp:2845
+msgid "[Notifications]"
+msgstr "[通知]"
+
+#: src/ui/app.cpp:2869
+msgid "[Password sign-in]"
+msgstr "[密码登录]"
+
+#: src/ui/app.cpp:2807
+msgid "[Plugin actions]"
+msgstr "[插件动作]"
+
+#: src/ui/app.cpp:2812
+msgid "[Plugin form]"
+msgstr "[插件表单]"
+
+#: src/ui/app.cpp:2788
+msgid "[Review source changes]"
+msgstr "[确认服务源变更]"
+
+#: src/ui/app.cpp:2800
+msgid "[Service source & instance addresses]"
+msgstr "[服务源与实例地址]"
+
+#: src/ui/app.cpp:2795
+msgid "[Settings]"
+msgstr "[设置]"
+
+#: src/ui/app.cpp:2858
+msgid "[Sign-in]"
+msgstr "[登录]"
+
+#: src/ui/app.cpp:2850
+msgid "[Top bar settings]"
+msgstr "[顶栏设置]"
+
+#: src/gtk/application.cpp:1854
+#: src/qt/application.cpp:1775
+#: src/ui/app.cpp:4018
+msgid "[error] "
+msgstr "[错误] "
+
+#: src/gtk/application.cpp:1855
+#: src/qt/application.cpp:1776
+#: src/ui/app.cpp:4019
+msgid "[warn] "
+msgstr "[警告] "
+
+#: src/ui/app.cpp:1927
+msgid "accepted"
+msgstr "可用"
+
+#: src/ui/app.cpp:2391
+#: src/ui/app.cpp:2393
+#: src/ui/app.cpp:2395
+msgid "blank = automatic"
+msgstr "留空 = 自动"
+
+#: src/ui/app.cpp:1924
+msgid "checking…"
+msgstr "检查中…"
+
+#: src/ui/app.cpp:1929
+msgid "conflicts with the signed-in account; the main server change will be skipped"
+msgstr "与当前登录冲突，本次将跳过主服务器变更"
+
+#: src/ui/app.cpp:4151
+msgid "custom (not set)"
+msgstr "自定义（未配置）"
+
+#: src/gtk/application.cpp:1734
+msgid "custom server"
+msgstr "自定义服务器"
+
+#: src/main.cpp:61
+msgid "forum server address"
+msgstr "论坛服务器地址"
+
+#: src/main.cpp:51
+msgid "main server address"
+msgstr "主服务器地址"
+
+#: src/ui/render_detail.cpp:288
+msgid "none"
+msgstr "无"
+
+#: src/ui/app.cpp:4077
+msgid "not set"
+msgstr "未设置"
+
+#: src/ui/extension_view.cpp:1134
+msgid "off"
+msgstr "关"
+
+#: src/ui/extension_view.cpp:1134
+msgid "on"
+msgstr "开"
+
+#: src/ui/app.cpp:4158
+msgid "pages "
+msgstr "页面 "
+
+#: src/ui/extension_view.cpp:1231
+msgid "r retry   Esc back"
+msgstr "r 重试   Esc 返回"
+
+#: src/entry/main.cpp:136
+msgid "spark-client — Spark ORG client launcher\n\nDetects the current session and starts the matching frontend:\n  desktop / non-terminal -> spark-gtk\n  terminal / SSH         -> spark-tui\n\nOptions:\n  --ui MODE          Frontend: auto | tui | gtk | qt (default auto)\n  -h, --help         Show this help\n  -v, --version      Show version\n\nOther options (--base-url, --lang, --config, ...) are passed through to the selected frontend.\n"
+msgstr "spark-client — Spark ORG 客户端入口\n\n检测当前会话并启动对应前端：\n  桌面会话 / 非终端启动 → spark-gtk\n  终端 / SSH            → spark-tui\n\n选项:\n  --ui MODE          前端: auto | tui | gtk | qt（默认 auto）\n  -h, --help         显示帮助\n  -v, --version      显示版本\n\n其余选项（--base-url、--lang、--config 等）原样传给所选前端。\n"
+
+#: src/entry/main.cpp:238
+msgid "spark-gtk and spark-qt were not found: install the sparkapp-gtk / sparkapp-qt packages (graphical frontends), or install sparkapp-tui in the terminal."
+msgstr "未找到 spark-gtk 或 spark-qt：请安装 sparkapp-gtk / sparkapp-qt 软件包（图形前端），或在终端安装 sparkapp-tui。"
+
+#: src/entry/main.cpp:204
+msgid "spark-gtk not found: install the sparkapp-gtk package (GTK frontend)."
+msgstr "未找到 spark-gtk：请安装 sparkapp-gtk 软件包（GTK 前端）。"
+
+#: src/entry/main.cpp:214
+msgid "spark-qt not found: install the sparkapp-qt package (Qt frontend)."
+msgstr "未找到 spark-qt：请安装 sparkapp-qt 软件包（Qt 前端）。"
+
+#: src/entry/main.cpp:224
+msgid "spark-tui not found: install the sparkapp-tui package (terminal frontend)."
+msgstr "未找到 spark-tui：请安装 sparkapp-tui 软件包（终端前端）。"
+
+#: src/options.cpp:117
+msgid "spark-tui — Spark ORG API v2 terminal client\n\nUsage:\n  spark-tui [options]\n  spark-extcfg <command>  Extension config / data tool (shipped with sparkapp-core)\n\nInstance addresses:\n  -u, --base-url URL     Override the main server (same as --main-url)\n      --sync-url URL     Service source services.json\n                         (default: https://spark-org-im.github.io/api/services.json)\n      --status-url URL   Override the status server\n      --forum-url URL    Override the forum server (Flarum instance)\n      --no-sync          Do not sync the service source at startup\n      Priority: manual override > last synced value > built-in default\n\nOther options:\n  -l, --lang LANG        UI language: system | zh-cn | en-us | any BCP 47 tag\n  -k, --insecure         Skip TLS certificate verification (self-signed dev)\n      --config PATH      Config file (default: ~/.config/spark-client/main.toml)\n      --ui MODE          Frontend: auto | tui | gtk (default auto)\n  -h, --help             Show this help\n  -v, --version          Show version\n\nEnvironment:\n  SPARK_TUI_BASE_URL, SPARK_TUI_SYNC_URL, SPARK_TUI_STATUS_URL,\n  SPARK_TUI_FORUM_URL, SPARK_TUI_LANG, SPARK_TUI_CONFIG, SPARK_UI,\n  SPARK_TUI_INSECURE, SPARK_TUI_NO_SYNC\n\nLocal development:\n  spark-tui -u https://127.0.0.1:8096 -k --no-sync\n\nShortcuts:\n  1/2 Extensions/Me   ↑↓/jk select   Enter open   / search   o open link\n  i import PGP key   r refresh   l switch language   s settings   P plugin actions\n  L sign-in menu   O sign out   ? help   q quit\n"
+msgstr "spark-tui — Spark ORG API v2 终端客户端\n\n用法:\n  spark-tui [选项]\n  spark-extcfg <命令>     扩展配置 / 数据工具（随 sparkapp-core 安装）\n\n实例地址:\n  -u, --base-url URL     手动指定主服务器（等同 --main-url）\n      --sync-url URL     服务源 services.json\n                         （默认: https://spark-org-im.github.io/api/services.json）\n      --status-url URL   手动指定状态服务器\n      --forum-url URL    手动指定论坛服务器（Flarum 实例）\n      --no-sync          启动时不自动同步服务源\n      地址优先级: 手动覆盖 > 上次同步值 > 内置默认\n\n其它选项:\n  -l, --lang LANG        界面语言: system | zh-cn | en-us | 任意 BCP 47 标签\n  -k, --insecure         跳过 TLS 证书校验（自签名开发环境）\n      --config PATH      配置文件（默认: ~/.config/spark-client/main.toml）\n      --ui MODE          前端: auto | tui | gtk（默认 auto）\n  -h, --help             显示帮助\n  -v, --version          显示版本\n\n环境变量:\n  SPARK_TUI_BASE_URL, SPARK_TUI_SYNC_URL, SPARK_TUI_STATUS_URL,\n  SPARK_TUI_FORUM_URL, SPARK_TUI_LANG, SPARK_TUI_CONFIG, SPARK_UI,\n  SPARK_TUI_INSECURE, SPARK_TUI_NO_SYNC\n\n本机开发:\n  spark-tui -u https://127.0.0.1:8096 -k --no-sync\n\n快捷键:\n  1/2 扩展/我的   ↑↓/jk 选择   Enter 打开   / 搜索   o 打开链接\n  i 导入 PGP 公钥   r 刷新   l 临时切换语言   s 设置   P 插件动作\n  L 登录菜单   O 登出   ? 帮助   q 退出\n"
+
+#: src/main.cpp:56
+msgid "status server address"
+msgstr "状态服务器地址"
+
+#: src/ui/app.cpp:1934
+msgid "unreachable; cannot switch yet (r to retry)"
+msgstr "无法连接，暂时不能切换（r 重试）"
+
+#: src/ui/app.cpp:1787
+msgid "y quit    n / Esc cancel    Enter confirm"
+msgstr "y 退出    n / Esc 取消    Enter 确认"
+
+#: src/ui/app.cpp:2151
+msgid "y save token   Enter session only   Esc session only"
+msgstr "y 保存令牌   Enter 只保留会话   Esc 只保留会话"
+
+#: src/qt/extension_page.cpp:448
+msgid "‹ Back"
+msgstr "‹ 返回"
+
+#: src/ui/app.cpp:3918
+msgid "↑↓ / Tab switch   Enter next / save   Space toggle / cycle   Esc back"
+msgstr "↑↓ / Tab 切换   Enter 下一项 / 保存   空格 切换开关 / 选项   Esc 返回"
+
+#: src/ui/app.cpp:2930
+msgid "↑↓ scroll   ? / Esc close"
+msgstr "↑↓ 滚动   ? / Esc 关闭"
+
+#: src/ui/extension_view.cpp:1094
+msgid "↑↓ scroll   Esc back"
+msgstr "↑↓ 滚动   Esc 返回"
+
+#: src/ui/extension_view.cpp:1214
+msgid "↑↓ scroll   Esc back   r refresh"
+msgstr "↑↓ 滚动   Esc 返回   r 刷新"
+
+#: src/ui/app.cpp:4026
+msgid "↑↓ scroll   c clear   Esc back"
+msgstr "↑↓ 滚动   c 清空   Esc 返回"
+
+#: src/ui/push_ui.cpp:87
+msgid "↑↓ select   Enter confirm   Esc not now"
+msgstr "↑↓ 选择   Enter 确认   Esc 暂不启用"
+
+#: src/ui/extension_view.cpp:1010
+#: src/ui/extension_view.cpp:920
+msgid "↑↓ select   Enter open"
+msgstr "↑↓ 选择   Enter 打开"
+
+#: src/ui/app.cpp:2510
+msgid "↑↓ select   Enter open   Esc / q back"
+msgstr "↑↓ 选择   Enter 打开   Esc / q 返回"
+
+#: src/ui/app.cpp:2352
+msgid "↑↓ select   Enter open / toggle   Esc / q back"
+msgstr "↑↓ 选择   Enter 进入 / 切换   Esc / q 返回"
+
+#: src/ui/app.cpp:4094
+msgid "↑↓ select   Enter set   d clear   Esc back"
+msgstr "↑↓ 选择   Enter 设置   d 清除   Esc 返回"
+
+#: src/ui/app.cpp:2034
+msgid "↑↓ select   Enter sign in   Esc close"
+msgstr "↑↓ 选择   Enter 登录   Esc 关闭"
+
+#: src/ui/app.cpp:2032
+msgid "↑↓ select   Enter sign in   O sign out Spark ORG   Esc close"
+msgstr "↑↓ 选择   Enter 登录   O 退出 Spark ORG   Esc 关闭"
+
+#: src/ui/app.cpp:2029
+msgid "↑↓ select   Enter sign in   O sign out forum   Esc close"
+msgstr "↑↓ 选择   Enter 登录   O 退出论坛   Esc 关闭"
+
+#: src/ui/push_ui.cpp:373
+msgid "↑↓ select   Enter toggle / run   ←→ change distributor   Esc back"
+msgstr "↑↓ 选择   Enter 切换 / 执行   ←→ 切换分发器   Esc 返回设置"
+
+#: src/ui/app.cpp:2751
+msgid "↑↓ select   Space show/hide   c collapse   J/K move down/up   Esc back"
+msgstr "↑↓ 选择   Space 显示/隐藏   c 折叠   J/K 下移/上移   Esc 返回"
+
+#: src/ui/app.cpp:4193
+msgid "↑↓ select   Space toggle   Enter settings   l sign in   e edit config   c clear data   b backup   i import   Esc back"
+msgstr "↑↓ 选择   Space 启停   Enter 设置   l 登录   e 编辑配置   c 清空数据   b 备份   i 导入   Esc 返回"
+
+#: src/gtk/extension_page.cpp:412
+#: src/qt/extension_page.cpp:521
+#: src/ui/extension_view.cpp:1055
+msgid "⚠ shown once — save it now (never logged):"
+msgstr "⚠ 只显示一次，请立即保存（不会写日志）："

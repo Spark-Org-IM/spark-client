@@ -183,3 +183,7 @@ debian/sparkapp-core/
 debian/sparkapp-tui/
 debian/sparkapp-gtk/
 debian/sparkapp-plugin-news/
+
+# Python bytecode
+__pycache__/
+*.pyc

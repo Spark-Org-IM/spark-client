@@ -55,11 +55,17 @@ CI 会运行同样的 `--check` 和 `msgfmt --check`。
 | 设置 | 值 |
 | --- | --- |
 | 源语言 | English |
-| 翻译文件 | `po/*.po` |
-| 模板文件 | `po/spark-client.pot` |
-| 文件格式 | Gettext PO file |
+| 文件掩码（File mask） | `po/*.po` |
+| 文件格式 | gettext PO 文件（不要选单语变体） |
+| 单语基础语言文件（Monolingual base language file） | **留空** |
+| 新翻译的模板文件（Template for new translations） | `po/spark-client.pot` |
+| 新语言 | 创建新语言文件 |
 | 许可证 | MIT |
 | 仓库分支 | `translate`（Weblate 拉取/推送分支） |
+
+> 如果 Weblate 提示「您不能使用带有双语翻译的译文模版文件」，通常是把
+> `po/spark-client.pot` 填到了「单语基础语言文件」字段。双语 gettext PO 的
+> 该字段必须留空，POT 应填在「新翻译的模板文件 / 新翻译的基础文件」中。
 
 工作流：
 
